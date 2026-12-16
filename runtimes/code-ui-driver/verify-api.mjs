@@ -1,0 +1,1334 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
+import {
+  getAuthPlugin,
+  listAuthPlugins,
+  resolveAccountEnvCredentials,
+} from "./plugins/auth/registry.mjs";
+
+const require = createRequire(import.meta.url);
+const SELF_API_SCRIPT = fileURLToPath(import.meta.url);
+
+function parseArgs(argv) {
+  const args = {};
+  for (let i = 2; i < argv.length; i++) {
+    if (argv[i] === "--manifest") args.manifest = argv[++i];
+    else if (argv[i] === "--cache") args.cache = argv[++i];
+    else if (argv[i] === "--stream-progress") args.streamProgress = true;
+    else if (argv[i] === "--only-route") args.onlyRoute = argv[++i];
+    else if (argv[i] === "--invoke") args.invokeJson = argv[++i];
+    else if (argv[i] === "--live-login") args.liveLoginJson = argv[++i];
+    else if (argv[i] === "--check-env-auth") args.checkEnvAuth = true;
+    else if (argv[i] === "--live-sessions") args.liveSessionsJson = argv[++i];
+  }
+  if (!args.manifest || !args.cache) {
+    throw new Error("Usage: node verify-api.mjs --manifest <path> --cache <dir> [--stream-progress] [--only-route <file>] [--invoke <json>] [--live-login <json>] [--check-env-auth]");
+  }
+  return args;
+}
+
+function buildCurlCommand({ method, url, contentType, body, accountId, authPluginId }) {
+  const parts = ["curl", "-i", "-X", String(method || "GET").toUpperCase()];
+  if (accountId && accountId !== "guest") {
+    if (authPluginId === "bearer-token") {
+      parts.push("-H", `"Authorization: Bearer <token:${accountId}>"`);
+    } else {
+      parts.push("-H", `"Cookie: <session:${accountId}>"`);
+    }
+  }
+  if (body !== undefined && body !== null && String(body).length > 0 && method !== "GET" && method !== "HEAD") {
+    parts.push("-H", `"Content-Type: ${contentType || "application/json"}"`);
+    parts.push("-d", `'${String(body).replace(/'/g, "'\\''")}'`);
+  }
+  parts.push(`"${url}"`);
+  return parts.join(" ");
+}
+
+function getEffectiveConfig(manifest) {
+  const cfg = manifest.config || {};
+  const engines = cfg.plugins?.engines || [];
+  const httpEngine = engines.find((e) => e.kind === "http-api" || e.id === "http-api") || {
+    id: "http-api",
+    name: "HTTP / API Engine",
+    kind: "http-api",
+    enabled: true,
+    mode: "in_process",
+    base_url: "http://localhost:3000",
+  };
+  const authConfig = cfg.plugins?.auth || {
+    plugin: "better-auth",
+    enabled: true,
+    base_url: httpEngine.base_url || "http://localhost:3000",
+    sign_in_path: "/api/auth/sign-in/email",
+    session_path: "/api/auth/get-session",
+  };
+  const accounts = Array.isArray(cfg.accounts) && cfg.accounts.length > 0
+    ? cfg.accounts
+    : [{ id: "guest", label: "Guest (Anonym)", role: "guest", auth: "none", enabled: true }];
+  return { httpEngine, authConfig, accounts };
+}
+
+function emitProgress(enabled, payload) {
+  if (!enabled) return;
+  try {
+    process.stderr.write(`VE_PROGRESS:${JSON.stringify(payload)}\n`);
+  } catch {}
+}
+
+function normalizePosix(p) {
+  const cleaned = String(p || "").replace(/^\\\\\?\\/, "").replace(/^\/\/\?\//, "").replace(/\\/g, "/");
+  return process.platform === "win32" ? cleaned.toLowerCase() : cleaned;
+}
+
+function stripJsonComments(str) {
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (inString) {
+      out += ch;
+      if (ch === "\\" && i + 1 < str.length) out += str[++i];
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; out += ch; continue; }
+    if (ch === "/" && str[i + 1] === "/") { while (i < str.length && str[i] !== "\n") i++; out += "\n"; continue; }
+    if (ch === "/" && str[i + 1] === "*") { i += 2; while (i + 1 < str.length && !(str[i] === "*" && str[i + 1] === "/")) i++; i++; continue; }
+    out += ch;
+  }
+  return out;
+}
+
+function loadTsconfigPaths(projectRoot) {
+  const p = path.join(projectRoot, "tsconfig.json");
+  if (!fs.existsSync(p)) return {};
+  try {
+    return JSON.parse(stripJsonComments(fs.readFileSync(p, "utf8")))?.compilerOptions?.paths ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function resolveWithExt(base) {
+  for (const ext of ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts", "/index.tsx", "/index.js", "/index.mjs"]) {
+    const c = base + ext;
+    if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+  }
+  return null;
+}
+
+function routesMatch(pattern, candidate) {
+  const norm = (s) => (String(s || "/").split("?")[0].replace(/\/+$/, "") || "/");
+  const pSegs = norm(pattern).split("/").filter(Boolean);
+  const cSegs = norm(candidate).split("/").filter(Boolean);
+  let pi = 0;
+  let ci = 0;
+  while (pi < pSegs.length && ci < cSegs.length) {
+    const ps = pSegs[pi];
+    const cs = cSegs[ci];
+    if (ps.startsWith("[...") || ps.startsWith("[[...")) return true;
+    if ((ps.startsWith("[") && ps.endsWith("]")) || (cs.startsWith("[") && cs.endsWith("]")) || ps === "*" || cs === "*") {
+      pi++;
+      ci++;
+      continue;
+    }
+    if (ps !== cs) return false;
+    pi++;
+    ci++;
+  }
+  return pi === pSegs.length && ci === cSegs.length;
+}
+
+function materializeRoutePath(pattern) {
+  const params = {};
+  const concrete = String(pattern || "/api")
+    .split("/")
+    .map((seg) => {
+      if (seg.startsWith("[[...") && seg.endsWith("]]")) {
+        const name = seg.slice(5, -2);
+        params[name] = ["session"];
+        return "session";
+      }
+      if (seg.startsWith("[...") && seg.endsWith("]")) {
+        const name = seg.slice(4, -1);
+        params[name] = ["session"];
+        return "session";
+      }
+      if (seg.startsWith("[") && seg.endsWith("]")) {
+        const name = seg.slice(1, -1);
+        const val = /id$/i.test(name) ? "1" : /slug$/i.test(name) ? "hsk-1" : "sample";
+        params[name] = val;
+        return val;
+      }
+      return seg;
+    })
+    .join("/");
+  return { concrete: concrete.startsWith("/") ? concrete : `/${concrete}`, params };
+}
+
+function createNextServerShim() {
+  return `
+class NextResponse extends Response {
+  constructor(body, init) {
+    super(body, init);
+    this.cookies = {
+      set() {},
+      get() { return undefined; },
+      delete() {},
+      getAll() { return []; },
+    };
+  }
+  static json(data, init = {}) {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has("content-type")) headers.set("content-type", "application/json; charset=utf-8");
+    return new NextResponse(JSON.stringify(data), { ...init, headers });
+  }
+  static redirect(url, init) {
+    const status = typeof init === "number" ? init : (init?.status || 307);
+    const headers = new Headers(typeof init === "object" ? init?.headers : {});
+    headers.set("location", String(url));
+    return new NextResponse(null, { status, headers });
+  }
+  static next(init = {}) {
+    return new NextResponse(null, { status: 200, ...init });
+  }
+  static rewrite(url, init = {}) {
+    return new NextResponse(null, { status: 200, ...init });
+  }
+}
+
+class NextRequest extends Request {
+  constructor(input, init) {
+    super(input, init);
+    this.nextUrl = new URL(typeof input === "string" ? input : input.url);
+    this.cookies = {
+      get() { return undefined; },
+      getAll() { return []; },
+      has() { return false; },
+    };
+    this.ip = "127.0.0.1";
+    this.geo = {};
+  }
+}
+
+export { NextResponse, NextRequest };
+export async function connection() {}
+export function after(fn) {
+  if (typeof fn === "function") {
+    try { Promise.resolve(fn()).catch(() => {}); } catch {}
+  }
+}
+export function userAgent() { return { ua: "ve-api-verifier", isBot: false }; }
+`;
+}
+
+function createNextHeadersShim() {
+  return `
+export async function headers() {
+  return new Headers(globalThis.__VE_API_CTX__?.headers || {});
+}
+export async function cookies() {
+  const store = new Map(Object.entries(globalThis.__VE_API_CTX__?.cookies || {}));
+  return {
+    get(name) { return store.has(name) ? { name, value: store.get(name) } : undefined; },
+    getAll() { return Array.from(store.entries()).map(([name, value]) => ({ name, value })); },
+    has(name) { return store.has(name); },
+    set(name, value) { store.set(name, String(value)); },
+    delete(name) { store.delete(name); },
+  };
+}
+export async function draftMode() { return { isEnabled: false, enable() {}, disable() {} }; }
+`;
+}
+
+function createNextCacheShim() {
+  return `
+export function revalidateTag() {}
+export function revalidatePath() {}
+export function updateTag() {}
+export function cacheLife() {}
+export function cacheTag() {}
+export function unstable_cache(fn) { return fn; }
+export function unstable_noStore() {}
+`;
+}
+
+function createAuthStub() {
+  return `
+function getCtxSession() {
+  const ctx = globalThis.__VE_API_CTX__ || {};
+  return ctx.session ?? null;
+}
+
+export const auth = {
+  api: {
+    async getSession() { return getCtxSession(); },
+    async signOut() { return { success: true }; },
+    async listSessions() { return []; },
+  },
+  async handler(req) {
+    return new Response(JSON.stringify({ ok: true, url: req?.url || "/api/auth" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  },
+};
+export async function getSession() { return getCtxSession(); }
+export async function requireSession() {
+  const s = getCtxSession();
+  if (!s) throw new Error("Unauthorized");
+  return s;
+}
+export async function requireAdmin() {
+  const s = getCtxSession();
+  if (!s || s.user?.role !== "admin") throw new Error("Forbidden");
+  return s;
+}
+export default auth;
+`;
+}
+
+function createPrismaDbStub() {
+  return `
+function makeModelProxy() {
+  return new Proxy({}, {
+    get(_t, prop) {
+      if (prop === "then") return undefined;
+      const p = String(prop);
+      if (p === "findMany" || p === "groupBy") return async () => [];
+      if (p === "count") return async () => 0;
+      if (p === "aggregate") return async () => ({ _count: { _all: 0 } });
+      if (p === "findUnique" || p === "findFirst") return async () => null;
+      if (p === "createMany" || p === "updateMany" || p === "deleteMany") return async () => ({ count: 0 });
+      return async () => null;
+    },
+  });
+}
+
+const prismaProxy = new Proxy({}, {
+  get(_t, prop) {
+    if (prop === "then" || prop === "__esModule") return undefined;
+    const p = String(prop);
+    if (p === "$transaction") {
+      return async (arg) => {
+        if (typeof arg === "function") return arg(prismaProxy);
+        if (Array.isArray(arg)) return Promise.all(arg);
+        return [];
+      };
+    }
+    if (p === "$queryRaw" || p === "$queryRawUnsafe") return async () => [];
+    if (p === "$executeRaw" || p === "$executeRawUnsafe") return async () => 0;
+    if (p === "$connect" || p === "$disconnect") return async () => {};
+    return makeModelProxy(p);
+  },
+});
+
+export const prisma = prismaProxy;
+export const db = prismaProxy;
+export default prismaProxy;
+`;
+}
+
+function createBetterAuthNextStub() {
+  return `
+export function toNextJsHandler(authObj) {
+  const h = async (req) => {
+    if (authObj && typeof authObj.handler === "function") return authObj.handler(req);
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  return { GET: h, POST: h };
+}
+`;
+}
+
+function createPrismaGeneratedStub(originalPath) {
+  const enumNames = new Set([
+    "ContentFeedbackKind",
+    "ContentFeedbackStatus",
+    "MediaType",
+    "MediaColor",
+    "StatisticsMode",
+    "StatisticsType",
+    "SubscriptionType",
+    "SubscriptionStatus",
+    "BillingPeriod",
+    "GoalType",
+    "GoalStatus",
+    "AppRole",
+    "VocableType",
+    "GrammarRelationType",
+    "PracticeMode",
+  ]);
+  if (originalPath && fs.existsSync(originalPath)) {
+    try {
+      const dir = fs.statSync(originalPath).isDirectory() ? originalPath : path.dirname(originalPath);
+      const candidates = [
+        originalPath,
+        path.join(dir, "enums.ts"),
+        path.join(dir, "index.d.ts"),
+        path.join(dir, "index.js"),
+        path.join(dir, "client.ts"),
+      ];
+      for (const f of candidates) {
+        if (fs.existsSync(f) && fs.statSync(f).isFile()) {
+          const txt = fs.readFileSync(f, "utf8");
+          const re = /\b(?:export\s+(?:const|enum)|exports\.)\s*([A-Za-z_][A-Za-z0-9_]*)/g;
+          let m;
+          while ((m = re.exec(txt)) !== null) {
+            if (m[1] !== "Prisma" && m[1] !== "PrismaClient" && m[1] !== "default" && m[1] !== "__esModule") {
+              enumNames.add(m[1]);
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+  const lines = [
+    `function makeEnum() { return new Proxy({}, { get: (_t, p) => (typeof p === "symbol" ? undefined : String(p)) }); }`,
+    `export class PrismaClient {}`,
+    `export const Prisma = { sql: (s) => s, join: (a) => a, empty: "", raw: (s) => s, Decimal: Number, DbNull: Symbol("DbNull"), JsonNull: Symbol("JsonNull"), AnyNull: Symbol("AnyNull") };`,
+  ];
+  for (const name of enumNames) {
+    lines.push(`export const ${name} = makeEnum();`);
+  }
+  return lines.join("\n");
+}
+
+function createExternalInfraStub(pkgName) {
+  return `
+const noopProxy = new Proxy(function VeStub() { return noopProxy; }, {
+  get(_t, prop) {
+    if (prop === "then") return undefined;
+    if (prop === "__esModule") return true;
+    if (prop === "default") return noopProxy;
+    return noopProxy;
+  },
+  apply() { return Promise.resolve({ ok: true, id: "ve_stub_1", url: "/en/subscription?success=1", data: null, error: null }); },
+  construct() { return noopProxy; },
+});
+export default noopProxy;
+export const Resend = noopProxy;
+export const Stripe = noopProxy;
+export const captureException = () => {};
+export const captureMessage = () => {};
+export const withScope = (cb) => { if (typeof cb === "function") cb({ setTag() {}, setExtra() {} }); };
+`;
+}
+
+function isCacheValid(outFile, metaFile) {
+  if (!fs.existsSync(outFile) || !fs.existsSync(metaFile)) return false;
+  try {
+    const meta = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+    const selfStat = fs.statSync(SELF_API_SCRIPT);
+    if (!meta || meta.selfMtimeMs !== selfStat.mtimeMs || meta.selfSize !== selfStat.size || !Array.isArray(meta.files)) {
+      return false;
+    }
+    for (const f of meta.files) {
+      if (!fs.existsSync(f.path)) return false;
+      const st = fs.statSync(f.path);
+      if (st.mtimeMs !== f.mtimeMs || st.size !== f.size) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function bundleApiRoute(projectRoot, tsconfigPaths, relPath, cacheDir) {
+  const absEntry = path.resolve(projectRoot, relPath);
+  const hash = crypto.createHash("sha256").update(normalizePosix(absEntry)).digest("hex").slice(0, 14);
+  const apiCacheDir = path.join(cacheDir, "api_bundles");
+  fs.mkdirSync(apiCacheDir, { recursive: true });
+  const outFile = path.join(apiCacheDir, `route_${hash}.cjs`);
+  const metaFile = path.join(apiCacheDir, `route_${hash}.meta.json`);
+
+  if (isCacheValid(outFile, metaFile)) {
+    return outFile;
+  }
+
+  const plugin = {
+    name: "ve-api-runtime",
+    setup(build) {
+      build.onResolve({ filter: /^next\/server$/ }, () => ({ path: "next/server", namespace: "ve-next-server" }));
+      build.onResolve({ filter: /^next\/headers$/ }, () => ({ path: "next/headers", namespace: "ve-next-headers" }));
+      build.onResolve({ filter: /^next\/cache$/ }, () => ({ path: "next/cache", namespace: "ve-next-cache" }));
+      build.onResolve({ filter: /^server-only$/ }, () => ({ path: "server-only", namespace: "ve-empty" }));
+      build.onResolve({ filter: /^better-auth\/next-js$/ }, () => ({ path: "better-auth/next-js", namespace: "ve-better-auth-next" }));
+      build.onResolve({ filter: /^(?:stripe|resend|@sentry\/nextjs|@prisma\/adapter-pg|pg|ioredis|better-auth(?:\/.*)?)$/ }, (a) => ({
+        path: a.path,
+        namespace: "ve-infra-stub",
+      }));
+
+      build.onResolve({ filter: /.*/ }, (a) => {
+        // Resolve tsconfig aliases
+        let resolvedAbs = null;
+        for (const [pat, targets] of Object.entries(tsconfigPaths)) {
+          if (pat.endsWith("/*") && Array.isArray(targets) && targets.length > 0) {
+            const prefix = pat.slice(0, -1);
+            if (a.path.startsWith(prefix)) {
+              const rest = a.path.slice(prefix.length);
+              for (const t of targets) {
+                const cand = resolveWithExt(path.resolve(projectRoot, t.replace(/^\.\//, "").replace(/\*$/, ""), rest));
+                if (cand) {
+                  resolvedAbs = cand;
+                  break;
+                }
+              }
+            }
+          }
+          if (resolvedAbs) break;
+        }
+        if (!resolvedAbs && a.path.startsWith(".") && a.resolveDir) {
+          resolvedAbs = resolveWithExt(path.resolve(a.resolveDir, a.path));
+        }
+
+        if (resolvedAbs) {
+          const norm = normalizePosix(resolvedAbs);
+          if (norm.endsWith("/prisma/db.ts") || norm.endsWith("/prisma/db.js") || a.path === "@/prisma/db") {
+            return { path: resolvedAbs, namespace: "ve-prisma-db" };
+          }
+          if (norm.includes("/generated/prisma")) {
+            return { path: resolvedAbs, namespace: "ve-prisma-generated" };
+          }
+          if (norm.endsWith("/services/auth/index.ts") || norm.endsWith("/services/auth.ts") || a.path === "@/services/auth") {
+            return { path: resolvedAbs, namespace: "ve-auth-stub" };
+          }
+          return { path: resolvedAbs };
+        }
+        return null;
+      });
+
+      build.onLoad({ filter: /.*/, namespace: "ve-next-server" }, () => ({ contents: createNextServerShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "ve-next-headers" }, () => ({ contents: createNextHeadersShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "ve-next-cache" }, () => ({ contents: createNextCacheShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "ve-empty" }, () => ({ contents: "export {};", loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "ve-better-auth-next" }, () => ({ contents: createBetterAuthNextStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "ve-auth-stub" }, () => ({ contents: createAuthStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "ve-prisma-db" }, () => ({ contents: createPrismaDbStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "ve-prisma-generated" }, (a) => ({ contents: createPrismaGeneratedStub(a.path), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "ve-infra-stub" }, (a) => ({ contents: createExternalInfraStub(a.path), loader: "js" }));
+    },
+  };
+
+  const buildRes = await esbuild.build({
+    entryPoints: [absEntry],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile: outFile,
+    metafile: true,
+    nodePaths: [path.join(projectRoot, "node_modules")],
+    plugins: [plugin],
+    logLevel: "silent",
+  });
+
+  const trackedFiles = [];
+  for (const inputRel of Object.keys(buildRes.metafile?.inputs || {})) {
+    if (inputRel.includes(":")) continue; // virtual namespace
+    const abs = path.resolve(process.cwd(), inputRel);
+    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+      const st = fs.statSync(abs);
+      trackedFiles.push({ path: abs, mtimeMs: st.mtimeMs, size: st.size });
+    }
+  }
+  const selfStat = fs.statSync(SELF_API_SCRIPT);
+  fs.writeFileSync(
+    metaFile,
+    JSON.stringify({ selfMtimeMs: selfStat.mtimeMs, selfSize: selfStat.size, files: trackedFiles }),
+    "utf8"
+  );
+  return outFile;
+}
+
+async function invokeHandler(mod, method, url, reqInit, params, sessionMode) {
+  const fn = mod[method];
+  if (typeof fn !== "function") {
+    throw new Error(`HTTP-Handler \`${method}\` ist nicht exportiert`);
+  }
+
+  const session =
+    sessionMode === "admin"
+      ? { user: { id: "ve-admin-1", email: "admin@example.com", name: "Admin", role: "admin" }, session: { id: "ve-sess-admin", userId: "ve-admin-1" } }
+      : sessionMode === "user"
+        ? { user: { id: "ve-user-1", email: "ada@example.com", name: "Ada", role: "user" }, session: { id: "ve-sess-1", userId: "ve-user-1" } }
+        : null;
+
+  const headersObj = { "x-forwarded-for": `10.0.${Math.floor(Math.random() * 200)}.${Math.floor(Math.random() * 200)}`, ...(reqInit?.headers || {}) };
+  globalThis.__VE_API_CTX__ = { session, headers: headersObj, cookies: {} };
+
+  const req = new Request(url, { method, ...reqInit, headers: headersObj });
+  // Attach nextUrl compatibility for handlers reading NextRequest.nextUrl
+  req.nextUrl = new URL(url);
+  const ctx = { params: Promise.resolve(params || {}) };
+
+  const started = Date.now();
+  let res;
+  try {
+    res = await fn(req, ctx);
+  } catch (err) {
+    const msg = String(err?.digest || err?.message || err || "");
+    if (msg.includes("NEXT_HTTP_ERROR_FALLBACK;404") || msg.includes("NEXT_NOT_FOUND")) {
+      res = new Response("Not Found", { status: 404 });
+    } else if (msg.includes("NEXT_HTTP_ERROR_FALLBACK;403") || msg.includes("NEXT_FORBIDDEN")) {
+      res = new Response("Forbidden", { status: 403 });
+    } else if (msg.includes("NEXT_HTTP_ERROR_FALLBACK;401") || msg.includes("NEXT_UNAUTHORIZED")) {
+      res = new Response("Unauthorized", { status: 401 });
+    } else if (msg.includes("NEXT_REDIRECT")) {
+      res = new Response(null, { status: 307 });
+    } else {
+      throw err;
+    }
+  }
+  const durationMs = Date.now() - started;
+
+  if (!res || typeof res.status !== "number") {
+    throw new Error(`Handler \`${method}\` lieferte kein gültiges Response-Objekt`);
+  }
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {}
+  const respHeaders = {};
+  try {
+    res.headers?.forEach((v, k) => { respHeaders[k] = v; });
+  } catch {}
+  return { status: res.status, text, json, headers: respHeaders, durationMs };
+}
+
+function buildRequestInitForHttpCase(method, hcCase) {
+  if (method === "GET" || method === "HEAD") return {};
+  if (
+    (hcCase.request_content_type === "form" || hcCase.request_content_type === "application/x-www-form-urlencoded") &&
+    hcCase.request_body
+  ) {
+    try {
+      const normalized = hcCase.request_body.replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/g, '$1"$2":');
+      const parsed = JSON.parse(normalized);
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(parsed)) {
+        fd.append(k, String(v ?? ""));
+      }
+      return { body: fd };
+    } catch {
+      return {
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: hcCase.request_body,
+      };
+    }
+  }
+  if (hcCase.request_body) {
+    return {
+      headers: { "content-type": hcCase.request_content_type === "json" ? "application/json" : (hcCase.request_content_type || "application/json") },
+      body: hcCase.request_body,
+    };
+  }
+  return { headers: { "content-type": "application/json" }, body: "{}" };
+}
+
+async function main() {
+  const args = parseArgs(process.argv);
+  const manifest = JSON.parse(fs.readFileSync(args.manifest, "utf8"));
+  const cacheDir = path.resolve(args.cache);
+  fs.mkdirSync(cacheDir, { recursive: true });
+
+  const projectRoot = path.resolve(manifest.root_dir);
+  const tsconfigPaths = loadTsconfigPaths(projectRoot);
+  const allApiRoutes = manifest.api_routes || [];
+  const allHttpContracts = manifest.http_contracts || [];
+  const { httpEngine, authConfig, accounts } = getEffectiveConfig(manifest);
+
+  // Set deterministic env vars from manifest
+  for (const [k, v] of Object.entries(manifest.env_vars || {})) {
+    if (process.env[k] === undefined) process.env[k] = String(v);
+  }
+
+  // Inspect .env readiness for ALL configured accounts in ve.config.json (booleans & missing keys only, NEVER values!)
+  if (args.checkEnvAuth) {
+    const accountStatuses = accounts.map((acc) => {
+      const res = resolveAccountEnvCredentials(projectRoot, acc);
+      return {
+        id: acc.id,
+        label: acc.label,
+        role: acc.role,
+        auth: acc.auth,
+        enabled: acc.enabled !== false,
+        email_env: acc.email_env || null,
+        password_env: acc.password_env || null,
+        token_env: acc.token_env || null,
+        env_ready: res.configured,
+        missing_envs: res.missingEnvs,
+      };
+    });
+    console.log(JSON.stringify({
+      accounts: accountStatuses,
+      auth_plugins: listAuthPlugins(),
+      active_auth_plugin: authConfig.plugin,
+    }));
+    return;
+  }
+
+  // Real login via configured Auth Plugin (better-auth, bearer-token, custom-cookie)
+  if (args.liveLoginJson) {
+    const spec = JSON.parse(args.liveLoginJson);
+    const accountId = String(spec.account_id || spec.role || "user");
+    const accCfg = accounts.find((a) => a.id === accountId) || accounts.find((a) => a.role === accountId) || null;
+    const pluginId = String(spec.plugin || authConfig.plugin || "better-auth");
+    const plugin = getAuthPlugin(pluginId);
+    if (!plugin) {
+      console.log(JSON.stringify({ ok: false, error: `Auth-Plugin "${pluginId}" nicht gefunden.` }));
+      return;
+    }
+
+    const baseUrl = String(spec.base_url || authConfig.base_url || httpEngine.base_url || "http://localhost:3000").replace(/\/+$/, "");
+    let credentials = {
+      email: String(spec.email || "").trim(),
+      password: String(spec.password || ""),
+      token: String(spec.token || "").trim(),
+    };
+    if (spec.use_env || (!credentials.email && !credentials.password && !credentials.token)) {
+      const resolved = resolveAccountEnvCredentials(projectRoot, accCfg);
+      if (!resolved.configured || !resolved.credentials) {
+        const missingList = resolved.missingEnvs.length > 0 ? resolved.missingEnvs.join(", ") : "Zugangsdaten";
+        console.log(JSON.stringify({
+          ok: false,
+          account_id: accountId,
+          missing_envs: resolved.missingEnvs,
+          error: `Account „${accCfg?.label || accountId}“ hat fehlende .env-Variablen: ${missingList} (konfiguriert in ve.config.json).`,
+        }));
+        return;
+      }
+      credentials = resolved.credentials;
+    }
+
+    const loginRes = await plugin.login({ baseUrl, authConfig, credentials });
+    console.log(JSON.stringify({ ...loginRes, account_id: accountId, role: accCfg?.role || accountId }));
+    return;
+  }
+
+  // Interactive single-call mode for Workbench API Tester
+  if (args.invokeJson) {
+    const spec = JSON.parse(args.invokeJson);
+    const mode = spec.mode === "live" || spec.mode === "live_http" ? "live" : "in_process";
+    const accountId = String(spec.account_id || spec.session || "guest");
+
+    // Mode A: Real HTTP (curl/fetch) request against the user's running backend
+    if (mode === "live") {
+      const baseUrl = String(spec.base_url || httpEngine.base_url || "http://localhost:3000").replace(/\/+$/, "");
+      const rawUrl = String(spec.url || spec.route || "/").trim();
+      const targetUrl = rawUrl.startsWith("http") ? rawUrl : `${baseUrl}${rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`}`;
+      const method = String(spec.method || "GET").toUpperCase();
+      const reqHeaders = { ...(spec.auth_headers || {}) };
+      if (spec.cookie && String(spec.cookie).trim()) {
+        reqHeaders["cookie"] = String(spec.cookie).trim();
+      }
+      if (spec.authorization && String(spec.authorization).trim()) {
+        reqHeaders["authorization"] = String(spec.authorization).trim();
+      }
+      const reqInit = { method, headers: reqHeaders };
+      const contentType = spec.content_type || "application/json";
+      if (method !== "GET" && method !== "HEAD" && spec.body !== undefined && spec.body !== null && String(spec.body).length > 0) {
+        reqHeaders["content-type"] = contentType;
+        reqInit.body = String(spec.body);
+      }
+      const curlCmd = buildCurlCommand({
+        method,
+        url: targetUrl,
+        contentType,
+        body: reqInit.body,
+        accountId,
+        authPluginId: authConfig.plugin,
+      });
+      const started = Date.now();
+      try {
+        const res = await fetch(targetUrl, reqInit);
+        const durationMs = Date.now() - started;
+        const text = await res.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch {}
+        const respHeaders = {};
+        res.headers?.forEach((v, k) => { respHeaders[k] = v; });
+        console.log(JSON.stringify({
+          ok: true,
+          mode: "live",
+          method,
+          url: targetUrl,
+          account_id: accountId,
+          session: accountId,
+          curl_cmd: curlCmd,
+          status: res.status,
+          durationMs,
+          headers: respHeaders,
+          text,
+          json,
+        }));
+      } catch (err) {
+        console.log(JSON.stringify({
+          ok: false,
+          mode: "live",
+          unreachable: true,
+          url: targetUrl,
+          curl_cmd: curlCmd,
+          error: `Backend auf ${baseUrl} nicht erreichbar (${err?.cause?.code || err?.message || String(err)}). Starte dein Backend oder schalte die HTTP/API-Engine in Plugins & Accounts auf „In-Process“.`,
+        }));
+      }
+      return;
+    }
+
+    // Mode B: In-Process route.ts handler (no running backend, no DB)
+    const matched = allApiRoutes.find(
+      (r) =>
+        (spec.file_path && r.file_path.toLowerCase() === String(spec.file_path).toLowerCase()) ||
+        (spec.route && r.route.toLowerCase() === String(spec.route).toLowerCase())
+    );
+    if (!matched) {
+      console.log(JSON.stringify({ ok: false, mode: "in_process", error: `API-Route nicht gefunden: ${spec.route || spec.file_path}` }));
+      return;
+    }
+    try {
+      const bundlePath = await bundleApiRoute(projectRoot, tsconfigPaths, matched.file_path, cacheDir);
+      delete require.cache[bundlePath];
+      const mod = require(bundlePath);
+      const method = String(spec.method || matched.methods?.[0] || "GET").toUpperCase();
+      const { concrete, params } = materializeRoutePath(matched.route);
+      const rawUrl = spec.url && String(spec.url).trim() ? String(spec.url).trim() : concrete;
+      const fullUrl = rawUrl.startsWith("http") ? rawUrl : `http://localhost:3000${rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`}`;
+      const reqInit = {};
+      if (method !== "GET" && method !== "HEAD" && spec.body !== undefined && spec.body !== null && String(spec.body).length > 0) {
+        if (spec.content_type === "form") {
+          const parsed = JSON.parse(String(spec.body));
+          const fd = new FormData();
+          for (const [k, v] of Object.entries(parsed)) fd.append(k, String(v ?? ""));
+          reqInit.body = fd;
+        } else {
+          reqInit.headers = { "content-type": spec.content_type || "application/json" };
+          reqInit.body = String(spec.body);
+        }
+      }
+      const accCfg = accounts.find((a) => a.id === accountId);
+      const roleName = accCfg?.role || accountId;
+      const resp = await invokeHandler(mod, method, fullUrl, reqInit, params, roleName);
+      const curlCmd = buildCurlCommand({
+        method,
+        url: fullUrl,
+        contentType: spec.content_type || "application/json",
+        body: typeof reqInit.body === "string" ? reqInit.body : null,
+        accountId,
+        authPluginId: authConfig.plugin,
+      });
+      console.log(JSON.stringify({ ok: true, mode: "in_process", method, url: fullUrl, account_id: accountId, session: accountId, curl_cmd: curlCmd, ...resp }));
+    } catch (err) {
+      console.log(JSON.stringify({ ok: false, mode: "in_process", error: err?.message || String(err) }));
+    }
+    return;
+  }
+
+  const apiRoutes = args.onlyRoute
+    ? allApiRoutes.filter(
+        (r) =>
+          r.file_path.toLowerCase() === args.onlyRoute.toLowerCase() ||
+          r.route.toLowerCase() === args.onlyRoute.toLowerCase()
+      )
+    : allApiRoutes;
+  const httpContracts = args.onlyRoute
+    ? allHttpContracts.filter((hc) => apiRoutes.some((r) => routesMatch(r.route, hc.path)))
+    : allHttpContracts;
+
+  const results = [];
+  const loadedModules = new Map();
+
+  async function loadRouteModule(routeSpec) {
+    if (loadedModules.has(routeSpec.file_path)) return loadedModules.get(routeSpec.file_path);
+    try {
+      const bundlePath = await bundleApiRoute(projectRoot, tsconfigPaths, routeSpec.file_path, cacheDir);
+      delete require.cache[bundlePath];
+      const mod = require(bundlePath);
+      loadedModules.set(routeSpec.file_path, { ok: true, mod });
+      return { ok: true, mod };
+    } catch (err) {
+      const entry = { ok: false, error: err?.message || String(err) };
+      loadedModules.set(routeSpec.file_path, entry);
+      return entry;
+    }
+  }
+
+  // Track which (route, method) pairs already have explicit @http cases
+  const coveredByHttpContract = new Set();
+
+  // Compute total tasks upfront for live progress reporting
+  const explicitCaseCount = httpContracts.reduce((acc, hc) => acc + (hc.cases?.length || 0), 0);
+  const autoTasks = [];
+  const transportMode = httpEngine.mode === "live_http" ? "live_http" : "in_process";
+  const liveBaseUrl = String(httpEngine.base_url || authConfig.base_url || "http://localhost:3000").replace(/\/+$/, "");
+  const enabledAccounts = accounts.filter((a) => a.enabled !== false);
+  const authAccounts = enabledAccounts.filter((a) => a.auth !== "none" && a.role !== "guest");
+
+  // Pre-authenticate enabled accounts for live_http mode using the active Auth Plugin
+  const preSuppliedSessions = args.liveSessionsJson ? JSON.parse(args.liveSessionsJson) : {};
+  const liveAuthByAccount = new Map();
+  if (transportMode === "live_http") {
+    const authPlugin = getAuthPlugin(authConfig.plugin);
+    for (const acc of authAccounts) {
+      if (preSuppliedSessions[acc.id]?.headers) {
+        liveAuthByAccount.set(acc.id, { ok: true, headers: preSuppliedSessions[acc.id].headers, source: "workbench_session" });
+        continue;
+      }
+      const envRes = resolveAccountEnvCredentials(projectRoot, acc);
+      if (!envRes.configured || !envRes.credentials) {
+        liveAuthByAccount.set(acc.id, {
+          ok: false,
+          missingEnvs: envRes.missingEnvs,
+          error: `Account „${acc.label}“ (${acc.id}) hat fehlende .env-Variablen: ${envRes.missingEnvs.join(", ")} (konfiguriert in ve.config.json)`,
+        });
+        continue;
+      }
+      if (!authPlugin) {
+        liveAuthByAccount.set(acc.id, { ok: false, error: `Auth-Plugin "${authConfig.plugin}" nicht gefunden` });
+        continue;
+      }
+      const loginRes = await authPlugin.login({
+        baseUrl: liveBaseUrl,
+        authConfig,
+        credentials: envRes.credentials,
+      });
+      if (loginRes.ok) {
+        liveAuthByAccount.set(acc.id, { ok: true, headers: loginRes.headers || (loginRes.cookie ? { cookie: loginRes.cookie } : {}), source: authPlugin.id });
+      } else {
+        liveAuthByAccount.set(acc.id, { ok: false, error: loginRes.error || "Login fehlgeschlagen" });
+      }
+    }
+  }
+
+  function buildSampleQueryForMethod(routeSpec, method) {
+    const ms = (routeSpec?.method_schemas || []).find(
+      (s) => String(s.method || "").toUpperCase() === String(method || "").toUpperCase()
+    );
+    if (!ms || !Array.isArray(ms.query_params) || ms.query_params.length === 0) return "";
+    const qs = new URLSearchParams();
+    for (const qp of ms.query_params) {
+      if (qp.required || qp.example) {
+        qs.set(qp.name, qp.example ?? (qp.ty === "number" ? "1" : qp.ty === "boolean" ? "true" : "sample"));
+      }
+    }
+    const str = qs.toString();
+    return str ? `?${str}` : "";
+  }
+
+  async function executeApiCall({ routeSpec, method, pathPattern, querySuffix = "", reqInit, accountId, roleName, requestBodyLabel }) {
+    const { concrete: basePath, params } = materializeRoutePath(pathPattern);
+    const concrete = querySuffix && !basePath.includes("?") ? `${basePath}${querySuffix}` : basePath;
+    const fullUrl = transportMode === "live_http" ? `${liveBaseUrl}${concrete}` : `http://localhost:3000${concrete}`;
+    const curlCmd = buildCurlCommand({
+      method,
+      url: fullUrl,
+      contentType: reqInit?.headers?.["content-type"] || "application/json",
+      body: requestBodyLabel || (typeof reqInit?.body === "string" ? reqInit.body : null),
+      accountId,
+      authPluginId: authConfig.plugin,
+    });
+
+    if (transportMode === "live_http") {
+      const headers = { ...(reqInit?.headers || {}) };
+      if (accountId && accountId !== "guest") {
+        const sess = liveAuthByAccount.get(accountId);
+        if (!sess || !sess.ok) {
+          return { ok: false, curlCmd, error: sess?.error || `Keine Live-Session für Account "${accountId}"` };
+        }
+        Object.assign(headers, sess.headers || {});
+      }
+      const started = Date.now();
+      try {
+        const res = await fetch(fullUrl, { method, ...reqInit, headers });
+        const durationMs = Date.now() - started;
+        const text = await res.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch {}
+        const respHeaders = {};
+        res.headers?.forEach((v, k) => { respHeaders[k] = v; });
+        return {
+          ok: true,
+          resp: { status: res.status, text, json, headers: respHeaders, durationMs },
+          exchange: {
+            transport: "live_http",
+            method,
+            url: fullUrl,
+            session: accountId,
+            curl_cmd: curlCmd,
+            request_body: requestBodyLabel || null,
+            status: res.status,
+            duration_ms: durationMs,
+            headers: respHeaders,
+            body_json: json,
+            body_text: (text || "").slice(0, 4000),
+          },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          curlCmd,
+          error: `Live-HTTP-Fehler (${liveBaseUrl}): ${err?.cause?.code || err?.message || String(err)}`,
+        };
+      }
+    }
+
+    // in_process transport
+    const loaded = await loadRouteModule(routeSpec);
+    if (!loaded.ok) {
+      return { ok: false, curlCmd, error: `Route ${routeSpec.file_path} nicht ladbar: ${loaded.error}` };
+    }
+    try {
+      const resp = await invokeHandler(loaded.mod, method, fullUrl, reqInit, params, roleName || accountId);
+      return {
+        ok: true,
+        resp,
+        exchange: {
+          transport: "in_process",
+          method,
+          url: concrete,
+          session: accountId,
+          curl_cmd: curlCmd,
+          request_body: requestBodyLabel || null,
+          status: resp.status,
+          duration_ms: resp.durationMs,
+          headers: resp.headers || {},
+          body_json: resp.json,
+          body_text: (resp.text || "").slice(0, 4000),
+        },
+      };
+    } catch (err) {
+      return { ok: false, curlCmd, error: `Unbehandelter Fehler im API-Handler: ${err?.message || String(err)}` };
+    }
+  }
+
+  for (const r of apiRoutes) {
+    for (const m of r.methods || []) {
+      const hasExplicit = httpContracts.some(
+        (hc) => hc.method.toUpperCase() === m.toUpperCase() && routesMatch(r.route, hc.path)
+      );
+      if (r.requires_auth) {
+        if (!hasExplicit) {
+          autoTasks.push({ kind: "auth_guard", route: r, method: m, account: { id: "guest", label: "Guest", role: "guest" } });
+        }
+        // Test EVERY configured authenticated account (from ve.config.json) on GET routes — never silently ignore!
+        if (m.toUpperCase() === "GET") {
+          for (const acc of authAccounts) {
+            autoTasks.push({ kind: "account_auth", route: r, method: m, account: acc });
+          }
+        }
+      } else if (!hasExplicit) {
+        autoTasks.push({
+          kind: m === "GET" ? "smoke_get" : "malformed_input",
+          route: r,
+          method: m,
+          account: { id: "guest", label: "Guest", role: "guest" },
+        });
+      }
+    }
+  }
+
+  const totalTasks = explicitCaseCount + autoTasks.length;
+  let doneTasks = 0;
+
+  // 1. Execute all explicit @http contract cases
+  for (const hc of httpContracts) {
+    const matchedRoute = apiRoutes.find((r) => routesMatch(r.route, hc.path));
+    for (const c of hc.cases || []) {
+      const started = Date.now();
+      const scenarioId = `api::${hc.method} ${hc.path}::${c.name}`;
+      const checks = [];
+      let exchange = null;
+
+      if (!matchedRoute && transportMode === "in_process") {
+        checks.push({ label: "route_exists", passed: false, detail: `Keine Next.js route.ts für ${hc.path} gefunden` });
+      } else {
+        if (matchedRoute) coveredByHttpContract.add(`${matchedRoute.route}::${hc.method.toUpperCase()}`);
+        const reqInit = buildRequestInitForHttpCase(hc.method.toUpperCase(), c);
+        const isUnauthCase = c.expected_status === 401 || c.name.toLowerCase().includes("unauth");
+        const firstAuthAcc = authAccounts[0];
+        const accountId = isUnauthCase ? "guest" : matchedRoute?.requires_auth ? (firstAuthAcc?.id || "user") : "guest";
+        const roleName = isUnauthCase ? "guest" : matchedRoute?.requires_auth ? (firstAuthAcc?.role || "user") : "guest";
+
+        const callRes = await executeApiCall({
+          routeSpec: matchedRoute,
+          method: hc.method.toUpperCase(),
+          pathPattern: hc.path,
+          reqInit,
+          accountId,
+          roleName,
+          requestBodyLabel: c.request_body || null,
+        });
+
+        if (!callRes.ok) {
+          checks.push({ label: "handler_exec", passed: false, detail: callRes.error });
+        } else {
+          const { resp } = callRes;
+          exchange = callRes.exchange;
+          const statusOk = resp.status === c.expected_status;
+          checks.push({
+            label: `HTTP ${c.expected_status}`,
+            passed: statusOk,
+            detail: statusOk
+              ? `${transportMode === "live_http" ? "Live-Server" : "Realer Handler"} lieferte HTTP ${resp.status} (${resp.durationMs}ms)`
+              : `Erwartet HTTP ${c.expected_status}, erhalten HTTP ${resp.status} (Body: ${resp.text.slice(0, 140)})`,
+          });
+
+          if (hc.within_ms && hc.within_ms > 0) {
+            const withinOk = resp.durationMs <= hc.within_ms;
+            checks.push({
+              label: `within ${hc.within_ms}ms`,
+              passed: withinOk,
+              detail: `${resp.durationMs}ms <= ${hc.within_ms}ms`,
+            });
+          }
+
+          for (const needle of c.expected_body_contains || []) {
+            const found = resp.text.includes(needle);
+            checks.push({
+              label: `body contains "${needle}"`,
+              passed: found,
+              detail: found ? `"${needle}" in Response gefunden` : `"${needle}" fehlt in "${resp.text.slice(0, 140)}"`,
+            });
+          }
+
+          for (const field of c.expected_json_fields || []) {
+            const hasField = Boolean(resp.json && typeof resp.json === "object" && Object.prototype.hasOwnProperty.call(resp.json, field));
+            checks.push({
+              label: `json.${field}`,
+              passed: hasField,
+              detail: hasField
+                ? `JSON-Feld "${field}" vorhanden`
+                : `JSON-Feld "${field}" fehlt (Keys: ${resp.json && typeof resp.json === "object" ? Object.keys(resp.json).join(", ") : "kein JSON"})`,
+            });
+          }
+        }
+      }
+
+      const passed = checks.length > 0 && checks.every((ch) => ch.passed);
+      const resObj = {
+        scenario_id: scenarioId,
+        component: `${hc.method} ${hc.path}`,
+        outcome: `@http ${c.name}`,
+        passed,
+        blame: passed ? null : "BACKEND_DEFECT",
+        duration_ms: Date.now() - started,
+        checks,
+        observed: {
+          route: matchedRoute?.file_path || hc.path,
+          slots: {},
+          body_text: exchange ? exchange.body_text : null,
+          error_text: passed ? null : checks.find((ch) => !ch.passed)?.detail || null,
+          called_effects: [],
+          navigation_events: [],
+          uncaught_error: null,
+          sync_submitting: false,
+          final_submitting: false,
+        },
+        trace: exchange
+          ? [
+              {
+                at_ms: exchange.duration_ms,
+                phase: "async",
+                kind: "http_response",
+                message: `${exchange.method} ${exchange.url} -> HTTP ${exchange.status} (${exchange.duration_ms}ms)`,
+                data: exchange,
+              },
+            ]
+          : [],
+      };
+      results.push(resObj);
+      doneTasks++;
+      emitProgress(args.streamProgress, { phase: "api", done: doneTasks, total: totalTasks, result: resObj });
+    }
+  }
+
+  // 2. Execute automatic checks (Auth-Guard, configured Accounts, Smoke, Validation)
+  for (const task of autoTasks) {
+    const started = Date.now();
+    const { route: r, method, kind, account } = task;
+    const scenarioId = kind === "account_auth"
+      ? `api::${method} ${r.route}::account_${account.id}`
+      : `api::${method} ${r.route}::${kind}`;
+    const checks = [];
+    let exchange = null;
+
+    if (kind === "auth_guard") {
+      const reqBody = method === "GET" || method === "HEAD" ? null : "{}";
+      const reqInit = reqBody ? { headers: { "content-type": "application/json" }, body: reqBody } : {};
+      const callRes = await executeApiCall({
+        routeSpec: r,
+        method,
+        pathPattern: r.route,
+        reqInit,
+        accountId: "guest",
+        roleName: "guest",
+        requestBodyLabel: reqBody,
+      });
+      if (!callRes.ok) {
+        checks.push({ label: "handler_exec", passed: false, detail: callRes.error });
+      } else {
+        exchange = callRes.exchange;
+        const resp = callRes.resp;
+        const ok = resp.status === 401 || resp.status === 403 || resp.status === 400 || resp.status === 429;
+        checks.push({
+          label: "auth_guard (guest rejected)",
+          passed: ok,
+          detail: ok
+            ? `Unauthentifizierter Zugriff blockiert mit HTTP ${resp.status} (${resp.durationMs}ms)`
+            : `Sicherheitsrisiko: Route ${method} ${r.route} lieferte HTTP ${resp.status} ohne Session!`,
+        });
+      }
+    } else if (kind === "account_auth") {
+      const envCheck = resolveAccountEnvCredentials(projectRoot, account);
+      const querySuffix = buildSampleQueryForMethod(r, method);
+      const callRes = await executeApiCall({
+        routeSpec: r,
+        method,
+        pathPattern: r.route,
+        querySuffix,
+        reqInit: {},
+        accountId: account.id,
+        roleName: account.role,
+        requestBodyLabel: null,
+      });
+      if (!callRes.ok) {
+        checks.push({
+          label: `account "${account.label}" (${account.id})`,
+          passed: false,
+          detail: callRes.error,
+        });
+      } else {
+        exchange = callRes.exchange;
+        const resp = callRes.resp;
+        const ok = resp.status !== 401 && resp.status < 500;
+        const envHint =
+          transportMode === "in_process" && !envCheck.configured
+            ? ` · Hinweis: für Live-HTTP fehlen in .env: ${envCheck.missingEnvs.join(", ")}`
+            : "";
+        checks.push({
+          label: `account "${account.label}" (${account.role})`,
+          passed: ok,
+          detail: ok
+            ? `Authentifiziert als „${account.label}“ → HTTP ${resp.status} (${resp.durationMs}ms, kein 401/500)${envHint}`
+            : `Unerwarteter Status HTTP ${resp.status} für Account „${account.label}“ (${resp.text.slice(0, 120)})`,
+        });
+      }
+    } else if (kind === "smoke_get") {
+      const querySuffix = buildSampleQueryForMethod(r, method);
+      const callRes = await executeApiCall({
+        routeSpec: r,
+        method,
+        pathPattern: r.route,
+        querySuffix,
+        reqInit: {},
+        accountId: "guest",
+        roleName: "guest",
+        requestBodyLabel: null,
+      });
+      if (!callRes.ok) {
+        checks.push({ label: "handler_exec", passed: false, detail: callRes.error });
+      } else {
+        exchange = callRes.exchange;
+        const resp = callRes.resp;
+        const ok = resp.status >= 200 && resp.status < 500;
+        checks.push({
+          label: "public_handler_smoke",
+          passed: ok,
+          detail: ok
+            ? `${transportMode === "live_http" ? "Live-Server" : "Realer Handler"} antwortet deterministisch mit HTTP ${resp.status} (${resp.durationMs}ms)`
+            : `Handler stürzte mit HTTP ${resp.status} ab (${resp.text.slice(0, 140)})`,
+        });
+      }
+    } else {
+      const badBody = "{not-valid-json";
+      const callRes = await executeApiCall({
+        routeSpec: r,
+        method,
+        pathPattern: r.route,
+        reqInit: { headers: { "content-type": "application/json" }, body: badBody },
+        accountId: "guest",
+        roleName: "guest",
+        requestBodyLabel: badBody,
+      });
+      if (!callRes.ok) {
+        checks.push({ label: "handler_exec", passed: false, detail: callRes.error });
+      } else {
+        exchange = callRes.exchange;
+        const resp = callRes.resp;
+        const ok = resp.status >= 200 && resp.status < 500;
+        checks.push({
+          label: "malformed_input_guard",
+          passed: ok,
+          detail: ok
+            ? `Ungültige Nutzlast sauber abgefangen mit HTTP ${resp.status} (${resp.durationMs}ms)`
+            : `Handler lieferte HTTP ${resp.status} bei kaputtem JSON (${resp.text.slice(0, 140)})`,
+        });
+      }
+    }
+
+    const passed = checks.length > 0 && checks.every((ch) => ch.passed);
+    const outcomeLabel =
+      kind === "auth_guard"
+        ? "Auth-Guard (Guest → 401/403)"
+        : kind === "account_auth"
+          ? `Account: ${account.label} (${account.role})`
+          : kind === "smoke_get"
+            ? "Public Smoke-Check"
+            : "Input-Validierung";
+
+    const resObj = {
+      scenario_id: scenarioId,
+      component: `${method} ${r.route}`,
+      outcome: outcomeLabel,
+      passed,
+      blame: passed ? null : "BACKEND_DEFECT",
+      duration_ms: Date.now() - started,
+      checks,
+      observed: {
+        route: r.file_path,
+        slots: {},
+        body_text: exchange ? exchange.body_text : null,
+        error_text: passed ? null : checks.find((ch) => !ch.passed)?.detail || null,
+        called_effects: [],
+        navigation_events: [],
+        uncaught_error: null,
+        sync_submitting: false,
+        final_submitting: false,
+      },
+      trace: exchange
+        ? [
+            {
+              at_ms: exchange.duration_ms,
+              phase: "async",
+              kind: "http_response",
+              message: `${exchange.method} ${exchange.url} -> HTTP ${exchange.status} (${exchange.duration_ms}ms)`,
+              data: exchange,
+            },
+          ]
+        : [],
+    };
+    results.push(resObj);
+    doneTasks++;
+    emitProgress(args.streamProgress, { phase: "api", done: doneTasks, total: totalTasks, result: resObj });
+  }
+
+  const passedCount = results.filter((r) => r.passed).length;
+  console.log(
+    JSON.stringify({
+      driver: transportMode === "live_http" ? "http-api-live-driver" : "http-api-inprocess-driver",
+      total_branches: results.length,
+      passed_branches: passedCount,
+      failed_branches: results.length - passedCount,
+      passed: passedCount === results.length,
+      results,
+    })
+  );
+}
+
+main().catch((err) => {
+  console.error(err?.stack || String(err));
+  process.exit(1);
+});

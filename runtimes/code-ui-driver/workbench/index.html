@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Auon · Verification Workbench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/workbench.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="btn-toggle-explorer" class="btn btn-icon" type="button" title="Seitenleiste ein-/ausblenden" aria-expanded="true" aria-controls="explorer-pane">
+        <span aria-hidden="true">☰</span>
+      </button>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">AU</span>
+        <div class="brand-text">
+          <span class="brand-title">Auon</span>
+          <span id="project-name" class="brand-sub">Lädt Projekt…</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Uniform Global View Switcher: EVERY tab consistently switches the main workspace -->
+    <nav class="global-nav" role="tablist" aria-label="Hauptbereiche">
+      <button id="nav-workbench" class="global-nav-tab active" data-view="workbench" type="button" role="tab" aria-selected="true">
+        Workbench
+      </button>
+      <button id="nav-status" class="global-nav-tab" data-view="status" type="button" role="tab" aria-selected="false">
+        Status <span id="badge-verify" class="nav-pill pill-neutral">—</span>
+      </button>
+      <button id="nav-docs" class="global-nav-tab" data-view="docs" type="button" role="tab" aria-selected="false">
+        Doku <span id="badge-docs-count" class="nav-pill pill-neutral">0</span>
+      </button>
+      <button id="nav-settings" class="global-nav-tab" data-view="settings" type="button" role="tab" aria-selected="false">
+        Einstellungen <span id="settings-attention-badge" class="mini-badge hidden">0</span>
+      </button>
+    </nav>
+
+    <!-- Pure Global Actions ONLY (zero mixed navigation targets) -->
+    <div class="topbar-actions">
+      <button id="btn-watch-toggle" class="btn btn-watch" type="button" aria-pressed="false" title="Runtime-abhängigen Watch-Mode umschalten">
+        <span class="watch-dot" aria-hidden="true"></span>
+        <span id="watch-btn-label">Watch</span>
+      </button>
+      <button id="btn-reanalyze" class="btn btn-ghost" type="button" title="Code neu parsen &amp; Sandbox neu bauen">
+        Neu laden
+      </button>
+      <button id="btn-verify-all" class="btn btn-primary" type="button">
+        ▶ Alles prüfen
+      </button>
+    </div>
+  </header>
+
+  <main id="bench-layout" class="bench-layout">
+    <!-- Pane 1: Uniform 2-Level Engine Explorer -->
+    <aside id="explorer-pane" class="explorer-pane" aria-label="Engine-Explorer">
+      <div class="explorer-head">
+        <!-- Level 1: Uniform Engine Plugin Switcher -->
+        <div class="engine-switcher" role="tablist" aria-label="Aktive Engine auswählen">
+          <button class="engine-switch-btn active" data-engine-tab="ve-core" type="button" role="tab" aria-selected="true">
+            <span class="engine-dot core" aria-hidden="true"></span>
+            <span>Auon Core</span>
+          </button>
+          <button class="engine-switch-btn" data-engine-tab="http-api" type="button" role="tab" aria-selected="false">
+            <span class="engine-dot api" aria-hidden="true"></span>
+            <span>HTTP / API</span>
+          </button>
+          <button class="engine-switch-btn" data-engine-tab="browser" type="button" role="tab" aria-selected="false">
+            <span class="engine-dot browser" aria-hidden="true"></span>
+            <span>Browser</span>
+          </button>
+        </div>
+
+        <!-- Level 2A: VE Core Sub-Navigation (Pages & Komponenten / Verträge) -->
+        <div id="subnav-ve-core" class="engine-subnav">
+          <div class="subnav-tabs" role="tablist" aria-label="VE Core Bereiche">
+            <button class="subnav-tab active" data-filter="pages" type="button" role="tab" aria-selected="true">
+              Pages <span id="count-pages" class="tab-count">0</span>
+            </button>
+            <button class="subnav-tab" data-filter="components" type="button" role="tab" aria-selected="false">
+              Komp. <span id="count-components" class="tab-count">0</span>
+            </button>
+          </div>
+          <div id="comp-subfilters" class="subfilter-row hidden" role="group" aria-label="Komponenten-Filter">
+            <button class="subfilter-chip active" data-comp-filter="all" type="button">
+              Alle <span id="count-comp-all" class="tab-count">0</span>
+            </button>
+            <button class="subfilter-chip" data-comp-filter="verified" type="button">
+              ★ Verträge <span id="count-comp-verified" class="tab-count">0</span>
+            </button>
+            <button class="subfilter-chip" data-comp-filter="interactive" type="button">
+              Interaktiv <span id="count-comp-interactive" class="tab-count">0</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Level 2B: HTTP / API Compact Context Bar (all routes directly underneath) -->
+        <div id="subnav-http-api" class="engine-subnav hidden">
+          <div class="explorer-meta-bar">
+            <span class="explorer-meta-text"><strong id="count-apis">0</strong> Routen · Modus: <strong id="explorer-api-mode-pill">In-Process</strong></span>
+            <button id="btn-explorer-api-settings" class="link-btn" type="button">Ändern →</button>
+          </div>
+        </div>
+
+        <!-- Level 2C: Chromium Browser Engine Sub-Navigation (Pages + E2E Stories) -->
+        <div id="subnav-browser" class="engine-subnav hidden">
+          <div class="subnav-tabs" role="tablist" aria-label="Chromium Bereiche">
+            <button class="subnav-tab active" data-browser-tab="pages" type="button" role="tab" aria-selected="true">
+              Pages <span id="count-browser-pages" class="tab-count">0</span>
+            </button>
+            <button class="subnav-tab" data-browser-tab="stories" type="button" role="tab" aria-selected="false">
+              E2E-Stories <span id="count-browser-stories" class="tab-count">0</span>
+            </button>
+          </div>
+          <div class="explorer-meta-bar">
+            <span class="explorer-meta-text">Modus: <strong id="explorer-browser-mode-pill">Headless · Alle</strong></span>
+            <button id="btn-explorer-browser-settings" class="link-btn" type="button">Ändern →</button>
+          </div>
+        </div>
+
+        <div class="search-wrap">
+          <input
+            id="explorer-search"
+            type="search"
+            class="search-input"
+            placeholder="Pages &amp; Komponenten suchen…"
+            aria-label="Einstiegspunkte durchsuchen"
+          />
+        </div>
+
+        <div id="explorer-quick-row" class="explorer-quick-row">
+          <button id="btn-mount-home" class="link-btn" type="button" title="Volle App-Startseite öffnen">
+            Startseite öffnen
+          </button>
+          <span class="quick-sep" aria-hidden="true">·</span>
+          <button id="btn-mount-verified" class="link-btn" type="button" title="Komponenten mit @ui.action Vertrag anzeigen">
+            ★ Verträge
+          </button>
+        </div>
+      </div>
+
+      <div id="explorer-list" class="explorer-list" role="region" aria-label="Gefilterte Einträge"></div>
+    </aside>
+
+    <!-- Pane 2: Main Stage (VE Core Sandbox / API Route Inspector / Global Status / Global Settings) -->
+    <section class="stage-pane" aria-label="Arbeitsbereich">
+      <!-- Sandbox-only Context Bar (automatically hidden in Status, Settings & API Mode!) -->
+      <div id="stage-bar" class="stage-bar">
+        <div class="stage-identity">
+          <span id="active-entry-badge" class="entry-badge">&lt;… /&gt;</span>
+          <div class="route-box" title="Aktive deterministische Route">
+            <span class="route-tag">ROUTE</span>
+            <code id="current-route" class="route-value">/</code>
+          </div>
+          <div id="route-tabs" class="route-tabs" role="tablist" aria-label="Geladene Flows"></div>
+        </div>
+
+        <div class="stage-controls">
+          <select id="locale-select" class="locale-select" aria-label="Sprache / Locale">
+            <option value="en">EN</option>
+            <option value="de">DE</option>
+          </select>
+          <span id="stage-sync-indicator" class="sync-dot" title="Laufzeitzustand">BEREIT</span>
+          <button id="btn-reset" class="btn btn-small" type="button">Reset</button>
+          <button id="btn-toggle-inspector" class="btn btn-small btn-ghost" type="button" title="Rechten Inspektor ein-/ausblenden">⟩</button>
+        </div>
+      </div>
+
+      <div id="stage-banner" class="stage-banner hidden" role="status" aria-live="polite"></div>
+
+      <div class="stage-viewport">
+        <iframe
+          id="sandbox-iframe"
+          src="/sandbox/frame.html"
+          title="Deterministische Next.js App"
+          class="sandbox-iframe"
+        ></iframe>
+
+        <!-- Instant Navigation Loading Overlay -->
+        <div id="stage-loader" class="stage-loader hidden" role="status" aria-live="polite" aria-busy="true">
+          <div class="stage-loader-bar" aria-hidden="true"></div>
+          <div class="stage-loader-card">
+            <span class="stage-spinner" aria-hidden="true"></span>
+            <div class="stage-loader-copy">
+              <strong id="stage-loader-title">Lade Ansicht…</strong>
+              <span id="stage-loader-sub">Deterministisches Bundle wird vorbereitet…</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dedicated API Route View (Full-Width Stage, No Stale Component Inspector) -->
+        <section id="api-view" class="stage-overlay hidden" aria-label="API-Route und Live-Request-Tester">
+          <div class="overlay-head">
+            <div class="overlay-title">
+              <div id="api-view-methods" class="api-view-methods"></div>
+              <h2 id="api-view-route" class="mono-heading">/api/…</h2>
+              <p id="api-view-file" class="overlay-sub mono-text"></p>
+            </div>
+            <div class="overlay-actions">
+              <button id="btn-api-verify-one" class="btn btn-primary btn-small" type="button">▶ Route prüfen</button>
+              <button id="btn-api-open-status" class="btn btn-small" type="button">Alle APIs &amp; Drift</button>
+            </div>
+          </div>
+          <div id="api-view-body" class="overlay-scroll"></div>
+        </section>
+
+        <!-- Dedicated Chromium Browser Test Runner (Full-Width Stage) -->
+        <section id="browser-view" class="stage-overlay hidden" aria-label="Echte Browser-Tests in Chromium">
+          <div class="overlay-head">
+            <div class="overlay-title">
+              <div id="browser-view-badges" class="api-view-methods"></div>
+              <h2 id="browser-view-route" class="mono-heading">/en</h2>
+              <p id="browser-view-file" class="overlay-sub mono-text"></p>
+            </div>
+            <div class="overlay-actions">
+              <button id="btn-browser-run-suite" class="btn btn-small" type="button">▶ Browser-Suite prüfen</button>
+              <button id="btn-browser-open-status" class="btn btn-small" type="button">Alle Browser-Tests</button>
+            </div>
+          </div>
+          <div id="browser-view-body" class="overlay-scroll"></div>
+        </section>
+
+        <!-- Global View: Full-Project Status Page -->
+        <section id="status-view" class="stage-overlay hidden" aria-label="Projekt-Statusseite">
+          <div class="overlay-head">
+            <div class="overlay-title">
+              <h2>Projekt-Status</h2>
+              <p id="status-view-subtitle" class="overlay-sub">Übersicht über alle Engines, Komponenten, Pages, Stories, Logik-Regeln, APIs und Browser-Tests.</p>
+            </div>
+            <div class="overlay-actions">
+              <button id="btn-status-run" class="btn btn-primary btn-small" type="button">▶ Alle Engines</button>
+              <button id="btn-status-run-failed" class="btn btn-small btn-warn-outline" type="button" title="Nur fehlgeschlagene Checks &amp; Routen gezielt erneut prüfen">▶ Nur Fehler</button>
+              <button id="btn-status-run-core" class="btn btn-small" type="button" title="Nur Auon Core: Logik &amp; UI-Verträge prüfen">▶ Auon Core</button>
+              <button id="btn-status-run-api" class="btn btn-small" type="button" title="Nur HTTP / API Engine prüfen">▶ HTTP / API</button>
+              <button id="btn-status-run-browser" class="btn btn-small" type="button" title="Nur Browser Engine (Chromium, Firefox, WebKit) gegen laufende App prüfen">▶ Browser</button>
+              <button id="btn-status-open-settings" class="btn btn-small btn-ghost" type="button">Einstellungen</button>
+            </div>
+          </div>
+
+          <div id="status-running-bar" class="status-running-bar hidden" role="status" aria-live="polite">
+            <div class="status-running-row">
+              <span class="stage-spinner" aria-hidden="true"></span>
+              <div class="status-running-copy">
+                <strong id="status-running-title">Verifikation läuft…</strong>
+                <span id="status-running-detail">Starte parallele Verifikation…</span>
+              </div>
+              <code id="status-running-timer" class="status-timer">0.0s</code>
+            </div>
+            <div class="status-progress-track" aria-hidden="true">
+              <div id="status-progress-fill" class="status-progress-fill" style="width: 4%"></div>
+            </div>
+            <div id="status-phase-pills" class="status-phase-pills"></div>
+          </div>
+
+          <div id="status-kpis" class="status-kpis"></div>
+
+          <div class="status-toolbar">
+            <div class="status-subtabs" role="tablist" aria-label="Status-Kategorie">
+              <button class="status-subtab" data-status-tab="coverage" type="button" role="tab" aria-selected="false">
+                Coverage &amp; Lücken <span id="st-count-coverage" class="tab-count">—</span>
+              </button>
+              <button class="status-subtab active" data-status-tab="components" type="button" role="tab" aria-selected="true">
+                Komponenten <span id="st-count-components" class="tab-count">0</span>
+              </button>
+              <button class="status-subtab" data-status-tab="pages" type="button" role="tab" aria-selected="false">
+                Pages <span id="st-count-pages" class="tab-count">0</span>
+              </button>
+              <button class="status-subtab" data-status-tab="stories" type="button" role="tab" aria-selected="false">
+                User Stories <span id="st-count-stories" class="tab-count">0</span>
+              </button>
+              <button class="status-subtab" data-status-tab="logic" type="button" role="tab" aria-selected="false">
+                Business-Logik <span id="st-count-logic" class="tab-count">0</span>
+              </button>
+              <button class="status-subtab" data-status-tab="apis" type="button" role="tab" aria-selected="false">
+                APIs &amp; Drift <span id="st-count-apis" class="tab-count">0</span>
+              </button>
+              <button class="status-subtab" data-status-tab="browser" type="button" role="tab" aria-selected="false">
+                Browser (Chromium) <span id="st-count-browser" class="tab-count">0</span>
+              </button>
+              <button class="status-subtab" data-status-tab="history" type="button" role="tab" aria-selected="false">
+                Verlauf <span id="st-count-history" class="tab-count">0</span>
+              </button>
+            </div>
+            <div class="status-filter-row">
+              <input id="status-search" type="search" class="search-input status-search" placeholder="Komponente, Route, Story oder Datei filtern…" />
+              <div id="status-state-chips" class="status-state-chips" role="group" aria-label="Status-Filter">
+                <button class="subfilter-chip active" data-status-filter="all" type="button">Alle</button>
+                <button class="subfilter-chip" data-status-filter="verified" type="button">✓ Geprüft</button>
+                <button class="subfilter-chip" data-status-filter="failed" type="button">✗ Fehler</button>
+                <button class="subfilter-chip" data-status-filter="uncovered" type="button">○ Ohne Check</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="status-list" class="status-list"></div>
+        </section>
+
+        <!-- Global View: Living Verified Product Documentation -->
+        <section id="docs-view" class="stage-overlay hidden" aria-label="Lebende Produkt-Dokumentation">
+          <div class="overlay-head">
+            <div class="overlay-title">
+              <h2>Lebende Produkt-Dokumentation</h2>
+              <p id="docs-view-subtitle" class="overlay-sub">Automatisch aus co-located @story-Blöcken, API-Schemas, @case-Regeln und Live-Chromium-Läufen erzeugt.</p>
+            </div>
+            <div class="overlay-actions">
+              <button id="btn-docs-export-md" class="btn btn-small" type="button" title="Als Markdown (.md) herunterladen">⬇ Markdown</button>
+              <button id="btn-docs-export-html" class="btn btn-primary btn-small" type="button" title="Als eigenständige HTML-Dokumentation herunterladen">⬇ HTML-Export</button>
+            </div>
+          </div>
+
+          <div class="docs-toolbar">
+            <input id="docs-search" type="search" class="search-input docs-search" placeholder="User Story, Route, API oder Business-Regel durchsuchen…" />
+            <div id="docs-domain-chips" class="docs-domain-chips" role="group" aria-label="Domain filtern"></div>
+          </div>
+
+          <div id="docs-body" class="docs-body"></div>
+        </section>
+
+        <!-- Global View: Unified Settings (Engines & Plugins, Auth & Accounts, .env, Snapshot & Diagnose) -->
+        <section id="settings-view" class="stage-overlay hidden" aria-label="Globale Einstellungen">
+          <div class="overlay-head">
+            <div class="overlay-title">
+              <h2>Einstellungen</h2>
+              <p class="overlay-sub">Zentrale Konfiguration für Engine-Plugins, Auth-Provider, Test-Accounts, Umgebungsvariablen und Snapshots.</p>
+            </div>
+            <div class="overlay-actions">
+              <button id="btn-plugins-save" class="btn btn-primary btn-small" type="button">💾 auon.config.json speichern</button>
+              <button id="btn-settings-close" class="btn btn-small" type="button">← Zur Workbench</button>
+            </div>
+          </div>
+
+          <div class="settings-shell">
+            <nav class="settings-nav" role="tablist" aria-label="Einstellungsbereiche">
+              <button class="settings-nav-item active" data-settings-tab="runtime" type="button" role="tab" aria-selected="true">
+                <span>Runtime &amp; Framework</span>
+                <span id="settings-runtime-badge" class="tab-count">Auto</span>
+              </button>
+              <button class="settings-nav-item" data-settings-tab="engines" type="button" role="tab" aria-selected="false">
+                <span>Engines &amp; Plugins</span>
+                <span id="settings-engines-count" class="tab-count">3</span>
+              </button>
+              <button class="settings-nav-item" data-settings-tab="auth" type="button" role="tab" aria-selected="false">
+                <span>Auth &amp; Accounts</span>
+                <span id="settings-auth-count" class="tab-count">0</span>
+              </button>
+              <button class="settings-nav-item" data-settings-tab="env" type="button" role="tab" aria-selected="false">
+                <span>Umgebungsvariablen (.env)</span>
+                <span id="settings-env-count" class="tab-count">0</span>
+              </button>
+              <button class="settings-nav-item" data-settings-tab="snapshot" type="button" role="tab" aria-selected="false">
+                <span>Snapshot &amp; Diagnose</span>
+                <span id="settings-snap-dot" class="tab-count">—</span>
+              </button>
+            </nav>
+
+            <div class="settings-content">
+              <!-- Settings Sub-Panel 0: Runtime & Framework (rendered dynamically) -->
+              <div id="settings-panel-runtime" class="settings-panel active" role="tabpanel">
+                <div id="settings-runtime-body" class="settings-stack"></div>
+              </div>
+
+              <!-- Settings Sub-Panel 1: Engines & Plugins (rendered dynamically) -->
+              <div id="settings-panel-engines" class="settings-panel" role="tabpanel">
+                <div id="settings-engines-body" class="settings-stack"></div>
+              </div>
+
+              <!-- Settings Sub-Panel 2: Auth & Accounts (rendered dynamically) -->
+              <div id="settings-panel-auth" class="settings-panel" role="tabpanel">
+                <div id="settings-auth-body" class="settings-stack"></div>
+              </div>
+
+              <!-- Settings Sub-Panel 3: .env & Feature-Flags -->
+              <div id="settings-panel-env" class="settings-panel" role="tabpanel">
+                <div class="settings-section-head">
+                  <div>
+                    <h3>Umgebungsvariablen &amp; Feature-Flags</h3>
+                    <p class="settings-section-sub">
+                      Änderungen werden deterministisch in <code>process.env</code> und das Sandbox-Bundle injiziert.
+                      Echte Secrets aus lokalen <code>.env</code>-Dateien werden hier nie im Klartext angezeigt.
+                    </p>
+                  </div>
+                  <span id="env-dirty-hint" class="mono-muted">Standardwerte aktiv</span>
+                </div>
+
+                <div class="env-toolbar">
+                  <input
+                    id="env-search"
+                    type="search"
+                    class="search-input"
+                    placeholder=".env Variable filtern (z. B. FEATURE_, NEXT_PUBLIC_)…"
+                    aria-label=".env Variablen filtern"
+                  />
+                  <div class="env-toolbar-actions">
+                    <button id="btn-env-reset" class="btn btn-small btn-ghost" type="button">Zurücksetzen</button>
+                    <button id="btn-env-apply" class="btn btn-small btn-primary" type="button">Anwenden &amp; neu bauen</button>
+                  </div>
+                </div>
+
+                <div id="env-groups" class="env-groups"></div>
+
+                <div class="env-add-box">
+                  <div class="section-label">Eigene .env Variable hinzufügen</div>
+                  <div class="env-add-row">
+                    <input id="env-new-key" type="text" class="mono-input" placeholder="KEY_NAME" aria-label="Neuer Variablenname" />
+                    <input id="env-new-val" type="text" class="mono-input" placeholder="wert" aria-label="Neuer Wert" />
+                    <button id="btn-env-add" class="btn btn-small" type="button">Hinzufügen</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Settings Sub-Panel 4: Snapshot & Diagnose -->
+              <div id="settings-panel-snapshot" class="settings-panel" role="tabpanel">
+                <div class="settings-section-head">
+                  <div>
+                    <h3>Contract-Snapshot &amp; Statische Diagnose</h3>
+                    <p class="settings-section-sub">
+                      Fixiert alle extrahierten UI-Verträge, Routen und API-Signaturen in <code>auon.snapshot.json</code> für Drift-Erkennung in CI.
+                    </p>
+                  </div>
+                  <button id="btn-snapshot" class="btn btn-primary btn-small" type="button">auon.snapshot.json speichern</button>
+                </div>
+
+                <dl class="readonly-kv-strip">
+                  <div class="kv-item">
+                    <dt>Spezifikation</dt>
+                    <dd><span id="badge-spec" class="pill pill-neutral">SPEC · —</span></dd>
+                  </div>
+                  <div class="kv-item">
+                    <dt>Statische UI-Analyse</dt>
+                    <dd><span id="badge-static" class="pill pill-neutral">STATIC UI · —</span></dd>
+                  </div>
+                  <div class="kv-item">
+                    <dt>Contract-Snapshot</dt>
+                    <dd><span id="badge-snap" class="pill pill-neutral">SNAP · —</span></dd>
+                  </div>
+                </dl>
+
+                <div class="settings-block">
+                  <div class="section-label">Spec-, Static-UI- &amp; Contract-Drift-Diagnosen</div>
+                  <div id="settings-diagnostics-box" class="diagnostics-box"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Signature: Live Effect-Intercept Gate -->
+        <div id="intercept-gate" class="intercept-gate hidden" role="dialog" aria-label="Effekt abgefangen">
+          <div class="gate-header">
+            <span class="gate-pulse" aria-hidden="true"></span>
+            <span class="gate-title">EFFEKTAUFRUF ABGEFANGEN · SYNC-ZUSTAND EINGEFROREN</span>
+            <code id="gate-call" class="gate-call">effect(...)</code>
+          </div>
+          <p class="gate-hint">
+            Wähle den Code-Branch, den die Business-Logik zurückgeben soll (ohne echtes Backend):
+          </p>
+          <div id="gate-buttons" class="gate-buttons"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pane 3: Contextual Right Inspector (STRICTLY scoped to VE Core UI items; auto-hidden otherwise) -->
+    <aside id="inspector-pane" class="inspector-pane" aria-label="Komponenten-Inspektor">
+      <nav class="inspector-tabs" role="tablist" aria-label="Inspektor-Ansichten">
+        <button class="insp-tab active" data-tab="branches" type="button" role="tab" aria-selected="true">
+          Branches <span id="tab-count-branches" class="tab-count">0</span>
+        </button>
+        <button class="insp-tab" data-tab="props" type="button" role="tab" aria-selected="false">
+          Props <span id="tab-count-props" class="tab-count">0</span>
+        </button>
+        <button class="insp-tab" data-tab="oracles" type="button" role="tab" aria-selected="false">
+          Orakel <span id="tab-count-oracles" class="tab-count">—</span>
+        </button>
+        <button class="insp-tab" data-tab="trace" type="button" role="tab" aria-selected="false">
+          Trace <span id="tab-count-trace" class="tab-count">0</span>
+        </button>
+      </nav>
+
+      <!-- Tab 1: Branches & Story Runner -->
+      <section id="panel-branches" class="insp-panel active" role="tabpanel">
+        <div class="panel-toolbar">
+          <div class="mode-switch" role="group" aria-label="Ausführungsmodus">
+            <button id="mode-pause" class="mode-btn active" type="button">Pause bei Aufruf</button>
+            <button id="mode-preselect" class="mode-btn" type="button">Vorwählen</button>
+          </div>
+          <label class="compact-check inline">
+            <input id="chk-scope-active" type="checkbox" checked />
+            <span>Nur aktiv</span>
+          </label>
+        </div>
+
+        <div id="active-comp-summary" class="context-card"></div>
+
+        <div id="story-runner-card" class="story-card hidden">
+          <div class="story-card-head">
+            <div>
+              <div id="story-card-title" class="story-title">User Story</div>
+              <div id="story-card-meta" class="mono-muted"></div>
+            </div>
+            <button id="btn-play-story" class="btn btn-small btn-primary" type="button">▶ Abspielen</button>
+          </div>
+          <ol id="story-steps-list" class="story-steps"></ol>
+        </div>
+
+        <div id="shortcuts-block" class="panel-section">
+          <div class="section-label">1-Klick-Simulation</div>
+          <div id="client-shortcuts" class="shortcut-row"></div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-label">Effect-Grenzen &amp; Rückgabe-Branches</div>
+          <div id="effect-branches" class="branch-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Component Props (strictly component-scoped) -->
+      <section id="panel-props" class="insp-panel" role="tabpanel">
+        <div id="props-section" class="panel-section">
+          <div class="section-label">Komponenten-Props (Live in der Sandbox)</div>
+          <div id="props-editor" class="props-editor"></div>
+        </div>
+        <div class="inspector-footer-link">
+          <span class="mono-muted">Globale <code>.env</code>-Flags &amp; Accounts liegen in den Einstellungen.</span>
+          <button id="btn-props-open-env" class="link-btn" type="button">.env öffnen →</button>
+        </div>
+      </section>
+
+      <!-- Tab 3: Oracles & Diagnostics -->
+      <section id="panel-oracles" class="insp-panel" role="tabpanel">
+        <div class="panel-toolbar">
+          <span id="verify-summary" class="mono-muted">Noch nicht ausgeführt</span>
+          <button id="btn-verify-panel" class="btn btn-small btn-primary" type="button">
+            Jetzt prüfen
+          </button>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-label">Spec- &amp; Static-UI-Diagnosen</div>
+          <div id="diagnostics-box" class="diagnostics-box"></div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-label">Verifikationsergebnisse</div>
+          <div id="verify-results" class="verify-results"></div>
+        </div>
+      </section>
+
+      <!-- Tab 4: Live Trace -->
+      <section id="panel-trace" class="insp-panel" role="tabpanel">
+        <div class="panel-toolbar">
+          <div class="trace-filters" role="group" aria-label="Trace Filter">
+            <button class="chip-btn active" data-trace-filter="all" type="button">Alle</button>
+            <button class="chip-btn" data-trace-filter="effect" type="button">Effekte</button>
+            <button class="chip-btn" data-trace-filter="route" type="button">Routen</button>
+            <button class="chip-btn" data-trace-filter="error" type="button">Fehler</button>
+          </div>
+          <div class="trace-actions">
+            <button id="btn-trace-export" class="btn btn-small btn-ghost" type="button" title="Trace als JSONL exportieren">
+              JSONL ↓
+            </button>
+          </div>
+        </div>
+        <div id="trace-meta" class="trace-meta mono-muted">flow_id: — · 0 Events</div>
+        <div id="trace-log" class="trace-log" aria-live="polite"></div>
+      </section>
+    </aside>
+  </main>
+
+  <script type="module" src="/workbench.js"></script>
+</body>
+</html>
