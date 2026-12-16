@@ -1,0 +1,10 @@
+/target/
+**/node_modules/
+**/.next/
+**/.auon/
+**/.auon-cache/
+**/.ve/
+**/.ve-cache/
+**/*.log
+.DS_Store
+Thumbs.db
