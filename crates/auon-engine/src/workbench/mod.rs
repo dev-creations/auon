@@ -1,0 +1,1569 @@
+mod auth;
+mod http_util;
+mod verify;
+mod watch;
+
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
+use tiny_http::{Header, Method, Response, Server, StatusCode};
+use auon_driver_proto::DriverVerificationReport;
+
+use crate::{
+    analyze_and_check_with_options, config_store, driver_runner, manifest, snapshot_store,
+    verify_project_with_options, EngineError, FullCheckResult, RunOptions,
+};
+
+use auth::{
+    is_account_env_ready, live_auth_status_json, perform_live_login,
+    serialize_live_sessions_headers, LiveAuthSession,
+};
+use http_util::{
+    bundle_cache_key, get_or_build_bundle, now_epoch_ms, respond_json, serve_file,
+    try_serve_public_asset,
+};
+use verify::{
+    build_failed_only_verify_request, start_background_verification_targeted,
+    TargetedVerifyRequest, VerifyJobState,
+};
+use watch::{build_watch_state_from_runtime, scan_watched_files, spawn_runtime_watcher_thread, WatchState};
+#[derive(Debug, Clone, Serialize)]
+struct BrowserLiveJob {
+    job_id: String,
+    running: bool,
+    finished: bool,
+    phase: String,
+    url: String,
+    browser: String,
+    started_at_ms: u64,
+    elapsed_ms: u64,
+    live_frame_url: Option<String>,
+    frame_seq: u64,
+    pending_count: usize,
+    total_requests: usize,
+    network_requests: Vec<serde_json::Value>,
+    console_logs: Vec<serde_json::Value>,
+    result: Option<serde_json::Value>,
+    error: Option<String>,
+}
+
+struct WorkbenchShared {
+    project_root: PathBuf,
+    runtime_dir: PathBuf,
+    wb_dir: PathBuf,
+    base_cache_dir: PathBuf,
+    state: RwLock<FullCheckResult>,
+    active_opts: Mutex<RunOptions>,
+    cache_dir: RwLock<PathBuf>,
+    bundle_cache: Mutex<HashMap<String, PathBuf>>,
+    verify_job: Mutex<VerifyJobState>,
+    verify_started: Mutex<Option<Instant>>,
+    live_sessions: Mutex<HashMap<String, LiveAuthSession>>,
+    account_env_status: RwLock<serde_json::Value>,
+    browser_jobs: Mutex<HashMap<String, BrowserLiveJob>>,
+    watch: Mutex<WatchState>,
+    history: Option<crate::history::HistoryStore>,
+}
+
+
+pub fn serve_workbench(
+    project_root: &Path,
+    runtime_dir: &Path,
+    port: u16,
+) -> Result<(), EngineError> {
+    serve_workbench_with_options(project_root, runtime_dir, port, &RunOptions::default())
+}
+
+pub fn serve_workbench_with_options(
+    project_root: &Path,
+    runtime_dir: &Path,
+    port: u16,
+    opts: &RunOptions,
+) -> Result<(), EngineError> {
+    let active_opts = opts.clone();
+    let base_cache_dir = driver_runner::isolated_cache_dir(project_root);
+    let mut initial_state = analyze_and_check_with_options(project_root, &active_opts)?;
+
+    // Hydrate latest persisted verification run from configured project-local SQLite (default: .auon/history.sqlite)
+    let history = match crate::history::HistoryStore::open_with_storage(project_root, &initial_state.config.storage) {
+        Ok(store) => {
+            if let Ok(Some(latest)) = store.load_latest_reports() {
+                initial_state.logic_report = latest.logic_report;
+                initial_state.api_report = latest.api_report;
+                initial_state.story_report = latest.story_report;
+                initial_state.driver_report = latest.driver_report;
+                initial_state.browser_report = latest.browser_report;
+                initial_state.coverage = Some(crate::coverage::compute_coverage(
+                    &initial_state.spec,
+                    initial_state.logic_report.as_ref(),
+                    initial_state.api_report.as_ref(),
+                    initial_state.story_report.as_ref(),
+                    initial_state.driver_report.as_ref(),
+                    initial_state.browser_report.as_ref(),
+                ));
+            }
+            Some(store)
+        }
+        Err(_) => None,
+    };
+
+    let init_key = bundle_cache_key(&initial_state.manifest);
+    let init_out = base_cache_dir.join("wb_bundles").join(&init_key);
+    let initial_cache_dir = driver_runner::build_deterministic_bundle_in_dir(
+        runtime_dir,
+        &initial_state.manifest,
+        &init_out,
+    )?;
+
+    let mut initial_bundle_cache = HashMap::new();
+    initial_bundle_cache.insert(init_key, initial_cache_dir.clone());
+    let initial_account_status = driver_runner::inspect_account_env_status(
+        project_root,
+        runtime_dir,
+        &initial_state.manifest,
+    );
+
+    let initial_watch = build_watch_state_from_runtime(initial_state.spec.runtime.as_ref(), false);
+    let shared = Arc::new(WorkbenchShared {
+        project_root: project_root.to_path_buf(),
+        runtime_dir: runtime_dir.to_path_buf(),
+        wb_dir: runtime_dir.join("workbench"),
+        base_cache_dir,
+        state: RwLock::new(initial_state),
+        active_opts: Mutex::new(active_opts),
+        cache_dir: RwLock::new(initial_cache_dir),
+        bundle_cache: Mutex::new(initial_bundle_cache),
+        verify_job: Mutex::new(VerifyJobState::default()),
+        verify_started: Mutex::new(None),
+        live_sessions: Mutex::new(HashMap::new()),
+        account_env_status: RwLock::new(initial_account_status),
+        browser_jobs: Mutex::new(HashMap::new()),
+        watch: Mutex::new(initial_watch),
+        history,
+    });
+
+    spawn_runtime_watcher_thread(Arc::clone(&shared));
+
+    let addr = format!("127.0.0.1:{port}");
+    let server = Arc::new(
+        Server::http(&addr)
+            .map_err(|e| EngineError::Server(format!("Konnte Server nicht auf {addr} starten: {e}")))?,
+    );
+
+    println!("Auon Workbench läuft auf http://{addr} (non-blocking, 8 Worker)");
+    println!("Projekt: {}", project_root.display());
+    println!("Beenden mit Ctrl+C.");
+
+    let worker_count = 8usize;
+    let mut handles = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        let srv = Arc::clone(&server);
+        let sh = Arc::clone(&shared);
+        handles.push(std::thread::spawn(move || {
+            for request in srv.incoming_requests() {
+                handle_request(request, &sh);
+            }
+        }));
+    }
+
+    for h in handles {
+        let _ = h.join();
+    }
+
+    Ok(())
+}
+
+fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
+    let url_path = request.url().split('?').next().unwrap_or("/").to_string();
+    let method = request.method().clone();
+
+    match (method, url_path.as_str()) {
+        (Method::Get, "/") | (Method::Get, "/index.html") => {
+            let idx_path = shared.wb_dir.join("index.html");
+            match std::fs::read_to_string(&idx_path) {
+                Ok(html) => {
+                    let v = now_epoch_ms();
+                    let stamped = html
+                        .replace("/workbench.css\"", &format!("/workbench.css?v={v}\""))
+                        .replace("/workbench.js\"", &format!("/workbench.js?v={v}\""));
+                    let mut resp = Response::from_string(stamped);
+                    if let Ok(h) = Header::from_bytes("Content-Type", "text/html; charset=utf-8") {
+                        resp.add_header(h);
+                    }
+                    if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
+                        resp.add_header(h);
+                    }
+                    let _ = request.respond(resp);
+                }
+                Err(_) => serve_file(request, &idx_path, "text/html; charset=utf-8"),
+            }
+        }
+        (Method::Get, "/workbench.css") => {
+            serve_file(request, &shared.wb_dir.join("workbench.css"), "text/css; charset=utf-8");
+        }
+        (Method::Get, "/workbench.js") => {
+            serve_file(
+                request,
+                &shared.wb_dir.join("workbench.js"),
+                "application/javascript; charset=utf-8",
+            );
+        }
+        (Method::Get, p) if p.starts_with("/modules/") && p.ends_with(".js") => {
+            let rel = p.trim_start_matches("/modules/");
+            if rel.is_empty() || rel.contains("..") || rel.contains('\\') || rel.contains('/') {
+                let _ = request.respond(
+                    Response::from_string("Invalid module path").with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            serve_file(
+                request,
+                &shared.wb_dir.join("modules").join(rel),
+                "application/javascript; charset=utf-8",
+            );
+        }
+        (Method::Get, "/api/browser/engines") => {
+            let info = driver_runner::list_available_browser_engines(&shared.runtime_dir);
+            respond_json(request, 200, info.to_string());
+        }
+        (Method::Get, "/api/logs/latest") => {
+            let storage = shared.state.read().unwrap().config.storage.clone();
+            let paths = crate::agent_logs::resolve_log_paths(&shared.project_root, &storage);
+            let failures_md = std::fs::read_to_string(&paths.failures_md).ok();
+            let last_run_json = std::fs::read_to_string(&paths.last_run_json)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+            let payload = serde_json::json!({
+                "storage": storage,
+                "logs_dir": paths.logs_dir.display().to_string(),
+                "failures_md_path": paths.failures_md.display().to_string(),
+                "last_run_json_path": paths.last_run_json.display().to_string(),
+                "failures_md": failures_md,
+                "last_run": last_run_json,
+            });
+            respond_json(request, 200, payload.to_string());
+        }
+        (Method::Get, "/sandbox/frame.html") => {
+            serve_file(
+                request,
+                &shared.wb_dir.join("sandbox-frame.html"),
+                "text/html; charset=utf-8",
+            );
+        }
+        (Method::Get, "/sandbox/app.js") => {
+            let dir = shared.cache_dir.read().unwrap().clone();
+            serve_file(
+                request,
+                &dir.join("sandbox-app.js"),
+                "application/javascript; charset=utf-8",
+            );
+        }
+        (Method::Get, "/sandbox/app.css") => {
+            let dir = shared.cache_dir.read().unwrap().clone();
+            serve_file(request, &dir.join("sandbox-app.css"), "text/css; charset=utf-8");
+        }
+        (Method::Get, "/api/state") => {
+            let body = {
+                let st = shared.state.read().unwrap();
+                serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
+            };
+            respond_json(request, 200, body);
+        }
+        (Method::Get, "/api/docs/markdown") => {
+            let download = request.url().contains("download=1");
+            let (project_name, md) = {
+                let st = shared.state.read().unwrap();
+                (
+                    st.spec.project_name.clone(),
+                    crate::docgen::generate_living_markdown(&st),
+                )
+            };
+            let mut resp = Response::from_string(md);
+            if let Ok(h) = Header::from_bytes("Content-Type", "text/markdown; charset=utf-8") {
+                resp.add_header(h);
+            }
+            if download {
+                let filename = format!("{project_name}-verified-docs.md");
+                if let Ok(h) = Header::from_bytes(
+                    "Content-Disposition",
+                    format!("attachment; filename=\"{filename}\""),
+                ) {
+                    resp.add_header(h);
+                }
+            }
+            let _ = request.respond(resp);
+        }
+        (Method::Get, "/api/docs/html") => {
+            let download = request.url().contains("download=1");
+            let (project_name, html) = {
+                let st = shared.state.read().unwrap();
+                (
+                    st.spec.project_name.clone(),
+                    crate::docgen::generate_living_html(&st),
+                )
+            };
+            let mut resp = Response::from_string(html);
+            if let Ok(h) = Header::from_bytes("Content-Type", "text/html; charset=utf-8") {
+                resp.add_header(h);
+            }
+            if download {
+                let filename = format!("{project_name}-verified-docs.html");
+                if let Ok(h) = Header::from_bytes(
+                    "Content-Disposition",
+                    format!("attachment; filename=\"{filename}\""),
+                ) {
+                    resp.add_header(h);
+                }
+            }
+            let _ = request.respond(resp);
+        }
+        (Method::Get, "/api/verify/status") => {
+            let mut job = shared.verify_job.lock().unwrap().clone();
+            if job.running {
+                if let Some(started) = *shared.verify_started.lock().unwrap() {
+                    job.elapsed_ms = started.elapsed().as_millis() as u64;
+                }
+            }
+            let final_state = if job.finished && !job.running {
+                Some(shared.state.read().unwrap().clone())
+            } else {
+                None
+            };
+            let payload = serde_json::json!({
+                "job": job,
+                "state": final_state,
+            });
+            respond_json(request, 200, payload.to_string());
+        }
+        (Method::Post, "/api/verify/start") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let parsed = serde_json::from_str::<serde_json::Value>(&req_body).ok();
+            let mode = parsed
+                .as_ref()
+                .and_then(|v| v.get("mode").and_then(|s| s.as_str()))
+                .unwrap_or("normal");
+
+            if mode == "failed" {
+                let target_req = build_failed_only_verify_request(shared);
+                match target_req {
+                    None => {
+                        respond_json(
+                            req,
+                            200,
+                            serde_json::json!({
+                                "noop": true,
+                                "message": "Alle Checks sind bereits grün — keine fehlgeschlagenen Checks zum erneuten Prüfen."
+                            })
+                            .to_string(),
+                        );
+                    }
+                    Some(treq) => {
+                        let job_snapshot = start_background_verification_targeted(shared, treq);
+                        respond_json(
+                            req,
+                            200,
+                            serde_json::json!({ "job": job_snapshot }).to_string(),
+                        );
+                    }
+                }
+            } else {
+                let engine_filter = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("engine").and_then(|s| s.as_str()).map(|s| s.to_string()));
+                let only_routes: Vec<String> = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("only_routes").and_then(|a| a.as_array()))
+                    .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default();
+                let only_stories: Vec<String> = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("only_stories").and_then(|a| a.as_array()))
+                    .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                    .unwrap_or_default();
+                let merge_browser = !only_routes.is_empty() || !only_stories.is_empty();
+                let job_snapshot = start_background_verification_targeted(
+                    shared,
+                    TargetedVerifyRequest {
+                        engine_filter,
+                        only_browser_routes: only_routes,
+                        only_browser_story_ids: only_stories,
+                        merge_browser_results: merge_browser,
+                        history_label: None,
+                    },
+                );
+                respond_json(
+                    req,
+                    200,
+                    serde_json::json!({ "job": job_snapshot }).to_string(),
+                );
+            }
+        }
+        (Method::Get, "/api/config") => {
+            let cfg = shared.state.read().unwrap().config.clone();
+            let payload = serde_json::json!({
+                "config": cfg,
+                "live_auth": live_auth_status_json(shared),
+            });
+            respond_json(request, 200, payload.to_string());
+        }
+        (Method::Post, "/api/config") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            match serde_json::from_str::<auon_ir::AuonProjectConfig>(&req_body) {
+                Ok(new_cfg) => {
+                    if let Err(err) = config_store::save_config(&shared.project_root, &new_cfg) {
+                        respond_json(
+                            req,
+                            500,
+                            serde_json::json!({ "error": err.to_string() }).to_string(),
+                        );
+                        return;
+                    }
+                    let runtime_changed = {
+                        let st = shared.state.read().unwrap();
+                        st.config.plugins.runtime != new_cfg.plugins.runtime
+                    };
+                    if runtime_changed {
+                        let opts = shared.active_opts.lock().unwrap().clone();
+                        if let Ok(refreshed) = analyze_and_check_with_options(&shared.project_root, &opts) {
+                            let mut st = shared.state.write().unwrap();
+                            let kept_manifest = st.manifest.clone();
+                            let kept_env = st.active_env.clone();
+                            let kept_driver = st.driver_report.clone();
+                            let kept_logic = st.logic_report.clone();
+                            let kept_story = st.story_report.clone();
+                            let kept_api = st.api_report.clone();
+                            let kept_browser = st.browser_report.clone();
+                            *st = refreshed;
+                            st.manifest = kept_manifest;
+                            st.manifest.config = Some(new_cfg.clone());
+                            st.manifest.runtime = st.spec.runtime.clone();
+                            st.active_env = kept_env;
+                            st.driver_report = kept_driver;
+                            st.logic_report = kept_logic;
+                            st.story_report = kept_story;
+                            st.api_report = kept_api;
+                            st.browser_report = kept_browser;
+                        }
+                    }
+                    let (cur_manifest, cur_spec) = {
+                        let mut st = shared.state.write().unwrap();
+                        st.config = new_cfg.clone();
+                        st.manifest.config = Some(new_cfg.clone());
+                        st.manifest.runtime = st.spec.runtime.clone();
+                        (st.manifest.clone(), st.spec.clone())
+                    };
+                    let refreshed_status = driver_runner::inspect_account_env_status(
+                        &shared.project_root,
+                        &shared.runtime_dir,
+                        &cur_manifest,
+                    );
+                    *shared.account_env_status.write().unwrap() = refreshed_status;
+                    let payload = serde_json::json!({
+                        "ok": true,
+                        "config": new_cfg,
+                        "spec": cur_spec,
+                        "live_auth": live_auth_status_json(shared),
+                    });
+                    respond_json(req, 200, payload.to_string());
+                }
+                Err(err) => {
+                    respond_json(
+                        req,
+                        400,
+                        serde_json::json!({ "error": format!("Ungültige auon.config.json: {err}") }).to_string(),
+                    );
+                }
+            }
+        }
+        (Method::Post, "/api/verify-api-route") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let target = serde_json::from_str::<serde_json::Value>(&req_body)
+                .ok()
+                .and_then(|v| {
+                    v.get("file_path")
+                        .and_then(|s| s.as_str())
+                        .or_else(|| v.get("route").and_then(|s| s.as_str()))
+                        .map(|s| s.to_string())
+                })
+                .unwrap_or_default();
+            if target.is_empty() {
+                respond_json(req, 400, serde_json::json!({ "error": "file_path oder route fehlt" }).to_string());
+                return;
+            }
+            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+            let live_sess_str = serialize_live_sessions_headers(shared);
+            match driver_runner::verify_single_api_route(
+                &shared.project_root,
+                &shared.runtime_dir,
+                &cur_manifest,
+                &target,
+                live_sess_str.as_deref(),
+            ) {
+                Ok(route_report) => {
+                    // Merge route results into state.api_report so Statusseite stays in sync
+                    {
+                        let mut st = shared.state.write().unwrap();
+                        let mut existing = st.api_report.take().unwrap_or(DriverVerificationReport {
+                            driver: route_report.driver.clone(),
+                            passed: true,
+                            total_branches: 0,
+                            passed_branches: 0,
+                            failed_branches: 0,
+                            results: Vec::new(),
+                        });
+                        existing.driver = route_report.driver.clone();
+                        existing.results.retain(|r| !r.observed.route.eq_ignore_ascii_case(&target));
+                        existing.results.extend(route_report.results.clone());
+                        existing.total_branches = existing.results.len();
+                        existing.passed_branches = existing.results.iter().filter(|r| r.passed).count();
+                        existing.failed_branches = existing.total_branches - existing.passed_branches;
+                        existing.passed = existing.failed_branches == 0;
+                        st.api_report = Some(existing);
+                        st.coverage = Some(crate::coverage::compute_coverage(
+                            &st.spec,
+                            st.logic_report.as_ref(),
+                            st.api_report.as_ref(),
+                            st.story_report.as_ref(),
+                            st.driver_report.as_ref(),
+                            st.browser_report.as_ref(),
+                        ));
+                    }
+                    if let Some(hist) = &shared.history {
+                        let status = if route_report.passed { "pass" } else { "fail" };
+                        if let Ok(v) = serde_json::to_value(&route_report) {
+                            let _ = hist.record_single_run(&format!("api::{target}"), "api", status, &v);
+                        }
+                    }
+                    let body = serde_json::json!({
+                        "report": route_report,
+                        "api_report": shared.state.read().unwrap().api_report,
+                    })
+                    .to_string();
+                    respond_json(req, 200, body);
+                }
+                Err(err) => {
+                    respond_json(req, 500, serde_json::json!({ "error": err.to_string() }).to_string());
+                }
+            }
+        }
+        (Method::Get, "/api/live-auth/status") => {
+            respond_json(request, 200, live_auth_status_json(shared).to_string());
+        }
+        (Method::Post, "/api/live-auth/login") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+            match perform_live_login(shared, &cur_manifest, &req_body) {
+                Ok(resp_val) => respond_json(req, 200, resp_val.to_string()),
+                Err(err) => respond_json(req, 500, serde_json::json!({ "ok": false, "error": err.to_string() }).to_string()),
+            }
+        }
+        (Method::Post, "/api/live-auth/logout") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let account_id = serde_json::from_str::<serde_json::Value>(&req_body)
+                .ok()
+                .and_then(|v| {
+                    v.get("account_id")
+                        .or_else(|| v.get("role"))
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.to_string())
+                });
+            {
+                let mut map = shared.live_sessions.lock().unwrap();
+                if let Some(id) = account_id {
+                    map.remove(&id);
+                } else {
+                    map.clear();
+                }
+            }
+            respond_json(req, 200, live_auth_status_json(shared).to_string());
+        }
+        (Method::Post, "/api/invoke-api") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+
+            // Inject stored real Auth-Plugin headers for any configured non-guest account (with automatic .env login!)
+            let mut parsed = serde_json::from_str::<serde_json::Value>(&req_body)
+                .unwrap_or_else(|_| serde_json::json!({}));
+            if matches!(parsed.get("mode").and_then(|v| v.as_str()), Some("live" | "live_http")) {
+                let account_id = parsed
+                    .get("account_id")
+                    .or_else(|| parsed.get("session"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("guest")
+                    .to_string();
+                let explicit_cookie = parsed
+                    .get("cookie")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let base_url = parsed
+                    .get("base_url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("http://localhost:3000")
+                    .to_string();
+
+                let is_guest = account_id == "guest"
+                    || cur_manifest
+                        .config
+                        .as_ref()
+                        .and_then(|c| c.accounts.iter().find(|a| a.id == account_id))
+                        .map(|a| a.auth == "none" || a.role == "guest")
+                        .unwrap_or(false);
+
+                if !is_guest && explicit_cookie.is_empty() {
+                    let mut stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                    let env_ready = is_account_env_ready(shared, &account_id);
+                    if stored.is_none() && env_ready {
+                        let login_payload = serde_json::json!({
+                            "account_id": account_id,
+                            "base_url": base_url,
+                            "use_env": true,
+                        })
+                        .to_string();
+                        if let Ok(login_res) = perform_live_login(shared, &cur_manifest, &login_payload) {
+                            if login_res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                                stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                            }
+                        }
+                    }
+
+                    if let Some(sess) = stored {
+                        if let Some(obj) = parsed.as_object_mut() {
+                            if !sess.cookie.is_empty() {
+                                obj.insert("cookie".to_string(), serde_json::Value::String(sess.cookie));
+                            }
+                            if !sess.headers.is_empty() {
+                                obj.insert("auth_headers".to_string(), serde_json::Value::Object(sess.headers));
+                            }
+                        }
+                    } else {
+                        respond_json(
+                            req,
+                            200,
+                            serde_json::json!({
+                                "ok": false,
+                                "mode": "live",
+                                "needs_login": true,
+                                "account_id": account_id,
+                                "role": account_id,
+                                "error": format!("Keine aktive Live-Session für Account „{account_id}“ — öffne „🔌 Plugins & Accounts“, um den Account einzuloggen oder seine .env-Variablen zu prüfen.")
+                            })
+                            .to_string(),
+                        );
+                        return;
+                    }
+                }
+            }
+
+            let final_json = parsed.to_string();
+            match driver_runner::invoke_api_route(
+                &shared.project_root,
+                &shared.runtime_dir,
+                &cur_manifest,
+                &final_json,
+            ) {
+                Ok(mut val) => {
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("live_auth".to_string(), live_auth_status_json(shared));
+                    }
+                    respond_json(req, 200, val.to_string());
+                }
+                Err(err) => respond_json(req, 500, serde_json::json!({ "error": err.to_string() }).to_string()),
+            }
+        }
+        (Method::Get, p) if p.starts_with("/api/browser-screenshot/") => {
+            let file_name = p.trim_start_matches("/api/browser-screenshot/");
+            let is_png = file_name.ends_with(".png");
+            let is_jpg = file_name.ends_with(".jpg") || file_name.ends_with(".jpeg");
+            if file_name.is_empty()
+                || file_name.contains("..")
+                || file_name.contains('/')
+                || file_name.contains('\\')
+                || (!is_png && !is_jpg)
+            {
+                let _ = request.respond(
+                    Response::from_string("Invalid screenshot name").with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            let full = driver_runner::browser_screenshots_dir(&shared.project_root).join(file_name);
+            match std::fs::read(&full) {
+                Ok(bytes) => {
+                    let mut resp = Response::from_data(bytes);
+                    let ct = if is_jpg { "image/jpeg" } else { "image/png" };
+                    if let Ok(h) = Header::from_bytes("Content-Type", ct) {
+                        resp.add_header(h);
+                    }
+                    if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
+                        resp.add_header(h);
+                    }
+                    let _ = request.respond(resp);
+                }
+                Err(_) => {
+                    let _ = request.respond(
+                        Response::from_string("Not Found").with_status_code(StatusCode(404)),
+                    );
+                }
+            }
+        }
+        (Method::Get, "/api/coverage") => {
+            let st = shared.state.read().unwrap();
+            let cov = st.coverage.clone().unwrap_or_else(|| {
+                crate::coverage::compute_coverage(
+                    &st.spec,
+                    st.logic_report.as_ref(),
+                    st.api_report.as_ref(),
+                    st.story_report.as_ref(),
+                    st.driver_report.as_ref(),
+                    st.browser_report.as_ref(),
+                )
+            });
+            let body = serde_json::to_string(&cov).unwrap_or_else(|_| "{}".to_string());
+            respond_json(request, 200, body);
+        }
+        (Method::Get, "/api/watch/status") => {
+            let snap = shared.watch.lock().unwrap().clone();
+            let body = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+            respond_json(request, 200, body);
+        }
+        (Method::Post, "/api/watch/toggle") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let parsed = serde_json::from_str::<serde_json::Value>(&req_body)
+                .unwrap_or_else(|_| serde_json::json!({}));
+            let rt_opt = shared.state.read().unwrap().spec.runtime.clone();
+            let snap = {
+                let mut w = shared.watch.lock().unwrap();
+                let next_enabled = parsed
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(!w.enabled);
+                let prev_events = w.events.clone();
+                let prev_count = w.trigger_count;
+                let prev_last = w.last_change_at_ms;
+                *w = build_watch_state_from_runtime(rt_opt.as_ref(), next_enabled);
+                w.events = prev_events;
+                w.trigger_count = prev_count;
+                w.last_change_at_ms = prev_last;
+                if next_enabled {
+                    w.watched_files = scan_watched_files(
+                        &shared.project_root,
+                        &w.watch_paths,
+                        &w.ignore_patterns,
+                        &w.extensions,
+                    )
+                    .len();
+                }
+                w.clone()
+            };
+            let body = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+            respond_json(req, 200, body);
+        }
+        (Method::Get, "/api/history") => {
+            if let Some(hist) = &shared.history {
+                match hist.list_runs(30) {
+                    Ok(ov) => {
+                        let body = serde_json::to_string(&ov).unwrap_or_else(|_| "{}".to_string());
+                        respond_json(request, 200, body);
+                    }
+                    Err(err) => respond_json(
+                        request,
+                        500,
+                        serde_json::json!({ "error": err.to_string() }).to_string(),
+                    ),
+                }
+            } else {
+                respond_json(
+                    request,
+                    200,
+                    serde_json::json!({
+                        "db_path": "",
+                        "gitignored": false,
+                        "total_runs": 0,
+                        "runs": [],
+                        "regressions": [],
+                        "fixed": [],
+                        "flaky": [],
+                        "single_runs": {}
+                    })
+                    .to_string(),
+                );
+            }
+        }
+        (Method::Get, p) if p.starts_with("/api/history/") => {
+            let id_str = p.trim_start_matches("/api/history/");
+            if let (Some(hist), Ok(run_id)) = (&shared.history, id_str.parse::<i64>()) {
+                match hist.load_run_by_id(run_id) {
+                    Ok(Some(detail)) => {
+                        let body = serde_json::to_string(&detail).unwrap_or_else(|_| "{}".to_string());
+                        respond_json(request, 200, body);
+                    }
+                    Ok(None) => respond_json(request, 404, serde_json::json!({ "error": "Run nicht gefunden" }).to_string()),
+                    Err(err) => respond_json(request, 500, serde_json::json!({ "error": err.to_string() }).to_string()),
+                }
+            } else {
+                respond_json(request, 400, serde_json::json!({ "error": "Ungültige Run-ID" }).to_string());
+            }
+        }
+        (Method::Post, "/api/history/clear") => {
+            if let Some(hist) = &shared.history {
+                let _ = hist.clear_all();
+            }
+            respond_json(request, 200, serde_json::json!({ "ok": true }).to_string());
+        }
+        (Method::Get, "/api/browser/discovered-routes") => {
+            let fp = driver_runner::isolated_cache_dir(&shared.project_root)
+                .join("browser_run")
+                .join("discovered-routes.json");
+            let map_val = std::fs::read_to_string(&fp)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            respond_json(request, 200, serde_json::json!({ "routes": map_val }).to_string());
+        }
+        (Method::Get, "/api/browser/run/status") => {
+            let full_url = request.url().to_string();
+            let job_id = full_url
+                .split_once('?')
+                .and_then(|(_, qs)| {
+                    qs.split('&')
+                        .find_map(|kv| kv.strip_prefix("id="))
+                        .map(|s| s.to_string())
+                })
+                .unwrap_or_default();
+            let job_opt = {
+                let mut jobs = shared.browser_jobs.lock().unwrap();
+                if let Some(j) = jobs.get_mut(&job_id) {
+                    if j.running {
+                        j.elapsed_ms = now_epoch_ms().saturating_sub(j.started_at_ms);
+                    }
+                    Some(j.clone())
+                } else {
+                    None
+                }
+            };
+            match job_opt {
+                Some(j) => respond_json(
+                    request,
+                    200,
+                    serde_json::json!({
+                        "ok": true,
+                        "job": j,
+                        "live_auth": live_auth_status_json(shared),
+                    })
+                    .to_string(),
+                ),
+                None => respond_json(
+                    request,
+                    404,
+                    serde_json::json!({ "ok": false, "error": "Browser-Job nicht gefunden" }).to_string(),
+                ),
+            }
+        }
+        (Method::Post, "/api/browser/run/start") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+
+            let mut parsed = serde_json::from_str::<serde_json::Value>(&req_body)
+                .unwrap_or_else(|_| serde_json::json!({}));
+
+            let account_id = parsed
+                .get("account_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("guest")
+                .to_string();
+            let base_url = parsed
+                .get("base_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("http://localhost:3000")
+                .to_string();
+            let req_route = parsed
+                .get("route")
+                .and_then(|v| v.as_str())
+                .unwrap_or("/en")
+                .to_string();
+
+            let is_guest = account_id == "guest"
+                || cur_manifest
+                    .config
+                    .as_ref()
+                    .and_then(|c| c.accounts.iter().find(|a| a.id == account_id))
+                    .map(|a| a.auth == "none" || a.role == "guest")
+                    .unwrap_or(false);
+
+            if !is_guest {
+                let mut stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                let env_ready = is_account_env_ready(shared, &account_id);
+                if stored.is_none() && env_ready {
+                    let login_payload = serde_json::json!({
+                        "account_id": account_id,
+                        "base_url": base_url,
+                        "use_env": true,
+                    })
+                    .to_string();
+                    if let Ok(login_res) = perform_live_login(shared, &cur_manifest, &login_payload) {
+                        if login_res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                            stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                        }
+                    }
+                }
+                if let Some(sess) = stored {
+                    if let Some(obj) = parsed.as_object_mut() {
+                        if !sess.cookie.is_empty() {
+                            obj.insert("cookie".to_string(), serde_json::Value::String(sess.cookie));
+                        }
+                        if !sess.headers.is_empty() {
+                            obj.insert("auth_headers".to_string(), serde_json::Value::Object(sess.headers));
+                        }
+                    }
+                } else {
+                    respond_json(
+                        req,
+                        200,
+                        serde_json::json!({
+                            "ok": false,
+                            "needs_login": true,
+                            "account_id": account_id,
+                            "error": format!("Keine aktive Live-Session für Account „{account_id}“ — öffne „Einstellungen → Auth & Accounts“, um den Account einzuloggen oder seine .env-Variablen zu prüfen.")
+                        })
+                        .to_string(),
+                    );
+                    return;
+                }
+            }
+
+            let req_browser_lbl = match parsed
+                .get("browser")
+                .and_then(|v| v.as_str())
+                .unwrap_or("chromium")
+                .to_lowercase()
+                .as_str()
+            {
+                "firefox" => "Firefox",
+                "webkit" | "safari" => "WebKit (Safari)",
+                _ => "Chromium",
+            };
+            let started_ms = now_epoch_ms();
+            let job_id = format!("br_{started_ms}");
+            let initial_job = BrowserLiveJob {
+                job_id: job_id.clone(),
+                running: true,
+                finished: false,
+                phase: format!("Starte {req_browser_lbl} für {req_route}…"),
+                url: format!("{}{}", base_url.trim_end_matches('/'), req_route),
+                browser: req_browser_lbl.to_string(),
+                started_at_ms: started_ms,
+                elapsed_ms: 0,
+                live_frame_url: None,
+                frame_seq: 0,
+                pending_count: 0,
+                total_requests: 0,
+                network_requests: Vec::new(),
+                console_logs: Vec::new(),
+                result: None,
+                error: None,
+            };
+            {
+                let mut jobs = shared.browser_jobs.lock().unwrap();
+                // Keep map bounded
+                if jobs.len() > 24 {
+                    jobs.retain(|_, v| v.running);
+                }
+                jobs.insert(job_id.clone(), initial_job.clone());
+            }
+
+            let target_key_bg = parsed
+                .get("target_key")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| {
+                    parsed
+                        .get("story_id")
+                        .and_then(|v| v.as_str())
+                        .map(|s| format!("story::{s}"))
+                })
+                .unwrap_or_else(|| req_route.clone());
+            let single_kind_bg = if parsed.get("story_id").is_some() {
+                "browser_story".to_string()
+            } else {
+                "browser_page".to_string()
+            };
+            let final_json = parsed.to_string();
+            let shared_bg = Arc::clone(shared);
+            let job_id_bg = job_id.clone();
+            std::thread::spawn(move || {
+                let on_live = |ev: serde_json::Value| {
+                    let mut jobs = shared_bg.browser_jobs.lock().unwrap();
+                    if let Some(j) = jobs.get_mut(&job_id_bg) {
+                        if let Some(p) = ev.get("phase").and_then(|v| v.as_str()) {
+                            j.phase = p.to_string();
+                        }
+                        if let Some(u) = ev.get("url").and_then(|v| v.as_str()) {
+                            j.url = u.to_string();
+                        }
+                        if let Some(b) = ev.get("browser").and_then(|v| v.as_str()) {
+                            j.browser = b.to_string();
+                        }
+                        if let Some(ms) = ev.get("elapsed_ms").and_then(|v| v.as_u64()) {
+                            j.elapsed_ms = ms;
+                        }
+                        if let Some(f) = ev.get("live_frame_url").and_then(|v| v.as_str()) {
+                            j.live_frame_url = Some(f.to_string());
+                        }
+                        if let Some(seq) = ev.get("frame_seq").and_then(|v| v.as_u64()) {
+                            j.frame_seq = seq;
+                        }
+                        if let Some(pc) = ev.get("pending_count").and_then(|v| v.as_u64()) {
+                            j.pending_count = pc as usize;
+                        }
+                        if let Some(tr) = ev.get("total_requests").and_then(|v| v.as_u64()) {
+                            j.total_requests = tr as usize;
+                        }
+                        if let Some(arr) = ev.get("network_requests").and_then(|v| v.as_array()) {
+                            j.network_requests = arr.clone();
+                        }
+                        if let Some(arr) = ev.get("console_logs").and_then(|v| v.as_array()) {
+                            j.console_logs = arr.clone();
+                        }
+                    }
+                };
+
+                let res = driver_runner::run_single_browser_check_streaming(
+                    &shared_bg.project_root,
+                    &shared_bg.runtime_dir,
+                    &cur_manifest,
+                    &final_json,
+                    Some(&job_id_bg),
+                    Some(&on_live),
+                );
+                let mut jobs = shared_bg.browser_jobs.lock().unwrap();
+                if let Some(j) = jobs.get_mut(&job_id_bg) {
+                    j.running = false;
+                    j.finished = true;
+                    j.elapsed_ms = now_epoch_ms().saturating_sub(j.started_at_ms);
+                    match res {
+                        Ok(val) => {
+                            if let Some(hist) = &shared_bg.history {
+                                let passed = val.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
+                                let warn = val.get("warning").and_then(|v| v.as_bool()).unwrap_or(false);
+                                let status = if !passed { "fail" } else if warn { "warn" } else { "pass" };
+                                let _ = hist.record_single_run(&target_key_bg, &single_kind_bg, status, &val);
+                            }
+                            j.phase = "Abgeschlossen".to_string();
+                            j.result = Some(val);
+                        }
+                        Err(err) => {
+                            j.phase = "Fehler".to_string();
+                            j.error = Some(err.to_string());
+                        }
+                    }
+                }
+            });
+
+            respond_json(
+                req,
+                200,
+                serde_json::json!({
+                    "ok": true,
+                    "job_id": job_id,
+                    "job": initial_job,
+                    "live_auth": live_auth_status_json(shared),
+                })
+                .to_string(),
+            );
+        }
+        (Method::Post, "/api/browser/run") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+
+            let mut parsed = serde_json::from_str::<serde_json::Value>(&req_body)
+                .unwrap_or_else(|_| serde_json::json!({}));
+
+            let account_id = parsed
+                .get("account_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("guest")
+                .to_string();
+            let base_url = parsed
+                .get("base_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("http://localhost:3000")
+                .to_string();
+
+            let is_guest = account_id == "guest"
+                || cur_manifest
+                    .config
+                    .as_ref()
+                    .and_then(|c| c.accounts.iter().find(|a| a.id == account_id))
+                    .map(|a| a.auth == "none" || a.role == "guest")
+                    .unwrap_or(false);
+
+            if !is_guest {
+                let mut stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                let env_ready = is_account_env_ready(shared, &account_id);
+                if stored.is_none() && env_ready {
+                    let login_payload = serde_json::json!({
+                        "account_id": account_id,
+                        "base_url": base_url,
+                        "use_env": true,
+                    })
+                    .to_string();
+                    if let Ok(login_res) = perform_live_login(shared, &cur_manifest, &login_payload) {
+                        if login_res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                            stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                        }
+                    }
+                }
+                if let Some(sess) = stored {
+                    if let Some(obj) = parsed.as_object_mut() {
+                        if !sess.cookie.is_empty() {
+                            obj.insert("cookie".to_string(), serde_json::Value::String(sess.cookie));
+                        }
+                        if !sess.headers.is_empty() {
+                            obj.insert("auth_headers".to_string(), serde_json::Value::Object(sess.headers));
+                        }
+                    }
+                } else {
+                    respond_json(
+                        req,
+                        200,
+                        serde_json::json!({
+                            "ok": false,
+                            "needs_login": true,
+                            "account_id": account_id,
+                            "error": format!("Keine aktive Live-Session für Account „{account_id}“ — öffne „Einstellungen → Auth & Accounts“, um den Account einzuloggen oder seine .env-Variablen zu prüfen.")
+                        })
+                        .to_string(),
+                    );
+                    return;
+                }
+            }
+
+            let final_json = parsed.to_string();
+            match driver_runner::run_single_browser_check(
+                &shared.project_root,
+                &shared.runtime_dir,
+                &cur_manifest,
+                &final_json,
+            ) {
+                Ok(mut val) => {
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("live_auth".to_string(), live_auth_status_json(shared));
+                    }
+                    respond_json(req, 200, val.to_string());
+                }
+                Err(err) => respond_json(
+                    req,
+                    500,
+                    serde_json::json!({ "ok": false, "error": err.to_string() }).to_string(),
+                ),
+            }
+        }
+        (Method::Post, "/api/reanalyze") => {
+            shared.bundle_cache.lock().unwrap().clear();
+            let opts = shared.active_opts.lock().unwrap().clone();
+            match analyze_and_check_with_options(&shared.project_root, &opts) {
+                Ok(new_state) => match get_or_build_bundle(shared, &new_state.manifest) {
+                    Ok(new_cache) => {
+                        let body =
+                            serde_json::to_string(&new_state).unwrap_or_else(|_| "{}".to_string());
+                        *shared.state.write().unwrap() = new_state;
+                        *shared.cache_dir.write().unwrap() = new_cache;
+                        respond_json(request, 200, body);
+                    }
+                    Err(err) => {
+                        respond_json(
+                            request,
+                            500,
+                            serde_json::json!({ "error": err.to_string() }).to_string(),
+                        );
+                    }
+                },
+                Err(err) => {
+                    respond_json(
+                        request,
+                        500,
+                        serde_json::json!({ "error": err.to_string() }).to_string(),
+                    );
+                }
+            }
+        }
+        (Method::Post, "/api/select-component") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+
+            let (next_opts, next_manifest) = {
+                let mut opts = shared.active_opts.lock().unwrap().clone();
+                opts.selected_page = None;
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
+                    if let Some(comp) = parsed.get("component").and_then(|v| v.as_str()) {
+                        opts.components = if comp.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![comp.to_string()]
+                        };
+                    }
+                    opts.component_file = parsed
+                        .get("file_path")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string());
+                    if opts.components.is_empty() && opts.component_file.is_none() {
+                        opts.component_file = None;
+                    }
+                }
+                let st = shared.state.read().unwrap();
+                let m = manifest::build_manifest_with_options(
+                    &st.spec,
+                    &opts.components,
+                    opts.component_file.as_deref(),
+                    opts.selected_page.as_deref(),
+                    &opts.env_overrides,
+                );
+                (opts, m)
+            };
+
+            match get_or_build_bundle(shared, &next_manifest) {
+                Ok(new_cache) => {
+                    *shared.active_opts.lock().unwrap() = next_opts;
+                    *shared.cache_dir.write().unwrap() = new_cache;
+                    let body = {
+                        let mut st = shared.state.write().unwrap();
+                        st.active_env = next_manifest.env_vars.clone();
+                        st.manifest = next_manifest;
+                        serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    respond_json(req, 200, body);
+                }
+                Err(err) => {
+                    respond_json(
+                        req,
+                        500,
+                        serde_json::json!({ "error": err.to_string() }).to_string(),
+                    );
+                }
+            }
+        }
+        (Method::Post, "/api/select-page") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+
+            let (next_opts, next_manifest) = {
+                let mut opts = shared.active_opts.lock().unwrap().clone();
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
+                    let target = parsed
+                        .get("file_path")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            parsed
+                                .get("route")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                        });
+                    opts.selected_page = target.map(|s| s.to_string());
+                    opts.components.clear();
+                    opts.component_file = None;
+                }
+                let st = shared.state.read().unwrap();
+                let m = manifest::build_manifest_with_options(
+                    &st.spec,
+                    &opts.components,
+                    opts.component_file.as_deref(),
+                    opts.selected_page.as_deref(),
+                    &opts.env_overrides,
+                );
+                (opts, m)
+            };
+
+            match get_or_build_bundle(shared, &next_manifest) {
+                Ok(new_cache) => {
+                    *shared.active_opts.lock().unwrap() = next_opts;
+                    *shared.cache_dir.write().unwrap() = new_cache;
+                    let body = {
+                        let mut st = shared.state.write().unwrap();
+                        st.active_env = next_manifest.env_vars.clone();
+                        st.manifest = next_manifest;
+                        serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    respond_json(req, 200, body);
+                }
+                Err(err) => {
+                    respond_json(
+                        req,
+                        500,
+                        serde_json::json!({ "error": err.to_string() }).to_string(),
+                    );
+                }
+            }
+        }
+        (Method::Post, "/api/select-story") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+            let story_id = serde_json::from_str::<serde_json::Value>(&req_body)
+                .ok()
+                .and_then(|v| {
+                    v.get("story_id")
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.to_string())
+                });
+
+            let found_story = {
+                let st = shared.state.read().unwrap();
+                story_id
+                    .as_deref()
+                    .and_then(|id| st.spec.stories.iter().find(|s| s.id == id).cloned())
+            };
+            let Some(story) = found_story else {
+                respond_json(
+                    req,
+                    404,
+                    serde_json::json!({ "error": "User Story nicht gefunden" }).to_string(),
+                );
+                return;
+            };
+
+            let (next_opts, next_manifest) = {
+                let mut opts = shared.active_opts.lock().unwrap().clone();
+                opts.env_overrides = story.env_overrides.clone();
+                if story.target_kind == "page" {
+                    opts.selected_page = Some(
+                        story
+                            .target_file
+                            .clone()
+                            .unwrap_or_else(|| story.target.clone()),
+                    );
+                    opts.components.clear();
+                    opts.component_file = None;
+                } else {
+                    opts.selected_page = None;
+                    opts.components = vec![story.target.clone()];
+                    opts.component_file = story.target_file.clone();
+                }
+
+                let st = shared.state.read().unwrap();
+                let mut m = manifest::build_manifest_with_options(
+                    &st.spec,
+                    &opts.components,
+                    opts.component_file.as_deref(),
+                    opts.selected_page.as_deref(),
+                    &opts.env_overrides,
+                );
+                if let Some(raw_props) = &story.props_json {
+                    if let Ok(serde_json::Value::Object(map)) =
+                        serde_json::from_str::<serde_json::Value>(raw_props)
+                    {
+                        if let Some(first_comp) = m.components.first_mut() {
+                            for (k, v) in map {
+                                first_comp.props.insert(k, v);
+                            }
+                        }
+                    }
+                }
+                (opts, m)
+            };
+
+            match get_or_build_bundle(shared, &next_manifest) {
+                Ok(new_cache) => {
+                    *shared.active_opts.lock().unwrap() = next_opts;
+                    *shared.cache_dir.write().unwrap() = new_cache;
+                    let body = {
+                        let mut st = shared.state.write().unwrap();
+                        st.active_env = next_manifest.env_vars.clone();
+                        st.manifest = next_manifest;
+                        serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    respond_json(req, 200, body);
+                }
+                Err(err) => {
+                    respond_json(
+                        req,
+                        500,
+                        serde_json::json!({ "error": err.to_string() }).to_string(),
+                    );
+                }
+            }
+        }
+        (Method::Post, "/api/env") => {
+            let mut req_body = String::new();
+            let mut req = request;
+            let _ = req.as_reader().read_to_string(&mut req_body);
+
+            let (next_opts, next_manifest) = {
+                let mut opts = shared.active_opts.lock().unwrap().clone();
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
+                    if parsed.get("reset").and_then(|v| v.as_bool()) == Some(true) {
+                        opts.env_overrides.clear();
+                    }
+                    if let Some(obj) = parsed.get("env").and_then(|v| v.as_object()) {
+                        opts.env_overrides.clear();
+                        for (k, v) in obj {
+                            if !k.trim().is_empty() {
+                                let val = match v {
+                                    serde_json::Value::String(s) => s.clone(),
+                                    serde_json::Value::Bool(b) => b.to_string(),
+                                    serde_json::Value::Number(n) => n.to_string(),
+                                    _ => continue,
+                                };
+                                opts.env_overrides.insert(k.trim().to_string(), val);
+                            }
+                        }
+                    }
+                    if let Some(obj) = parsed.get("set").and_then(|v| v.as_object()) {
+                        for (k, v) in obj {
+                            if !k.trim().is_empty() {
+                                let val = match v {
+                                    serde_json::Value::String(s) => s.clone(),
+                                    serde_json::Value::Bool(b) => b.to_string(),
+                                    serde_json::Value::Number(n) => n.to_string(),
+                                    _ => continue,
+                                };
+                                opts.env_overrides.insert(k.trim().to_string(), val);
+                            }
+                        }
+                    }
+                    if let Some(arr) = parsed.get("unset").and_then(|v| v.as_array()) {
+                        for item in arr {
+                            if let Some(k) = item.as_str() {
+                                opts.env_overrides.remove(k);
+                            }
+                        }
+                    }
+                }
+                let st = shared.state.read().unwrap();
+                let m = manifest::build_manifest_with_options(
+                    &st.spec,
+                    &opts.components,
+                    opts.component_file.as_deref(),
+                    opts.selected_page.as_deref(),
+                    &opts.env_overrides,
+                );
+                (opts, m)
+            };
+
+            match get_or_build_bundle(shared, &next_manifest) {
+                Ok(new_cache) => {
+                    *shared.active_opts.lock().unwrap() = next_opts;
+                    *shared.cache_dir.write().unwrap() = new_cache;
+                    let body = {
+                        let mut st = shared.state.write().unwrap();
+                        st.active_env = next_manifest.env_vars.clone();
+                        st.manifest = next_manifest;
+                        serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    respond_json(req, 200, body);
+                }
+                Err(err) => {
+                    respond_json(
+                        req,
+                        500,
+                        serde_json::json!({ "error": err.to_string() }).to_string(),
+                    );
+                }
+            }
+        }
+        (Method::Post, "/api/verify") => {
+            // Backwards-compatible synchronous full-project verify
+            let mut verify_opts = shared.active_opts.lock().unwrap().clone();
+            verify_opts.driver = crate::DriverSelection::All;
+            verify_opts.selected_page = None;
+            verify_opts.components.clear();
+            verify_opts.component_file = None;
+            match verify_project_with_options(
+                &shared.project_root,
+                &shared.runtime_dir,
+                &verify_opts,
+            ) {
+                Ok(verified) => {
+                    let body = {
+                        let mut st = shared.state.write().unwrap();
+                        let kept_manifest = st.manifest.clone();
+                        let kept_env = st.active_env.clone();
+                        *st = verified;
+                        st.manifest = kept_manifest;
+                        st.active_env = kept_env;
+                        serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    respond_json(request, 200, body);
+                }
+                Err(err) => {
+                    respond_json(
+                        request,
+                        500,
+                        serde_json::json!({ "error": err.to_string() }).to_string(),
+                    );
+                }
+            }
+        }
+        (Method::Post, "/api/snapshot") => {
+            let snap = shared.state.read().unwrap().snapshot.clone();
+            match snapshot_store::save_snapshot(&shared.project_root, &snap) {
+                Ok(_) => {
+                    let opts = shared.active_opts.lock().unwrap().clone();
+                    if let Ok(refreshed) =
+                        analyze_and_check_with_options(&shared.project_root, &opts)
+                    {
+                        let mut st = shared.state.write().unwrap();
+                        let kept_manifest = st.manifest.clone();
+                        let kept_env = st.active_env.clone();
+                        let kept_driver = st.driver_report.clone();
+                        let kept_logic = st.logic_report.clone();
+                        let kept_story = st.story_report.clone();
+                        let kept_api = st.api_report.clone();
+                        *st = refreshed;
+                        st.manifest = kept_manifest;
+                        st.active_env = kept_env;
+                        st.driver_report = kept_driver;
+                        st.logic_report = kept_logic;
+                        st.story_report = kept_story;
+                        st.api_report = kept_api;
+                    }
+                    let body = {
+                        let st = shared.state.read().unwrap();
+                        serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
+                    };
+                    respond_json(request, 200, body);
+                }
+                Err(err) => {
+                    respond_json(
+                        request,
+                        500,
+                        serde_json::json!({ "error": err.to_string() }).to_string(),
+                    );
+                }
+            }
+        }
+        (Method::Get, other_path) => {
+            let _ = try_serve_public_asset(request, &shared.project_root, other_path);
+        }
+        _ => {
+            let _ = request.respond(
+                Response::from_string("Not Found").with_status_code(StatusCode(404)),
+            );
+        }
+    }
+}
+

@@ -1,0 +1,63 @@
+use auon_driver_proto::rpc::{run_scenarios_with_driver, StdioJsonRpcDriver};
+use auon_driver_proto::BranchManifest;
+use auon_ir::{AuonProjectConfig, BlameLayer, ProjectSpec};
+
+use crate::{DriverSelection, EngineError, RunOptions};
+
+use super::{EngineOutput, EngineRunContext, VerificationEnginePlugin};
+
+/// Modulares Run-Tool für beliebige externe JSON-RPC-2.0-Driver (`--driver external --external-driver "..."`).
+pub struct ExternalRpcEnginePlugin;
+
+impl VerificationEnginePlugin for ExternalRpcEnginePlugin {
+    fn id(&self) -> &'static str {
+        "external-rpc"
+    }
+
+    fn kind(&self) -> &'static str {
+        "external"
+    }
+
+    fn label(&self) -> &'static str {
+        "External JSON-RPC Driver"
+    }
+
+    fn is_selected(&self, opts: &RunOptions, _config: &AuonProjectConfig) -> bool {
+        opts.driver == DriverSelection::External
+    }
+
+    fn estimate_units(
+        &self,
+        _spec: &ProjectSpec,
+        manifest: &BranchManifest,
+        _opts: &RunOptions,
+        _config: &AuonProjectConfig,
+    ) -> usize {
+        manifest.scenarios.len()
+    }
+
+    fn run(&self, ctx: &EngineRunContext<'_>) -> Result<EngineOutput, EngineError> {
+        let cmd_str = ctx.opts.external_driver_cmd.as_deref().ok_or_else(|| {
+            EngineError::Driver(
+                "--driver external benötigt --external-driver \"<befehl>\"".to_string(),
+            )
+        })?;
+        let parts = crate::split_command_line(cmd_str);
+        if parts.is_empty() {
+            return Err(EngineError::Driver("Leerer --external-driver Befehl".into()));
+        }
+        let mut drv = StdioJsonRpcDriver::spawn(&parts[0], &parts[1..])
+            .map_err(EngineError::Driver)?;
+        let rep = run_scenarios_with_driver(
+            &mut drv,
+            &ctx.manifest.scenarios,
+            ctx.opts.base_url.as_deref(),
+            BlameLayer::RuntimeBug,
+        )
+        .map_err(EngineError::Driver)?;
+        Ok(EngineOutput {
+            external_report: Some(rep),
+            ..Default::default()
+        })
+    }
+}
