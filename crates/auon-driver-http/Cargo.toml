@@ -1,0 +1,13 @@
+[package]
+name = "auon-driver-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+auon-ir = { path = "../auon-ir" }
+auon-driver-proto = { path = "../auon-driver-proto" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
