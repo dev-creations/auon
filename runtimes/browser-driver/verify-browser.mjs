@@ -1,0 +1,1795 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+
+import { getAuthPlugin, resolveAccountEnvCredentials } from "../code-ui-driver/plugins/auth/registry.mjs";
+import { launchBrowserById, listBrowserAdapters, normalizeBrowserId } from "./browsers/registry.mjs";
+import {
+  findUnresolvedTemplates,
+  getJsonByDotPath,
+  interpolateStepObject,
+  interpolateStoryTemplate,
+  matchAndCaptureRoute,
+} from "./lib/templates.mjs";
+
+function parseArgs(argv) {
+  const args = { streamProgress: false, liveStream: false, listBrowsers: false };
+  for (let i = 2; i < argv.length; i++) {
+    if (argv[i] === "--manifest") args.manifest = argv[++i];
+    else if (argv[i] === "--cache") args.cache = argv[++i];
+    else if (argv[i] === "--screenshots-dir") args.screenshotsDir = argv[++i];
+    else if (argv[i] === "--live-sessions") args.liveSessionsJson = argv[++i];
+    else if (argv[i] === "--only-routes") args.onlyRoutesJson = argv[++i];
+    else if (argv[i] === "--only-stories") args.onlyStoriesJson = argv[++i];
+    else if (argv[i] === "--single") args.singleJson = argv[++i];
+    else if (argv[i] === "--list-browsers") args.listBrowsers = true;
+    else if (argv[i] === "--stream-progress") args.streamProgress = true;
+    else if (argv[i] === "--live-stream") args.liveStream = true;
+    else if (argv[i] === "--run-id") args.runId = argv[++i];
+  }
+  return args;
+}
+
+function emitProgress(enabled, payload) {
+  if (!enabled) return;
+  try {
+    process.stderr.write(`VE_PROGRESS:${JSON.stringify(payload)}\n`);
+  } catch {}
+}
+
+function emitLive(enabled, payload) {
+  if (!enabled) return;
+  try {
+    process.stderr.write(`VE_BROWSER_LIVE:${JSON.stringify(payload)}\n`);
+  } catch {}
+}
+
+function parseCookieHeaderToPlaywrightCookies(cookieHeader, baseUrl) {
+  if (!cookieHeader || typeof cookieHeader !== "string") return [];
+  const cookies = [];
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx).trim();
+    const value = part.slice(idx + 1).trim();
+    if (!name) continue;
+    cookies.push({ name, value, url: baseUrl });
+  }
+  return cookies;
+}
+
+function materializeBrowserRoute(routePattern, locale = "en") {
+  let out = String(routePattern || "/");
+  out = out.replace(/\[lang\]|\[locale\]/gi, locale);
+  out = out.replace(/\[\[\.\.\.[^\]]+\]\]/g, "");
+  out = out.replace(/\[\.\.\.[^\]]+\]/g, "sample");
+  out = out.replace(/\[([^\]]+)\]/g, (_m, name) => {
+    const low = String(name).toLowerCase();
+    if (low === "page") return "2";
+    if (low.includes("pinyin")) return "hao3";
+    if (low.includes("character")) return encodeURIComponent("好");
+    if (low.includes("letter")) return "a";
+    if (low.includes("query")) return "ni";
+    if (low === "level") return "1";
+    if (low.includes("level") || low.includes("slug")) return "hsk-1";
+    if (low.endsWith("id") || low === "id") return "1";
+    return "sample";
+  });
+  return out.replace(/\/+/g, "/") || "/";
+}
+
+function hasDynamicEntityParam(routePattern) {
+  const matches = [...String(routePattern || "").matchAll(/\[([^\]]+)\]/g)].map((m) => m[1].toLowerCase());
+  return matches.some((p) => p !== "lang" && p !== "locale");
+}
+
+function isDbEntityParamRoute(routePattern) {
+  const matches = [...String(routePattern || "").matchAll(/\[([^\]]+)\]/g)].map((m) => m[1].toLowerCase());
+  return matches.some(
+    (p) =>
+      p === "id" ||
+      p.endsWith("id") ||
+      (p.includes("slug") && !p.includes("level") && !p.includes("pinyin"))
+  );
+}
+
+function matchHrefToRoutePattern(hrefPath, routePattern, staticConcreteSet) {
+  if (!hrefPath || typeof hrefPath !== "string") return null;
+  const clean = hrefPath.split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
+  if (staticConcreteSet && staticConcreteSet.has(clean)) return null;
+  const hSegs = clean.split("/").filter(Boolean);
+  const pSegs = String(routePattern || "").split("/").filter(Boolean);
+  if (hSegs.length !== pSegs.length) return null;
+  const params = {};
+  for (let i = 0; i < pSegs.length; i++) {
+    const ps = pSegs[i];
+    const hs = hSegs[i];
+    if (ps.startsWith("[") && ps.endsWith("]")) {
+      const name = ps.slice(1, -1);
+      const low = name.toLowerCase();
+      if (low === "lang" || low === "locale") {
+        if (hs !== "en") return null;
+      } else {
+        if (!hs || hs === "new" || hs === "create" || hs === "edit") return null;
+      }
+      params[name] = hs;
+    } else if (ps !== hs) {
+      return null;
+    }
+  }
+  return { concrete: clean, params };
+}
+
+function loadDiscoveredRoutes(cacheDir) {
+  if (!cacheDir) return {};
+  const fp = path.join(cacheDir, "discovered-routes.json");
+  try {
+    if (fs.existsSync(fp)) {
+      const raw = JSON.parse(fs.readFileSync(fp, "utf8"));
+      if (raw && typeof raw === "object") return raw;
+    }
+  } catch {}
+  return {};
+}
+
+function saveDiscoveredRoutes(cacheDir, mapObj) {
+  if (!cacheDir) return;
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, "discovered-routes.json"), JSON.stringify(mapObj, null, 2));
+  } catch {}
+}
+
+function isLongLivedDevRequest(req) {
+  const rtype = req.resourceType();
+  if (rtype === "eventsource" || rtype === "websocket") return true;
+  const url = req.url() || "";
+  return /\/_next\/(webpack-)?hmr|turbopack-hmr|\.hot-update\.|__nextjs_original-stack-frames|__nextjs_source-map/i.test(url);
+}
+
+async function isolateDevHmrSockets(page) {
+  try {
+    // Next.js 16 Turbopack uses /_next/hmr for dev RSC/Suspense handshakes as well as HMR.
+    // Forward all legitimate frames 1:1 and drop ONLY dev-only full-page reload loops
+    // ("reloadPage" / "HMR hash mismatch" / turbopack "restart") so streaming & notFound() complete normally.
+    await page.routeWebSocket(/\/_next\/(webpack-)?hmr|\/@vite\/client|\/sockjs-node/i, (ws) => {
+      try {
+        const server = ws.connectToServer();
+        server.onMessage((msg) => {
+          if (
+            typeof msg === "string" &&
+            (msg.includes('"reloadPage"') ||
+              msg.includes("HMR hash mismatch") ||
+              (msg.includes('"turbopack-message"') && msg.includes('"type":"restart"')))
+          ) {
+            return;
+          }
+          try {
+            ws.send(msg);
+          } catch {}
+        });
+        ws.onMessage((msg) => {
+          try {
+            server.send(msg);
+          } catch {}
+        });
+      } catch {}
+    });
+  } catch {}
+}
+
+function createNetworkTracker(page, cleanBase, startedAt, onUpdate = null) {
+  const pendingRequests = new Set();
+  const entryByReq = new Map();
+  const entries = [];
+  const jsonBodies = new Map();
+  let baseOrigin = "";
+  try {
+    baseOrigin = new URL(cleanBase).origin;
+  } catch {}
+  let totalTracked = 0;
+  let lastActivityAt = Date.now();
+  let seq = 0;
+
+  page.on("request", (req) => {
+    if (isLongLivedDevRequest(req)) return;
+    pendingRequests.add(req);
+    totalTracked++;
+    const now = Date.now();
+    lastActivityAt = now;
+    let reqPath = req.url();
+    let host = "";
+    let sameOrigin = false;
+    try {
+      const u = new URL(req.url());
+      reqPath = u.pathname + u.search;
+      host = u.host;
+      sameOrigin = u.origin === baseOrigin;
+    } catch {}
+    const entry = {
+      id: ++seq,
+      method: req.method(),
+      path: reqPath,
+      host,
+      same_origin: sameOrigin,
+      resource_type: req.resourceType(),
+      status: null,
+      state: "pending",
+      started_ms: Math.max(0, now - startedAt),
+      duration_ms: null,
+      size_bytes: null,
+    };
+    entryByReq.set(req, { entry, t0: now });
+    if (entries.length < 160) entries.push(entry);
+    if (onUpdate) onUpdate();
+  });
+
+  page.on("response", async (res) => {
+    const req = res.request();
+    const rec = entryByReq.get(req);
+    if (!rec) return;
+    rec.entry.status = res.status();
+    try {
+      const hdrs = res.headers();
+      const cl = hdrs["content-length"];
+      if (cl) rec.entry.size_bytes = Number(cl) || null;
+      const ct = String(hdrs["content-type"] || "").toLowerCase();
+      if (
+        rec.entry.same_origin &&
+        ct.includes("application/json") &&
+        (rec.entry.path.startsWith("/api/") || rec.entry.resource_type === "fetch" || rec.entry.resource_type === "xhr")
+      ) {
+        const parsedJson = await res.json().catch(() => null);
+        if (parsedJson !== null && parsedJson !== undefined) {
+          jsonBodies.set(rec.entry.id, parsedJson);
+        }
+      }
+    } catch {}
+    if (onUpdate) onUpdate();
+  });
+
+  page.on("requestfinished", (req) => {
+    const now = Date.now();
+    const rec = entryByReq.get(req);
+    if (rec) {
+      rec.entry.duration_ms = Math.max(1, now - rec.t0);
+      rec.entry.state = rec.entry.status && rec.entry.status >= 400 ? "error" : "done";
+    }
+    if (pendingRequests.delete(req)) {
+      lastActivityAt = now;
+    }
+    if (onUpdate) onUpdate();
+  });
+
+  page.on("requestfailed", (req) => {
+    const now = Date.now();
+    const rec = entryByReq.get(req);
+    if (rec) {
+      rec.entry.duration_ms = Math.max(1, now - rec.t0);
+      rec.entry.state = "error";
+      if (!rec.entry.status) rec.entry.status = 0;
+      rec.entry.error = req.failure()?.errorText || "failed";
+    }
+    if (pendingRequests.delete(req)) {
+      lastActivityAt = now;
+    }
+    if (onUpdate) onUpdate();
+  });
+
+  return {
+    pendingRequests,
+    entries,
+    getJsonBody: (id) => jsonBodies.get(id),
+    getTotalTracked: () => totalTracked,
+    getLastActivityAt: () => lastActivityAt,
+    getPendingUrls: () =>
+      [...pendingRequests].slice(0, 8).map((r) => {
+        try {
+          const u = new URL(r.url());
+          return `${r.method()} ${u.pathname}${u.search}`;
+        } catch {
+          return r.url();
+        }
+      }),
+  };
+}
+
+async function startLiveScreencast(context, page, { enabled, screenshotsDir, runId, onFrame }) {
+  if (!enabled || !screenshotsDir) {
+    return { stop: async () => {} };
+  }
+  fs.mkdirSync(screenshotsDir, { recursive: true });
+  const liveFile = `live_${String(runId || Date.now()).replace(/[^a-zA-Z0-9_-]/g, "")}.jpg`;
+  const livePath = path.join(screenshotsDir, liveFile);
+  const tmpPath = `${livePath}.tmp`;
+  let cdp = null;
+  let stopped = false;
+  let busy = false;
+  let frameSeq = 0;
+
+  try {
+    cdp = await context.newCDPSession(page);
+  } catch {
+    cdp = null;
+  }
+
+  const captureOnce = async () => {
+    if (stopped || busy) return;
+    busy = true;
+    try {
+      let buf = null;
+      if (cdp) {
+        const res = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 64 });
+        if (res?.data) buf = Buffer.from(res.data, "base64");
+      } else {
+        buf = await page.screenshot({ type: "jpeg", quality: 64, timeout: 1500 });
+      }
+      if (buf && !stopped) {
+        fs.writeFileSync(tmpPath, buf);
+        fs.renameSync(tmpPath, livePath);
+        frameSeq++;
+        if (onFrame) onFrame({ liveFile, frameSeq });
+      }
+    } catch {}
+    busy = false;
+  };
+
+  const timer = setInterval(() => {
+    captureOnce();
+  }, 380);
+
+  return {
+    captureNow: captureOnce,
+    stop: async () => {
+      stopped = true;
+      clearInterval(timer);
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {}
+      try {
+        await cdp?.detach();
+      } catch {}
+    },
+  };
+}
+
+async function waitForPageFullyLoaded(page, tracker, { quietMs = 550, stallMs = 2400, maxWaitMs = 15000 } = {}) {
+  const started = Date.now();
+  let lastLoadingCount = 0;
+  let settled = false;
+  let stalled = false;
+  let lastDomSig = "";
+  let lastDomChangeAt = started;
+
+  while (Date.now() - started < maxWaitMs) {
+    const idleFor = Date.now() - tracker.getLastActivityAt();
+    if (tracker.pendingRequests.size === 0 && idleFor >= quietMs) {
+      try {
+        const state = await page.evaluate(() => {
+          const ready = document.readyState === "complete";
+          // Count visible loading skeletons / spinners INSIDE the viewport + unresolved Next.js Suspense boundaries
+          const isVisibleInViewport = (el) => {
+            if (!el || !(el instanceof Element)) return false;
+            const style = window.getComputedStyle(el);
+            if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") === 0) {
+              return false;
+            }
+            const rect = el.getBoundingClientRect();
+            return (
+              rect.width > 0 &&
+              rect.height > 0 &&
+              rect.bottom > 0 &&
+              rect.top < window.innerHeight &&
+              rect.right > 0 &&
+              rect.left < window.innerWidth
+            );
+          };
+          const skeletons = Array.from(
+            document.querySelectorAll(
+              '.animate-pulse, .animate-spin, [aria-busy="true"], [role="progressbar"], [data-loading="true"], [data-skeleton="true"]'
+            )
+          ).filter(isVisibleInViewport);
+          const pendingSuspense = document.querySelectorAll('template[id^="B:"]').length;
+          const bodyLen = (document.body?.innerText || "").trim().length;
+          return {
+            ready,
+            loadingCount: skeletons.length + pendingSuspense,
+            bodyLen,
+          };
+        });
+
+        lastLoadingCount = state.loadingCount;
+        const domSig = `${state.loadingCount}:${state.bodyLen}`;
+        if (domSig !== lastDomSig) {
+          lastDomSig = domSig;
+          lastDomChangeAt = Date.now();
+        }
+
+        if (state.ready && state.loadingCount === 0) {
+          // Double-check after a short beat that no chained useEffect fetch started
+          await page.waitForTimeout(160);
+          if (tracker.pendingRequests.size === 0 && Date.now() - tracker.getLastActivityAt() >= quietMs) {
+            settled = true;
+            break;
+          }
+        } else if (state.ready && state.loadingCount > 0) {
+          // DOM stall detection: if network has been completely quiet AND DOM hasn't changed for >= stallMs,
+          // the skeleton is stuck — fail fast instead of burning 15s waiting!
+          if (idleFor >= stallMs && Date.now() - lastDomChangeAt >= stallMs) {
+            stalled = true;
+            break;
+          }
+        }
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (/Execution context was destroyed|Cannot find context|navigation/i.test(msg)) {
+          await page.waitForLoadState("load", { timeout: 6000 }).catch(() => {});
+          lastDomChangeAt = Date.now();
+        }
+      }
+    }
+    await page.waitForTimeout(120);
+  }
+
+  // Wait for web fonts to finish rendering before screenshot
+  await page
+    .evaluate(() => (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()))
+    .catch(() => {});
+
+  return {
+    settled,
+    stalled,
+    waitMs: Date.now() - started,
+    pendingCount: tracker.pendingRequests.size,
+    pendingUrls: tracker.getPendingUrls(),
+    totalTrackedRequests: tracker.getTotalTracked(),
+    activeLoadingIndicators: lastLoadingCount,
+  };
+}
+
+function slugFileName(prefix) {
+  const clean = String(prefix || "page")
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 48);
+  const hash = crypto.createHash("sha1").update(`${prefix}_${Date.now()}_${Math.random()}`).digest("hex").slice(0, 8);
+  return `${clean || "shot"}_${hash}.png`;
+}
+
+async function createAuthContext(browser, { baseUrl, viewport, cookie, authHeaders }) {
+  const extraHTTPHeaders = {};
+  let mergedCookie = cookie || "";
+  if (authHeaders && typeof authHeaders === "object") {
+    for (const [k, v] of Object.entries(authHeaders)) {
+      if (k.toLowerCase() === "cookie") {
+        if (!mergedCookie && typeof v === "string") mergedCookie = v;
+      } else if (typeof v === "string") {
+        extraHTTPHeaders[k] = v;
+      }
+    }
+  }
+  const context = await browser.newContext({
+    viewport: viewport || { width: 1280, height: 800 },
+    extraHTTPHeaders,
+  });
+  const pwCookies = parseCookieHeaderToPlaywrightCookies(mergedCookie, baseUrl);
+  if (pwCookies.length > 0) {
+    await context.addCookies(pwCookies);
+  }
+  return context;
+}
+
+function matchRuntimeWarningRule(source, message, warningRules) {
+  const rules = Array.isArray(warningRules) ? warningRules : [];
+  const low = String(message || "").toLowerCase();
+  for (const rule of rules) {
+    if (!rule || rule.enabled === false) continue;
+    const ruleSrc = String(rule.source || "any").toLowerCase();
+    if (ruleSrc !== "any" && ruleSrc !== source) continue;
+    const pats = Array.isArray(rule.match_all) ? rule.match_all : [];
+    if (pats.length === 0) continue;
+    if (pats.every((p) => low.includes(String(p || "").toLowerCase()))) {
+      return rule;
+    }
+  }
+  return null;
+}
+
+function partitionRuntimeWarnings(source, items, getText, warningRules, bucketMap) {
+  const hard = [];
+  for (const item of items || []) {
+    const text = String(getText(item) || "");
+    const rule = matchRuntimeWarningRule(source, text, warningRules);
+    if (rule) {
+      let entry = bucketMap.get(rule.id);
+      if (!entry) {
+        entry = { rule, source, messages: [] };
+        bucketMap.set(rule.id, entry);
+      }
+      entry.messages.push(text);
+    } else {
+      hard.push(item);
+    }
+  }
+  return hard;
+}
+
+function buildRuntimeWarningChecks(bucketMap, runtimeName) {
+  const rtTag = runtimeName ? `${runtimeName} · ` : "";
+  const out = [];
+  for (const entry of bucketMap.values()) {
+    const r = entry.rule;
+    const extra = entry.messages.length > 1 ? ` (+${entry.messages.length - 1} weitere)` : "";
+    const ref = r.reference ? ` [${r.reference}]` : "";
+    out.push({
+      label: `Runtime-Warnung (${rtTag}${r.label})`,
+      passed: true,
+      warning: true,
+      warning_kind: "runtime",
+      rule_id: r.id,
+      detail: `${entry.messages[0]}${extra} — ${r.reason}${ref}`,
+    });
+  }
+  return out;
+}
+
+async function runPageCheckInBrowser(browser, {
+  baseUrl,
+  route,
+  accountId = "guest",
+  cookie = "",
+  authHeaders = null,
+  viewport = { width: 1280, height: 800 },
+  screenshotsDir,
+  browserLabel = "Chromium",
+  liveStream = false,
+  runId = "",
+  sharedContext = null,
+  usedFallbackPlaceholder = false,
+  runtimeWarningRules = [],
+  runtimeName = "",
+}) {
+  const cleanBase = String(baseUrl || "http://localhost:3000").replace(/\/+$/, "");
+  const concretePath = route.startsWith("http") ? route : materializeBrowserRoute(route);
+  const fullUrl = concretePath.startsWith("http") ? concretePath : `${cleanBase}${concretePath}`;
+
+  const started = Date.now();
+  const ownsContext = !sharedContext;
+  const context = sharedContext || (await createAuthContext(browser, { baseUrl: cleanBase, viewport, cookie, authHeaders }));
+  const page = await context.newPage();
+  await isolateDevHmrSockets(page);
+
+  const consoleLogs = [];
+  const pageErrors = [];
+  let currentPhase = `Lade ${concretePath}…`;
+  let lastLiveFrame = null;
+  let lastFrameSeq = 0;
+  let lastEmitAt = 0;
+
+  let tracker = null;
+  const pushLiveSnapshot = (force = false) => {
+    if (!liveStream || !tracker) return;
+    const now = Date.now();
+    if (!force && now - lastEmitAt < 180) return;
+    lastEmitAt = now;
+    emitLive(true, {
+      phase: currentPhase,
+      url: page.url() || fullUrl,
+      browser: browserLabel,
+      elapsed_ms: now - started,
+      live_frame_url: lastLiveFrame ? `/api/browser-screenshot/${lastLiveFrame}` : null,
+      frame_seq: lastFrameSeq,
+      pending_count: tracker.pendingRequests.size,
+      total_requests: tracker.getTotalTracked(),
+      network_requests: tracker.entries.slice(-100),
+      console_logs: consoleLogs.slice(-40),
+    });
+  };
+
+  tracker = createNetworkTracker(page, cleanBase, started, () => pushLiveSnapshot(false));
+  const screencast = await startLiveScreencast(context, page, {
+    enabled: liveStream,
+    screenshotsDir,
+    runId: runId || `${Date.now()}`,
+    onFrame: ({ liveFile, frameSeq }) => {
+      lastLiveFrame = liveFile;
+      lastFrameSeq = frameSeq;
+      pushLiveSnapshot(true);
+    },
+  });
+
+  page.on("console", (msg) => {
+    const type = msg.type();
+    if (type === "error" || type === "warning" || type === "log") {
+      consoleLogs.push({ type, text: msg.text().slice(0, 400) });
+      pushLiveSnapshot(false);
+    }
+  });
+  page.on("pageerror", (err) => {
+    pageErrors.push(err?.message || String(err));
+    pushLiveSnapshot(true);
+  });
+
+  let navStatus = 0;
+  let navError = null;
+  let finalUrl = fullUrl;
+  let title = "";
+  let layout = { width: viewport.width, height: viewport.height, scrollWidth: 0, clientWidth: 0, hasHorizontalOverflow: false, bodyTextLen: 0, heading: "", isSoft404: false };
+  let discoveredLinks = [];
+  let loadState = { settled: false, waitMs: 0, pendingCount: 0, pendingUrls: [], totalTrackedRequests: 0, activeLoadingIndicators: 0 };
+  let screenshotFile = null;
+
+  try {
+    pushLiveSnapshot(true);
+    // 1. Wait for full `load` (HTML stream + Suspense chunks + JS/CSS/images)
+    const resp = await page.goto(fullUrl, { waitUntil: "load", timeout: 30000 });
+    navStatus = resp ? resp.status() : 200;
+    currentPhase = `Warte auf Netzwerk & Skeletons (${tracker.pendingRequests.size} offen)…`;
+    await screencast.captureNow?.();
+    pushLiveSnapshot(true);
+
+    // 2. Wait until ALL in-flight network requests complete, network stays quiet (>=650ms),
+    //    AND visible viewport loading skeletons / unresolved Next.js Suspense boundaries are gone!
+    loadState = await waitForPageFullyLoaded(page, tracker, { quietMs: 650, maxWaitMs: 15000 });
+    currentPhase = "Prüfe DOM, Layout & erstelle Final-Screenshot…";
+    await screencast.captureNow?.();
+    pushLiveSnapshot(true);
+
+    // 3. Retry layout evaluation once if client redirect navigated mid-evaluate
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        finalUrl = page.url();
+        title = await page.title().catch(() => "");
+        layout = await page.evaluate((origin) => {
+          const de = document.documentElement;
+          const bodyText = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+          const h1 = document.querySelector("h1")?.textContent?.trim() || "";
+          const headingAndTitle = `${h1} ${document.title || ""}`;
+          const isSoft404 =
+            /\b404\b|couldn['’]t find that page|page not found|seite nicht gefunden/i.test(headingAndTitle) ||
+            /couldn['’]t find that page/i.test(bodyText.slice(0, 400));
+          const hrefSet = new Set();
+          for (const a of document.querySelectorAll("a[href]")) {
+            const rawHref = a.getAttribute("href") || "";
+            if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:")) continue;
+            try {
+              const u = new URL(rawHref, origin);
+              if (u.origin === origin) {
+                hrefSet.add(u.pathname);
+              }
+            } catch {}
+          }
+          return {
+            scrollWidth: de ? de.scrollWidth : 0,
+            clientWidth: de ? de.clientWidth : window.innerWidth,
+            hasHorizontalOverflow: Boolean(de && de.scrollWidth > de.clientWidth + 4),
+            bodyTextLen: bodyText.length,
+            bodyPreview: bodyText.slice(0, 260),
+            heading: h1.slice(0, 120),
+            isSoft404,
+            links: [...hrefSet].slice(0, 250),
+          };
+        }, new URL(cleanBase).origin);
+        discoveredLinks = Array.isArray(layout.links) ? layout.links : [];
+        delete layout.links;
+        break;
+      } catch (evalErr) {
+        const msg = String(evalErr?.message || evalErr);
+        if (attempt < 1 && /Execution context was destroyed|Cannot find context|navigation/i.test(msg)) {
+          await page.waitForLoadState("load", { timeout: 6000 }).catch(() => {});
+          loadState = await waitForPageFullyLoaded(page, tracker, { quietMs: 500, maxWaitMs: 8000 });
+          continue;
+        }
+        throw evalErr;
+      }
+    }
+
+    if (screenshotsDir) {
+      fs.mkdirSync(screenshotsDir, { recursive: true });
+      screenshotFile = slugFileName(`${accountId}_${concretePath}`);
+      await page.screenshot({ path: path.join(screenshotsDir, screenshotFile), fullPage: false, timeout: 6000 }).catch(() => {
+        screenshotFile = null;
+      });
+    }
+  } catch (err) {
+    navError = String(err?.message || err).replace(/\x1b\[[0-9;]*m/g, "");
+  } finally {
+    await screencast.stop();
+    await page.close().catch(() => {});
+    if (ownsContext) {
+      await context.close().catch(() => {});
+    }
+  }
+
+  const networkRequests = tracker.entries;
+  const sameOriginAppReqs = networkRequests.filter(
+    (n) => n.same_origin && (n.resource_type === "document" || n.resource_type === "fetch" || n.resource_type === "xhr" || (n.status || 0) >= 400)
+  );
+  const durationMs = Date.now() - started;
+  const consoleErrorsRaw = consoleLogs.filter((c) => c.type === "error");
+  const runtimeWarningMap = new Map();
+  const hardPageErrors = partitionRuntimeWarnings("pageerror", pageErrors, (e) => e, runtimeWarningRules, runtimeWarningMap);
+  const hardConsoleErrors = partitionRuntimeWarnings("console_error", consoleErrorsRaw, (e) => e.text, runtimeWarningRules, runtimeWarningMap);
+  const runtimeWarningChecks = buildRuntimeWarningChecks(runtimeWarningMap, runtimeName);
+  const serverErrors = sameOriginAppReqs.filter((n) => (n.status || 0) >= 500);
+  const failedApiCalls = sameOriginAppReqs.filter((n) => n.path.startsWith("/api/") && (n.status || 0) >= 500);
+
+  const checks = [];
+  if (navError) {
+    const unreachable = /ERR_CONNECTION_REFUSED|ECONNREFUSED|net::ERR_NAME_NOT_RESOLVED/i.test(navError);
+    checks.push({
+      label: "navigation",
+      passed: false,
+      detail: unreachable
+        ? `App unter ${cleanBase} nicht erreichbar (${navError}). Starte deinen Dev-Server oder prüfe Base-URL.`
+        : `Navigation fehlgeschlagen: ${navError}`,
+    });
+  } else {
+    const isEmptyListFallback404 = Boolean(layout.isSoft404 && usedFallbackPlaceholder);
+    const statusOk = navStatus > 0 && navStatus < 400 && (!layout.isSoft404 || isEmptyListFallback404);
+    checks.push({
+      label: isEmptyListFallback404
+        ? `Keine Test-Entität (Eltern-Liste leer)`
+        : layout.isSoft404
+          ? `Soft-404 (HTTP ${navStatus})`
+          : `HTTP ${navStatus}`,
+      passed: statusOk,
+      warning: isEmptyListFallback404,
+      warning_kind: isEmptyListFallback404 ? "empty_list" : undefined,
+      detail: isEmptyListFallback404
+        ? `Eltern-Liste enthält aktuell keine Einträge — Fallback „${concretePath}“ lieferte erwartungsgemäß 404 („${layout.heading || "Not Found"}“). Optional feste ID über route_params in auon.config.json hinterlegbar.`
+        : statusOk
+          ? `${browserLabel} lud ${finalUrl} mit HTTP ${navStatus} (${durationMs}ms)`
+          : layout.isSoft404
+            ? `404-Seite gerendert für ${finalUrl} („${layout.heading || "Not Found"}“)`
+            : `Unerwarteter HTTP-Status ${navStatus} für ${fullUrl}`,
+    });
+    const networkFullySettled = loadState.pendingCount === 0 && loadState.activeLoadingIndicators === 0;
+    checks.push({
+      label: "Vollständig geladen (Netzwerk & Skeletons)",
+      passed: networkFullySettled,
+      detail: networkFullySettled
+        ? `Alle ${loadState.totalTrackedRequests} Netzwerk-Requests abgeschlossen, 0 offene Requests, 0 aktive Lade-Skeletons`
+        : [
+            loadState.pendingCount > 0 ? `${loadState.pendingCount} offene Requests (${loadState.pendingUrls.join(", ")})` : null,
+            loadState.activeLoadingIndicators > 0
+              ? loadState.stalled
+                ? `${loadState.activeLoadingIndicators} Lade-Skeletons/Spinner stecken fest (Netzwerk & DOM unverändert seit 2.4s)`
+                : `${loadState.activeLoadingIndicators} Lade-Skeletons/Spinner noch aktiv nach ${loadState.waitMs}ms`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+    });
+    checks.push({
+      label: "Keine Uncaught JS-Errors",
+      passed: hardPageErrors.length === 0,
+      detail: hardPageErrors.length === 0 ? "0 Uncaught Exceptions im Browser" : hardPageErrors.join(" | "),
+    });
+    checks.push({
+      label: "Keine Konsolen-Fehler",
+      passed: hardConsoleErrors.length === 0,
+      detail:
+        hardConsoleErrors.length === 0
+          ? "0 console.error Meldungen"
+          : `${hardConsoleErrors.length} Fehler: ${hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ")}`,
+    });
+    for (const rw of runtimeWarningChecks) {
+      checks.push(rw);
+    }
+    checks.push({
+      label: "Keine 5xx Server-Antworten",
+      passed: serverErrors.length === 0,
+      detail:
+        serverErrors.length === 0
+          ? `${networkRequests.length} Requests geprüft, 0 Serverfehler`
+          : `${serverErrors.length}x 5xx: ${serverErrors.map((s) => `${s.method} ${s.path} (${s.status})`).join(", ")}`,
+    });
+    checks.push({
+      label: "DOM & Layout-Check",
+      passed: layout.bodyTextLen > 0 && !layout.hasHorizontalOverflow,
+      detail:
+        layout.bodyTextLen === 0
+          ? "Leerer Seiteninhalt gerendert"
+          : layout.hasHorizontalOverflow
+            ? `Horizontaler Overflow erkannt (${layout.scrollWidth}px > ${layout.clientWidth}px)`
+            : `${viewport.width}×${viewport.height} · kein Overflow · ${layout.bodyTextLen} Zeichen${layout.heading ? ` · „${layout.heading}“` : ""}`,
+    });
+  }
+
+  const hasWarning = checks.some((c) => c.warning);
+  const warningReasons = [
+    checks.some((c) => c.warning_kind === "empty_list") ? "Liste leer" : null,
+    runtimeWarningChecks.length > 0 ? `${runtimeName || "Runtime"}-Warnung` : null,
+  ].filter(Boolean);
+  const passed = checks.length > 0 && checks.every((c) => c.passed);
+  const screenshotUrl = screenshotFile ? `/api/browser-screenshot/${screenshotFile}` : null;
+
+  return {
+    ok: !navError,
+    passed,
+    warning: hasWarning,
+    warning_reasons: warningReasons,
+    runtime_warnings: [...runtimeWarningMap.values()].map((w) => ({
+      rule_id: w.rule.id,
+      label: w.rule.label,
+      reason: w.rule.reason,
+      reference: w.rule.reference || null,
+      count: w.messages.length,
+      sample: w.messages[0],
+    })),
+    browser: browserLabel,
+    account_id: accountId,
+    url: fullUrl,
+    final_url: finalUrl,
+    route: concretePath,
+    status: navStatus,
+    title,
+    duration_ms: durationMs,
+    viewport,
+    layout,
+    checks,
+    console_logs: consoleLogs.slice(0, 40),
+    page_errors: hardPageErrors,
+    network_requests: networkRequests.slice(0, 120),
+    failed_api_calls: failedApiCalls,
+    screenshot_file: screenshotFile,
+    screenshot_url: screenshotUrl,
+    discovered_links: discoveredLinks,
+    error: navError,
+  };
+}
+
+async function resolvePlaywrightLocator(page, target) {
+  const raw = String(target || "").trim();
+  if (!raw) return page.locator("body").first();
+
+  // 1. data-testid / id / data-slot match (common in @story specs like "dashboard-onboarded")
+  const byTestId = page.getByTestId(raw).first();
+  if ((await byTestId.count().catch(() => 0)) > 0) return byTestId;
+  if (/^[a-zA-Z0-9_-]+$/.test(raw)) {
+    const byId = page.locator(`#${raw}, [data-slot="${raw}"], [data-ve-slot="${raw}"]`).first();
+    if ((await byId.count().catch(() => 0)) > 0) return byId;
+  }
+
+  // 2. Direct CSS selector (e.g. "input[name='quiz-answer']", "main", "button", "#id", ".cls")
+  const looksLikeCss =
+    /^[a-zA-Z0-9_-]+$/.test(raw) ||
+    raw.includes("[") ||
+    raw.startsWith("#") ||
+    raw.startsWith(".") ||
+    raw.includes(">") ||
+    raw.includes(":");
+  if (looksLikeCss) {
+    try {
+      const byCss = page.locator(raw).first();
+      if ((await byCss.count().catch(() => 0)) > 0) return byCss;
+    } catch {}
+  }
+
+  // 3. Semantic ARIA / text fallback
+  const byRoleBtn = page.getByRole("button", { name: raw }).first();
+  if ((await byRoleBtn.count().catch(() => 0)) > 0) return byRoleBtn;
+  const byRoleLink = page.getByRole("link", { name: raw }).first();
+  if ((await byRoleLink.count().catch(() => 0)) > 0) return byRoleLink;
+  const byLabel = page.getByLabel(raw).first();
+  if ((await byLabel.count().catch(() => 0)) > 0) return byLabel;
+  const byPlaceholder = page.getByPlaceholder(raw).first();
+  if ((await byPlaceholder.count().catch(() => 0)) > 0) return byPlaceholder;
+  return page.getByText(raw).first();
+}
+
+async function waitUntilCondition(checkFn, timeoutMs = 4000, intervalMs = 150) {
+  const deadline = Date.now() + timeoutMs;
+  let lastRes = await checkFn();
+  while (!lastRes.ok && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, intervalMs));
+    lastRes = await checkFn();
+  }
+  return lastRes;
+}
+
+async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, navState) {
+  const step = interpolateStepObject(rawStep, vars);
+  let ok = true;
+  let detail = "";
+
+  if (step.kind === "navigate") {
+    const target = materializeBrowserRoute(step.route);
+    const navResp = await page.goto(`${cleanBase}${target}`, { waitUntil: "load", timeout: 20000 });
+    navState.status = navResp ? navResp.status() : 200;
+    await waitForPageFullyLoaded(page, tracker, { quietMs: 500, maxWaitMs: 10000 });
+    detail = `Navigiert zu ${target} (HTTP ${navState.status})`;
+  } else if (step.kind === "set_locale") {
+    const curPath = new URL(page.url()).pathname.replace(/^\/(en|de)(\/|$)/, `/${step.locale}$2`);
+    await page.goto(`${cleanBase}${curPath}`, { waitUntil: "load", timeout: 20000 });
+    await waitForPageFullyLoaded(page, tracker, { quietMs: 500, maxWaitMs: 8000 });
+    detail = `Locale -> ${step.locale}`;
+  } else if (step.kind === "fill") {
+    const loc = await resolvePlaywrightLocator(page, step.target);
+    await loc.fill(String(step.value), { timeout: 6000 });
+    detail = `fill ${step.target} = "${step.value}"`;
+  } else if (step.kind === "select") {
+    const loc = await resolvePlaywrightLocator(page, step.target);
+    await loc.selectOption(String(step.value), { timeout: 6000 });
+    detail = `select ${step.target} = ${step.value}`;
+  } else if (step.kind === "check") {
+    const loc = await resolvePlaywrightLocator(page, step.target);
+    if (step.checked) await loc.check({ timeout: 6000 });
+    else await loc.uncheck({ timeout: 6000 });
+    detail = `${step.checked ? "check" : "uncheck"} ${step.target}`;
+  } else if (step.kind === "click") {
+    const prevUrl = page.url();
+    const beforeReqs = tracker.getTotalTracked();
+    const loc = await resolvePlaywrightLocator(page, step.target);
+    await loc.click({ timeout: 6000 });
+    await page.waitForTimeout(350);
+    if (page.url() !== prevUrl || tracker.getTotalTracked() > beforeReqs) {
+      await page.waitForLoadState("load", { timeout: 12000 }).catch(() => {});
+      await waitForPageFullyLoaded(page, tracker, { quietMs: 500, maxWaitMs: 12000 });
+    }
+    detail = `click "${step.target}"`;
+  } else if (step.kind === "submit") {
+    await page.locator('button[type="submit"]').first().click({ timeout: 6000 });
+    await page.waitForTimeout(350);
+    await waitForPageFullyLoaded(page, tracker, { quietMs: 500, maxWaitMs: 12000 });
+    detail = "Formular abgesendet";
+  } else if (step.kind === "wait_ms") {
+    await page.waitForTimeout(Math.min(step.ms || 200, 3000));
+    detail = `wait ${step.ms}ms`;
+  } else if (step.kind === "expect") {
+    const a = step.assertion;
+    if (a.check === "text") {
+      const res = await waitUntilCondition(async () => {
+        const txt = await page.evaluate(() => document.body?.innerText || "");
+        const found = txt.toLowerCase().includes(String(a.text || "").toLowerCase());
+        const pass = a.negated ? !found : found;
+        return { ok: pass, found };
+      }, 4000);
+      ok = res.ok;
+      detail = ok
+        ? a.negated
+          ? `Text „${a.text}“ wie erwartet nicht vorhanden`
+          : `Text „${a.text}“ gefunden`
+        : `Text „${a.text}“ ${a.negated ? "unerwartet gefunden" : "nicht gefunden"}`;
+    } else if (a.check === "visible") {
+      const res = await waitUntilCondition(async () => {
+        const loc = await resolvePlaywrightLocator(page, a.target);
+        const vis = await loc.isVisible().catch(() => false);
+        return { ok: Boolean(a.expected) === vis, vis, loc };
+      }, 4500);
+      ok = res.ok;
+      if (ok) {
+        detail = `Element „${a.target}“ ist ${res.vis ? "sichtbar" : "unsichtbar"}`;
+      } else if (Boolean(a.expected) && !res.vis) {
+        const domCount = await res.loc.count().catch(() => 0);
+        const isHiddenAttr =
+          domCount > 0
+            ? await res.loc
+                .evaluate((el) => el.hasAttribute("hidden") || getComputedStyle(el).display === "none")
+                .catch(() => false)
+            : false;
+        detail = isHiddenAttr
+          ? `Erwartet sichtbar für „${a.target}“, Element existiert im DOM ist aber versteckt (hidden / display:none)`
+          : domCount > 0
+            ? `Erwartet sichtbar für „${a.target}“, Element ist im DOM aber hat Größe 0×0 / unsichtbar`
+            : `Erwartet sichtbar für „${a.target}“, Element nicht im DOM gefunden`;
+      } else {
+        detail = `Erwartet unsichtbar für „${a.target}“, beobachtet: sichtbar`;
+      }
+    } else if (a.check === "disabled") {
+      const loc = await resolvePlaywrightLocator(page, a.target);
+      const dis = await loc.isDisabled().catch(() => false);
+      ok = Boolean(a.expected) === dis;
+      detail = `Element „${a.target}“ ist ${dis ? "deaktiviert" : "aktiv"}`;
+    } else if (a.check === "route") {
+      const res = await waitUntilCondition(async () => {
+        const pNow = new URL(page.url()).pathname;
+        const matched = matchAndCaptureRoute(pNow, a.path, materializeBrowserRoute);
+        return { ok: matched.ok, pNow, captured: matched.captured };
+      }, 6000);
+      ok = res.ok;
+      const capEntries = Object.entries(res.captured || {});
+      for (const [k, v] of capEntries) {
+        vars[k] = v;
+      }
+      const capSuffix = capEntries.length > 0 ? ` (gespeichert: ${capEntries.map(([k, v]) => `${k}=${v}`).join(", ")})` : "";
+      detail = ok
+        ? `Route: ${res.pNow}${capSuffix}`
+        : `Erwartet Route „${a.path}“, beobachtet: ${res.pNow}`;
+    } else if (a.check === "not_found") {
+      const txt = await page.evaluate(() => document.body?.innerText || "");
+      ok = navState.status === 404 || /\b404\b|not found/i.test(txt);
+      detail = ok ? `404 Not Found bestätigt` : `Erwartet 404, erhalten HTTP ${navState.status}`;
+    } else if (a.check === "api") {
+      const expMethod = String(a.method || "GET").toUpperCase();
+      const expPath = String(a.path || "");
+      const expStatus = Number(a.status || 200);
+      const res = await waitUntilCondition(async () => {
+        const matching = tracker.entries.filter(
+          (n) =>
+            String(n.method || "").toUpperCase() === expMethod &&
+            (n.path === expPath || n.path.startsWith(`${expPath}?`) || n.path.startsWith(expPath))
+        );
+        const exact = matching.find((n) => Number(n.status) === expStatus);
+        return { ok: Boolean(exact), matching, exact };
+      }, 4500);
+      if (!res.ok) {
+        ok = false;
+        detail =
+          res.matching.length > 0
+            ? `API ${expMethod} ${expPath} lieferte HTTP ${res.matching.map((m) => m.status).join(", ")} statt ${expStatus}`
+            : `Kein Browser-Request ${expMethod} ${expPath} beobachtet`;
+      } else if (a.save_var && a.save_path) {
+        const body = tracker.getJsonBody(res.exact.id);
+        const extracted = getJsonByDotPath(body, a.save_path);
+        if (extracted === undefined || extracted === null || extracted === "") {
+          ok = false;
+          detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status}, aber Feld „${a.save_path}“ für Variable „${a.save_var}“ nicht in JSON-Response gefunden`;
+        } else {
+          vars[a.save_var] = String(extracted);
+          ok = true;
+          detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status} (gespeichert: ${a.save_var}=${vars[a.save_var]})`;
+        }
+      } else {
+        ok = true;
+        detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status} (${res.exact.duration_ms || 0}ms)`;
+      }
+    } else {
+      detail = `Check ${a.check} (Sandbox-spezifisch übersprungen)`;
+    }
+  } else {
+    detail = `${step.kind} (Sandbox-spezifisch übersprungen)`;
+  }
+
+  return { ok, detail };
+}
+
+async function runStoryInBrowser(browser, {
+  baseUrl,
+  story,
+  initialRoute = null,
+  accountId = "guest",
+  cookie = "",
+  authHeaders = null,
+  viewport = { width: 1280, height: 800 },
+  screenshotsDir,
+  browserLabel = "Chromium",
+  liveStream = false,
+  runId = "",
+  sharedContext = null,
+  runtimeWarningRules = [],
+  runtimeName = "",
+}) {
+  const cleanBase = String(baseUrl || "http://localhost:3000").replace(/\/+$/, "");
+  const initialPath =
+    initialRoute ||
+    (story.target_kind === "page"
+      ? materializeBrowserRoute(story.target)
+      : "/en");
+  const fullUrl = `${cleanBase}${initialPath}`;
+  const started = Date.now();
+  const ownsContext = !sharedContext;
+  const context = sharedContext || (await createAuthContext(browser, { baseUrl: cleanBase, viewport, cookie, authHeaders }));
+  const page = await context.newPage();
+  await isolateDevHmrSockets(page);
+
+  const storyVars = {
+    run_id: `${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 5)}`,
+    timestamp: String(Date.now()),
+  };
+  const consoleLogs = [];
+  const pageErrors = [];
+  const stepResults = [];
+  const cleanupResults = [];
+  let currentPhase = `Story: ${story.title}`;
+  let lastLiveFrame = null;
+  let lastFrameSeq = 0;
+  let lastEmitAt = 0;
+
+  let tracker = null;
+  const pushLiveSnapshot = (force = false) => {
+    if (!liveStream || !tracker) return;
+    const now = Date.now();
+    if (!force && now - lastEmitAt < 180) return;
+    lastEmitAt = now;
+    emitLive(true, {
+      phase: currentPhase,
+      url: page.url() || fullUrl,
+      browser: browserLabel,
+      elapsed_ms: now - started,
+      live_frame_url: lastLiveFrame ? `/api/browser-screenshot/${lastLiveFrame}` : null,
+      frame_seq: lastFrameSeq,
+      pending_count: tracker.pendingRequests.size,
+      total_requests: tracker.getTotalTracked(),
+      network_requests: tracker.entries.slice(-100),
+      console_logs: consoleLogs.slice(-40),
+    });
+  };
+
+  tracker = createNetworkTracker(page, cleanBase, started, () => pushLiveSnapshot(false));
+  const screencast = await startLiveScreencast(context, page, {
+    enabled: liveStream,
+    screenshotsDir,
+    runId: runId || `${Date.now()}`,
+    onFrame: ({ liveFile, frameSeq }) => {
+      lastLiveFrame = liveFile;
+      lastFrameSeq = frameSeq;
+      pushLiveSnapshot(true);
+    },
+  });
+
+  page.on("console", (msg) => {
+    const type = msg.type();
+    if (type === "error" || type === "warning" || type === "log") {
+      consoleLogs.push({ type, text: msg.text().slice(0, 400) });
+      pushLiveSnapshot(false);
+    }
+  });
+  page.on("pageerror", (err) => {
+    pageErrors.push(err?.message || String(err));
+    pushLiveSnapshot(true);
+  });
+
+  const navState = { status: 0 };
+  let navError = null;
+  let finalUrl = fullUrl;
+  let screenshotFile = null;
+
+  try {
+    pushLiveSnapshot(true);
+    const startsWithNavigate = story.steps?.[0]?.kind === "navigate";
+    if (!startsWithNavigate) {
+      const resp = await page.goto(fullUrl, { waitUntil: "load", timeout: 30000 });
+      navState.status = resp ? resp.status() : 200;
+      await waitForPageFullyLoaded(page, tracker, { quietMs: 600, maxWaitMs: 12000 });
+      await screencast.captureNow?.();
+    }
+
+    for (let i = 0; i < (story.steps || []).length; i++) {
+      const step = story.steps[i];
+      currentPhase = `Step ${i + 1}/${story.steps.length}: ${step.kind}`;
+      pushLiveSnapshot(true);
+      let ok = true;
+      let detail = "";
+      try {
+        const res = await executeSingleStoryStep(page, tracker, cleanBase, step, storyVars, navState);
+        ok = res.ok;
+        detail = res.detail;
+      } catch (e) {
+        ok = false;
+        detail = String(e?.message || e).replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0];
+      }
+      stepResults.push({ label: `${i + 1}. ${step.kind}`, passed: ok, detail });
+      await screencast.captureNow?.();
+    }
+
+    finalUrl = page.url();
+    if (screenshotsDir) {
+      fs.mkdirSync(screenshotsDir, { recursive: true });
+      screenshotFile = slugFileName(`story_${story.id}`);
+      await page.screenshot({ path: path.join(screenshotsDir, screenshotFile), fullPage: false, timeout: 6000 }).catch(() => {
+        screenshotFile = null;
+      });
+    }
+  } catch (err) {
+    navError = String(err?.message || err).replace(/\x1b\[[0-9;]*m/g, "");
+  } finally {
+    // Garantiertes @cleanup im finally-Block (läuft auch bei fehlgeschlagenen Steps!)
+    const cleanupList = Array.isArray(story.cleanup) ? story.cleanup : [];
+    for (let ci = 0; ci < cleanupList.length; ci++) {
+      const cl = cleanupList[ci];
+      currentPhase = `Cleanup ${ci + 1}/${cleanupList.length}`;
+      pushLiveSnapshot(true);
+      if (cl.kind === "api") {
+        const resolvedPath = interpolateStoryTemplate(cl.path || "", storyVars);
+        const resolvedBody = cl.body_json ? interpolateStoryTemplate(cl.body_json, storyVars) : null;
+        const unresolved = [
+          ...findUnresolvedTemplates(resolvedPath),
+          ...(resolvedBody ? findUnresolvedTemplates(resolvedBody) : []),
+        ];
+        if (unresolved.length > 0) {
+          cleanupResults.push({
+            label: `Cleanup ${ci + 1} (API)`,
+            passed: true,
+            detail: `Übersprungen — Variable(n) ${unresolved.join(", ")} wurden im Story-Lauf nicht erzeugt`,
+          });
+          continue;
+        }
+        const t0 = Date.now();
+        try {
+          const targetUrl = resolvedPath.startsWith("http")
+            ? resolvedPath
+            : `${cleanBase}${resolvedPath.startsWith("/") ? "" : "/"}${resolvedPath}`;
+          const method = String(cl.method || "DELETE").toUpperCase();
+          const hdrs = { ...(authHeaders || {}) };
+          const fetchOpts = { method, headers: hdrs };
+          if (resolvedBody) {
+            hdrs["content-type"] = hdrs["content-type"] || "application/json";
+            fetchOpts.data = resolvedBody;
+          }
+          const resp = await context.request.fetch(targetUrl, fetchOpts);
+          const st = resp.status();
+          const expStatus = cl.expected_status ? Number(cl.expected_status) : null;
+          const ok = expStatus ? st === expStatus : st >= 200 && st < 300;
+          cleanupResults.push({
+            label: `Cleanup ${ci + 1} (API)`,
+            passed: ok,
+            detail: `${method} ${resolvedPath} -> HTTP ${st} (${Date.now() - t0}ms)${!ok && expStatus ? ` · erwartet ${expStatus}` : ""}`,
+          });
+        } catch (e) {
+          cleanupResults.push({
+            label: `Cleanup ${ci + 1} (API)`,
+            passed: false,
+            detail: `Cleanup fehlgeschlagen: ${String(e?.message || e).split("\n")[0]}`,
+          });
+        }
+      } else if (cl.kind === "ui" && cl.step) {
+        const interpolated = interpolateStepObject(cl.step, storyVars);
+        const unresolved = findUnresolvedTemplates(interpolated);
+        if (unresolved.length > 0) {
+          cleanupResults.push({
+            label: `Cleanup ${ci + 1} (${cl.step.kind})`,
+            passed: true,
+            detail: `Übersprungen — Variable(n) ${unresolved.join(", ")} nicht vorhanden`,
+          });
+          continue;
+        }
+        try {
+          const res = await executeSingleStoryStep(page, tracker, cleanBase, interpolated, storyVars, navState);
+          cleanupResults.push({
+            label: `Cleanup ${ci + 1} (${cl.step.kind})`,
+            passed: res.ok,
+            detail: res.detail,
+          });
+        } catch (e) {
+          cleanupResults.push({
+            label: `Cleanup ${ci + 1} (${cl.step.kind})`,
+            passed: false,
+            detail: String(e?.message || e).replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0],
+          });
+        }
+        await screencast.captureNow?.();
+      }
+    }
+
+    await screencast.stop();
+    await page.close().catch(() => {});
+    if (ownsContext) {
+      await context.close().catch(() => {});
+    }
+  }
+
+  const navStatus = navState.status;
+  const durationMs = Date.now() - started;
+  const consoleErrorsRaw = consoleLogs.filter((c) => c.type === "error");
+  const runtimeWarningMap = new Map();
+  const hardPageErrors = partitionRuntimeWarnings("pageerror", pageErrors, (e) => e, runtimeWarningRules, runtimeWarningMap);
+  const hardConsoleErrors = partitionRuntimeWarnings("console_error", consoleErrorsRaw, (e) => e.text, runtimeWarningRules, runtimeWarningMap);
+  const runtimeWarningChecks = buildRuntimeWarningChecks(runtimeWarningMap, runtimeName);
+  const checks = navError
+    ? [{ label: "navigation", passed: false, detail: navError }, ...cleanupResults]
+    : [
+        { label: `HTTP ${navStatus}`, passed: navStatus > 0 && navStatus < 400, detail: `Status ${navStatus} (${durationMs}ms)` },
+        ...stepResults,
+        ...cleanupResults,
+        { label: "Keine Uncaught JS-Errors", passed: hardPageErrors.length === 0, detail: hardPageErrors.length === 0 ? "0 Fehler" : hardPageErrors.join(" | ") },
+        { label: "Keine Konsolen-Fehler", passed: hardConsoleErrors.length === 0, detail: hardConsoleErrors.length === 0 ? "0 console.error" : hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ") },
+        ...runtimeWarningChecks,
+      ];
+  const hasWarning = checks.some((c) => c.warning);
+  const warningReasons = runtimeWarningChecks.length > 0 ? [`${runtimeName || "Runtime"}-Warnung`] : [];
+  const passed = checks.length > 0 && checks.every((c) => c.passed);
+
+  return {
+    ok: !navError,
+    passed,
+    warning: hasWarning,
+    warning_reasons: warningReasons,
+    runtime_warnings: [...runtimeWarningMap.values()].map((w) => ({
+      rule_id: w.rule.id,
+      label: w.rule.label,
+      reason: w.rule.reason,
+      reference: w.rule.reference || null,
+      count: w.messages.length,
+      sample: w.messages[0],
+    })),
+    browser: browserLabel,
+    account_id: accountId,
+    url: fullUrl,
+    final_url: finalUrl,
+    route: initialPath,
+    status: navStatus,
+    title: story.title,
+    duration_ms: durationMs,
+    viewport,
+    checks,
+    console_logs: consoleLogs.slice(0, 40),
+    page_errors: hardPageErrors,
+    network_requests: tracker.entries.slice(0, 120),
+    screenshot_file: screenshotFile,
+    screenshot_url: screenshotFile ? `/api/browser-screenshot/${screenshotFile}` : null,
+    error: navError,
+  };
+}
+
+function isAuthedPath(routeOrFile) {
+  const s = String(routeOrFile || "");
+  return (
+    s.includes("(authed)") ||
+    s.includes("(studio)") ||
+    s.includes("/admin") ||
+    s.includes("/dashboard") ||
+    s.includes("/decks") ||
+    s.includes("/goals") ||
+    s.includes("/profile") ||
+    s.includes("/practice")
+  );
+}
+
+function selectSuiteTargets(manifest, browserCfg, filterOpts = null) {
+  const scope = browserCfg?.scope || "all_pages";
+  const includeStories = browserCfg?.include_stories !== false;
+  const onlyRoutes = Array.isArray(filterOpts?.onlyRoutes) ? filterOpts.onlyRoutes : [];
+  const onlyStories = Array.isArray(filterOpts?.onlyStories) ? filterOpts.onlyStories : [];
+  const hasTargetedFilter = onlyRoutes.length > 0 || onlyStories.length > 0;
+  const routeFilterSet = new Set(onlyRoutes.map((s) => String(s).toLowerCase()));
+  const storyFilterSet = new Set(onlyStories.map((s) => String(s).toLowerCase()));
+  const routes = manifest.routes || [];
+  const seen = new Set();
+  const picked = [];
+
+  // Prioritize key entry pages first so live progress shows core routes immediately
+  const priorityOrder = (r) => {
+    const p = r.route;
+    if (p === "/[lang]" || p === "/") return 0;
+    if (p.includes("/login")) return 1;
+    if (p.includes("/dashboard") && !p.includes("/todos")) return 2;
+    if (p.endsWith("/admin")) return 3;
+    if (p.endsWith("/decks") || p.endsWith("/goals") || p.endsWith("/profile")) return 4;
+    if (p.endsWith("/pricing") || p.endsWith("/blog") || p.endsWith("/dictionary") || p.endsWith("/resources")) return 5;
+    if (p.includes("/admin/") && !p.includes("[")) return 6;
+    if (!p.includes("[") || p.match(/\[/g)?.length === 1) return 7;
+    return 10;
+  };
+
+  const sorted = [...routes]
+    .filter((r) => !r.route.includes("[..."))
+    .sort((a, b) => priorityOrder(a) - priorityOrder(b) || a.route.localeCompare(b.route));
+
+  for (const r of sorted) {
+    if (hasTargetedFilter) {
+      if (
+        !routeFilterSet.has(String(r.route || "").toLowerCase()) &&
+        !routeFilterSet.has(String(r.file_path || "").toLowerCase())
+      ) {
+        continue;
+      }
+    }
+    const concrete = materializeBrowserRoute(r.route);
+    if (seen.has(concrete)) continue;
+    seen.add(concrete);
+    const isAuthed = isAuthedPath(r.file_path) || isAuthedPath(concrete);
+    picked.push({ kind: "page", route: r.route, concrete, file_path: r.file_path, isAuthed });
+    if (!hasTargetedFilter && scope === "smoke" && picked.length >= 10) break;
+  }
+
+  if (includeStories || onlyStories.length > 0) {
+    const liveStories = (manifest.stories || []).filter((s) => s.target_kind === "page");
+    for (const s of liveStories) {
+      if (hasTargetedFilter && !storyFilterSet.has(String(s.id || "").toLowerCase())) {
+        continue;
+      }
+      const concrete = materializeBrowserRoute(s.target);
+      const role = s.role ? String(s.role).toLowerCase() : null;
+      const isAuthed = role
+        ? role !== "guest" && role !== "anon"
+        : isAuthedPath(s.target_file) || isAuthedPath(concrete);
+      picked.push({
+        kind: "story",
+        story: s,
+        route: s.target,
+        concrete,
+        file_path: s.target_file || s.target,
+        isAuthed,
+        requestedRole: role,
+      });
+    }
+  }
+
+  return picked;
+}
+
+async function resolveSuiteAuthHeaders(projectRoot, manifest, baseUrl, preSuppliedSessions) {
+  const cfg = manifest.config || {};
+  const authConfig = cfg.plugins?.auth || {
+    plugin: "better-auth",
+    base_url: baseUrl,
+    sign_in_path: "/api/auth/sign-in/email",
+    session_path: "/api/auth/get-session",
+  };
+  const accounts = (cfg.accounts || []).filter((a) => a.enabled !== false && a.auth !== "none" && a.role !== "guest");
+  const authPlugin = getAuthPlugin(authConfig.plugin);
+  const byAccount = new Map();
+
+  for (const acc of accounts) {
+    if (preSuppliedSessions?.[acc.id]?.headers) {
+      byAccount.set(acc.id, { account: acc, headers: preSuppliedSessions[acc.id].headers });
+      continue;
+    }
+    const envRes = resolveAccountEnvCredentials(projectRoot, acc);
+    if (envRes.configured && envRes.credentials && authPlugin) {
+      const loginRes = await authPlugin.login({ baseUrl, authConfig, credentials: envRes.credentials });
+      if (loginRes.ok) {
+        const headers = loginRes.headers || (loginRes.cookie ? { cookie: loginRes.cookie } : {});
+        byAccount.set(acc.id, { account: acc, headers });
+      }
+    }
+  }
+  return byAccount;
+}
+
+async function main() {
+  const args = parseArgs(process.argv);
+  if (args.listBrowsers) {
+    process.stdout.write(JSON.stringify({ browsers: listBrowserAdapters() }));
+    return;
+  }
+  if (!args.manifest) {
+    throw new Error("Usage: node verify-browser.mjs --manifest <path> [--screenshots-dir <dir>] [--single <json>] [--list-browsers] [--stream-progress]");
+  }
+  const manifest = JSON.parse(fs.readFileSync(args.manifest, "utf8"));
+  const projectRoot = path.resolve(manifest.root_dir || ".");
+  const browserCfg = (manifest.config?.plugins?.engines || []).find(
+    (e) => e.kind === "browser"
+  );
+  const defaultBaseUrl = (browserCfg?.base_url || manifest.config?.plugins?.auth?.base_url || "http://localhost:3000").replace(/\/+$/, "");
+  const defaultHeaded = browserCfg?.mode === "headed";
+  const configuredBrowsers =
+    Array.isArray(browserCfg?.browsers) && browserCfg.browsers.length > 0
+      ? [...new Set(browserCfg.browsers.map(normalizeBrowserId))]
+      : ["chromium"];
+  const runtimeWarningRules = (manifest.runtime?.warning_rules || []).filter((r) => r && r.enabled !== false);
+  const runtimeName = manifest.runtime?.name || "";
+
+  // Mode 1: Single interactive Browser run from Workbench (supports Chromium, Firefox & WebKit/Safari!)
+  if (args.singleJson) {
+    const req = JSON.parse(args.singleJson);
+    const headed = req.headed !== undefined ? Boolean(req.headed) : defaultHeaded;
+    const viewport = req.viewport || (req.device === "mobile" ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+    const baseUrl = (req.base_url || defaultBaseUrl).replace(/\/+$/, "");
+    const browserId = normalizeBrowserId(req.browser || configuredBrowsers[0] || "chromium");
+
+    const { browser, label } = await launchBrowserById(browserId, { headed });
+    try {
+      let out;
+      if (req.story_id) {
+        const story = (manifest.stories || []).find((s) => s.id === req.story_id);
+        if (!story) throw new Error(`User Story "${req.story_id}" nicht gefunden`);
+        const cachedDiscovered = loadDiscoveredRoutes(args.cache);
+        const resolvedRoute =
+          req.route ||
+          browserCfg?.route_params?.[story.target] ||
+          cachedDiscovered[story.target] ||
+          null;
+        out = await runStoryInBrowser(browser, {
+          baseUrl,
+          story,
+          initialRoute: resolvedRoute,
+          accountId: req.account_id || "guest",
+          cookie: req.cookie || "",
+          authHeaders: req.auth_headers || null,
+          viewport,
+          screenshotsDir: args.screenshotsDir,
+          browserLabel: label,
+          liveStream: args.liveStream,
+          runId: args.runId || "",
+          runtimeWarningRules,
+          runtimeName,
+        });
+      } else {
+        out = await runPageCheckInBrowser(browser, {
+          baseUrl,
+          route: req.route || "/en",
+          accountId: req.account_id || "guest",
+          cookie: req.cookie || "",
+          authHeaders: req.auth_headers || null,
+          viewport,
+          screenshotsDir: args.screenshotsDir,
+          browserLabel: label,
+          liveStream: args.liveStream,
+          runId: args.runId || "",
+          runtimeWarningRules,
+          runtimeName,
+        });
+      }
+      out.browser_id = browserId;
+      process.stdout.write(JSON.stringify(out));
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    return;
+  }
+
+  // Mode 2: 2-Phase Parallel Multi-Browser Suite Verification (Chromium, Firefox, WebKit/Safari)
+  const filterOpts = {
+    onlyRoutes: args.onlyRoutesJson ? JSON.parse(args.onlyRoutesJson) : [],
+    onlyStories: args.onlyStoriesJson ? JSON.parse(args.onlyStoriesJson) : [],
+  };
+  const targets = selectSuiteTargets(manifest, browserCfg, filterOpts);
+  const preSupplied = args.liveSessionsJson ? JSON.parse(args.liveSessionsJson) : {};
+  const authByAccount = await resolveSuiteAuthHeaders(projectRoot, manifest, defaultBaseUrl, preSupplied);
+  const primaryAuth = [...authByAccount.values()].find((v) => v.account.role === "admin") || [...authByAccount.values()][0] || null;
+
+  const allFinalResults = [];
+  const totalSuiteWork = targets.length * configuredBrowsers.length;
+  let doneCount = 0;
+
+  const staticConcreteSet = new Set(
+    (manifest.routes || [])
+      .filter((r) => !hasDynamicEntityParam(r.route))
+      .map((r) => materializeBrowserRoute(r.route).replace(/\/+$/, "") || "/")
+  );
+  const configRouteParams = browserCfg?.route_params || {};
+  const discoveredRouteMap = loadDiscoveredRoutes(args.cache);
+  const collectedLinks = new Set();
+
+  for (const browserId of configuredBrowsers) {
+    const { browser, label: browserLabel, shortName: browserShort } = await launchBrowserById(browserId, {
+      headed: defaultHeaded,
+    });
+    const perBrowserResults = new Array(targets.length);
+    const idSuffix = configuredBrowsers.length > 1 && browserId !== "chromium" ? `::${browserId}` : "";
+
+    const guestContext = await createAuthContext(browser, {
+      baseUrl: defaultBaseUrl,
+      viewport: { width: 1280, height: 800 },
+    });
+    const authContext = primaryAuth
+      ? await createAuthContext(browser, {
+          baseUrl: defaultBaseUrl,
+          viewport: { width: 1280, height: 800 },
+          authHeaders: primaryAuth.headers,
+        })
+      : null;
+
+    const runTargetAtIndex = async (idx) => {
+      const t = targets[idx];
+      const useAuth = Boolean(t.isAuthed && primaryAuth && authContext);
+      const accountId = useAuth ? primaryAuth.account.id : "guest";
+      const authHeaders = useAuth ? primaryAuth.headers : null;
+      const sharedContext = useAuth ? authContext : guestContext;
+
+      const r =
+        t.kind === "story"
+          ? await runStoryInBrowser(browser, {
+              baseUrl: defaultBaseUrl,
+              story: t.story,
+              initialRoute: t.concrete,
+              accountId,
+              authHeaders,
+              viewport: { width: 1280, height: 800 },
+              screenshotsDir: args.screenshotsDir,
+              browserLabel,
+              sharedContext,
+              runtimeWarningRules,
+              runtimeName,
+            })
+          : await runPageCheckInBrowser(browser, {
+              baseUrl: defaultBaseUrl,
+              route: t.concrete,
+              accountId,
+              authHeaders,
+              viewport: { width: 1280, height: 800 },
+              screenshotsDir: args.screenshotsDir,
+              browserLabel,
+              sharedContext,
+              usedFallbackPlaceholder: Boolean(t.usedFallbackPlaceholder),
+              runtimeWarningRules,
+              runtimeName,
+            });
+
+      if (Array.isArray(r.discovered_links)) {
+        for (const lnk of r.discovered_links) collectedLinks.add(lnk);
+      }
+
+      const warnLabel = (r.warning_reasons && r.warning_reasons.length > 0)
+        ? r.warning_reasons.join(", ")
+        : "Warnung";
+      const branchRes = {
+        scenario_id:
+          t.kind === "story"
+            ? `browser_story::${t.story.id}${idSuffix}`
+            : `browser::${t.concrete}::${r.account_id}${idSuffix}`,
+        component: t.kind === "story" ? `▶ ${t.story.title}` : `${t.concrete}`,
+        outcome:
+          t.kind === "story"
+            ? r.warning
+              ? `E2E Story · ${browserShort} (${r.account_id} · ⚠ ${warnLabel})`
+              : `E2E Story · ${browserShort} (${r.account_id})`
+            : r.warning
+              ? `${browserShort} (${r.account_id} · ⚠ ${warnLabel})`
+              : t.resolvedFromDiscovery
+                ? `${browserShort} (${r.account_id} · echte ID)`
+                : `${browserShort} (${r.account_id})`,
+        passed: r.passed,
+        blame: r.passed ? null : "BROWSER_DEFECT",
+        duration_ms: r.duration_ms,
+        checks: r.checks.map(({ label, passed, detail }) => ({ label, passed, detail })),
+        observed: {
+          route: t.file_path,
+          slots: {},
+          body_text: r.layout?.bodyPreview || null,
+          error_text: r.error || (r.page_errors?.[0] ?? null),
+          called_effects: [],
+          navigation_events: [r.final_url],
+          uncaught_error: r.page_errors?.length ? r.page_errors.join("; ") : null,
+          sync_submitting: false,
+          final_submitting: false,
+        },
+        trace: [
+          {
+            at_ms: r.duration_ms,
+            phase: "async",
+            kind: "browser_run",
+            message: `${browserLabel} · ${r.final_url} -> HTTP ${r.status} (${r.duration_ms}ms)`,
+            data: {
+              kind: t.kind,
+              story_id: t.story?.id || null,
+              route_pattern: t.route,
+              resolved_url: t.concrete,
+              resolved_from_discovery: Boolean(t.resolvedFromDiscovery),
+              warning: Boolean(r.warning),
+              browser: browserLabel,
+              browser_id: browserId,
+              url: r.url,
+              final_url: r.final_url,
+              status: r.status,
+              account_id: r.account_id,
+              viewport: r.viewport,
+              layout: r.layout || null,
+              screenshot_file: r.screenshot_file,
+              screenshot_url: r.screenshot_url,
+              console_logs: r.console_logs,
+              network_requests: r.network_requests,
+            },
+          },
+        ],
+      };
+      perBrowserResults[idx] = branchRes;
+      doneCount++;
+      emitProgress(args.streamProgress, {
+        phase: "browser",
+        done: doneCount,
+        total: totalSuiteWork,
+        result: branchRes,
+      });
+    };
+
+    try {
+      const cfgConc = Number(browserCfg?.concurrency || 4);
+      const concurrency = Math.min(Math.max(1, Math.min(6, cfgConc)), Math.max(1, targets.length));
+
+      const runBatch = async (indices) => {
+        if (indices.length === 0) return;
+        let cursor = 0;
+        const wCount = Math.min(concurrency, indices.length);
+        async function worker() {
+          while (true) {
+            const pos = cursor++;
+            if (pos >= indices.length) break;
+            await runTargetAtIndex(indices[pos]);
+          }
+        }
+        await Promise.all(Array.from({ length: wCount }, () => worker()));
+      };
+
+      const phase1Indices = [];
+      const phase2Indices = [];
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        if (t.kind === "page" && !hasDynamicEntityParam(t.route)) {
+          phase1Indices.push(i);
+        } else {
+          phase2Indices.push(i);
+        }
+      }
+
+      await runBatch(phase1Indices);
+
+      const discoveredSlugByDomain = new Map();
+      for (const idx of phase2Indices) {
+        const t = targets[idx];
+        if (t.kind !== "page") continue;
+        if (configRouteParams[t.route]) {
+          t.concrete = configRouteParams[t.route];
+          t.resolvedFromDiscovery = true;
+          t.usedFallbackPlaceholder = false;
+          discoveredRouteMap[t.route] = t.concrete;
+          continue;
+        }
+        let matched = null;
+        for (const href of collectedLinks) {
+          const m = matchHrefToRoutePattern(href, t.route, staticConcreteSet);
+          if (m) {
+            matched = m;
+            break;
+          }
+        }
+        if (matched) {
+          t.concrete = matched.concrete;
+          t.resolvedFromDiscovery = true;
+          t.usedFallbackPlaceholder = false;
+          discoveredRouteMap[t.route] = matched.concrete;
+          if (matched.params?.slug) {
+            for (const seg of t.route.split("/").filter((s) => s && !s.startsWith("["))) {
+              if (!discoveredSlugByDomain.has(seg)) discoveredSlugByDomain.set(seg, matched.params.slug);
+            }
+          }
+        }
+      }
+
+      for (const idx of phase2Indices) {
+        const t = targets[idx];
+        if (t.kind !== "page" || t.resolvedFromDiscovery) continue;
+        if (t.route.includes("[slug]")) {
+          for (const seg of t.route.split("/").filter((s) => s && !s.startsWith("["))) {
+            if (discoveredSlugByDomain.has(seg)) {
+              const realSlug = discoveredSlugByDomain.get(seg);
+              t.concrete = materializeBrowserRoute(t.route.replace(/\[slug\]/g, realSlug));
+              t.resolvedFromDiscovery = true;
+              t.usedFallbackPlaceholder = false;
+              discoveredRouteMap[t.route] = t.concrete;
+              break;
+            }
+          }
+        }
+        if (!t.resolvedFromDiscovery && discoveredRouteMap[t.route]) {
+          t.concrete = discoveredRouteMap[t.route];
+          t.resolvedFromDiscovery = true;
+          t.usedFallbackPlaceholder = false;
+        } else if (!t.resolvedFromDiscovery && isDbEntityParamRoute(t.route)) {
+          t.usedFallbackPlaceholder = true;
+        }
+      }
+
+      saveDiscoveredRoutes(args.cache, discoveredRouteMap);
+
+      for (const idx of phase2Indices) {
+        const t = targets[idx];
+        if (t.kind !== "story") continue;
+        if (configRouteParams[t.route]) {
+          t.concrete = configRouteParams[t.route];
+        } else if (discoveredRouteMap[t.route]) {
+          t.concrete = discoveredRouteMap[t.route];
+        }
+      }
+
+      await runBatch(phase2Indices);
+    } finally {
+      await guestContext.close().catch(() => {});
+      if (authContext) await authContext.close().catch(() => {});
+      await browser.close().catch(() => {});
+    }
+
+    for (const r of perBrowserResults) {
+      if (r) allFinalResults.push(r);
+    }
+  }
+
+  const passedCount = allFinalResults.filter((r) => r.passed).length;
+  const report = {
+    driver: "auon-browser-driver",
+    passed: allFinalResults.length > 0 && passedCount === allFinalResults.length,
+    total_branches: allFinalResults.length,
+    passed_branches: passedCount,
+    failed_branches: allFinalResults.length - passedCount,
+    results: allFinalResults,
+  };
+  process.stdout.write(JSON.stringify(report));
+}
+
+main().catch((err) => {
+  process.stderr.write((err?.stack || String(err)) + "\n");
+  process.exit(1);
+});
