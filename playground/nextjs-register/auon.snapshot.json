@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "hash": "67eadc606cd423c3e445edb00167ba68ac9679739ccc5b150e604ef7e1243c15",
+  "types": {
+    "RegisterResult": {
+      "kind": {
+        "tag": "discriminated_union",
+        "discriminant": "kind",
+        "variants": [
+          {
+            "name": "ok",
+            "fields": [
+              {
+                "name": "userId",
+                "ty": "string",
+                "optional": false
+              }
+            ]
+          },
+          {
+            "name": "weak_password",
+            "fields": [
+              {
+                "name": "reason",
+                "ty": "string",
+                "optional": false
+              }
+            ]
+          },
+          {
+            "name": "email_taken",
+            "fields": []
+          },
+          {
+            "name": "network_error",
+            "fields": []
+          }
+        ]
+      }
+    },
+    "Session": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "route",
+            "ty": "\"/register\" | \"/dashboard\"",
+            "optional": false
+          },
+          {
+            "name": "user",
+            "ty": "string | null",
+            "optional": false
+          },
+          {
+            "name": "lastError",
+            "ty": "string | null",
+            "optional": false
+          },
+          {
+            "name": "submitting",
+            "ty": "boolean",
+            "optional": false
+          }
+        ]
+      }
+    }
+  },
+  "states": {
+    "Session": {
+      "fields": {
+        "lastError": "string | null",
+        "route": "\"/register\" | \"/dashboard\"",
+        "submitting": "boolean",
+        "user": "string | null"
+      },
+      "invariants": [
+        "always: route == \"/dashboard\" => user != null",
+        "always: user != null => lastError == null",
+        "eventually: submitting => within 5s !submitting"
+      ]
+    }
+  },
+  "functions": {
+    "registerUser": {
+      "is_async": true,
+      "params": [
+        "email:string [valid email]",
+        "password:string [length >= 8]"
+      ],
+      "return_type": "RegisterResult",
+      "throws": [
+        "!valid(email)",
+        "password.length < 8"
+      ],
+      "within_ms": 2000,
+      "outcomes": {
+        "email_taken": [],
+        "network_error": [],
+        "ok": [
+          "userId"
+        ],
+        "weak_password": [
+          "reason"
+        ]
+      }
+    }
+  },
+  "ui_actions": {
+    "RegisterForm::submit": {
+      "component": "RegisterForm",
+      "trigger": "submit",
+      "target_function": "registerUser",
+      "branches": {
+        "email_taken": [
+          {
+            "kind": "show_slot",
+            "slot": "error",
+            "contains_field": null
+          }
+        ],
+        "invalid": [
+          {
+            "kind": "show_slot",
+            "slot": "error",
+            "contains_field": null
+          },
+          {
+            "kind": "not_called",
+            "function": "registerUser"
+          }
+        ],
+        "network_error": [
+          {
+            "kind": "show_slot",
+            "slot": "error",
+            "contains_field": null
+          }
+        ],
+        "ok": [
+          {
+            "kind": "route",
+            "path": "/dashboard"
+          }
+        ],
+        "weak_password": [
+          {
+            "kind": "show_slot",
+            "slot": "error",
+            "contains_field": "reason"
+          }
+        ]
+      }
+    }
+  }
+}
