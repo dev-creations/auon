@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Projektweite modulare Auon-Konfiguration (`auon.config.json`):
-/// trennt Storage/KI-Logs, Runtime-Adapter, Engine-Plugins (Auon Core, HTTP/API, Multi-Browser),
-/// Auth-Plugins (z. B. Better Auth) und Test-Accounts inkl. ihrer `.env`-Zuordnung sauber vom Engine-Code.
+/// Project-wide modular Auon configuration (`auon.config.json`):
+/// cleanly separates storage/AI logs, runtime adapters, engine plugins (Auon Core, HTTP/API, Multi-Browser),
+/// auth plugins (e.g. Better Auth), and test accounts including their `.env` mappings from engine code.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AuonProjectConfig {
     #[serde(default = "default_schema_version")]
@@ -32,19 +32,19 @@ impl Default for AuonProjectConfig {
     }
 }
 
-/// Konfigurierbarer lokaler Speicher- & KI-Log-Pfad (Standard: `.auon/`, automatisch gitignored).
+/// Configurable local storage & AI log path (default: `.auon/`, automatically gitignored).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StorageConfig {
-    /// Basis-Verzeichnis für lokale Auon-Daten (SQLite-Historie + Logs), Default: `".auon"`
+    /// Base directory for local Auon data (SQLite history + logs), default: `".auon"`
     #[serde(default = "default_storage_dir")]
     pub dir: String,
-    /// Legt automatisch `<dir>/.gitignore` mit `*` an, damit lokale Daten nicht ins Repo geraten
+    /// Automatically creates `<dir>/.gitignore` with `*` so local data stays out of version control
     #[serde(default = "default_true")]
     pub auto_gitignore: bool,
-    /// Schreibt automatisch KI-lesbare Logs (`last-run.json`, `failures.md`, `events.jsonl`)
+    /// Automatically writes AI-readable logs (`last-run.json`, `failures.md`, `events.jsonl`)
     #[serde(default = "default_true")]
     pub logs_enabled: bool,
-    /// Optionaler eigener Log-Pfad (relativ zum Projekt oder absolut); Standard: `<storage.dir>/logs`
+    /// Optional custom log path (relative to project or absolute); default: `<storage.dir>/logs`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logs_dir: Option<String>,
 }
@@ -115,7 +115,7 @@ pub struct RuntimePluginConfig {
     /// `"auto"` | `"nextjs-app-router"` | `"python-fastapi-django"` | `"php-laravel"` | `"generic-ts"`
     #[serde(default = "default_runtime_adapter")]
     pub adapter: String,
-    /// Modul-Overrides pro Runtime (`module_id -> enabled`)
+    /// Module overrides per runtime (`module_id -> enabled`)
     #[serde(default)]
     pub modules: BTreeMap<String, bool>,
 }
@@ -141,24 +141,24 @@ pub struct EnginePluginConfig {
     pub kind: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Für `http-api`: `"in_process"` oder `"live_http"` · Für `browser`: `"headless"` oder `"headed"`
+    /// For `http-api`: `"in_process"` or `"live_http"` · For `browser`: `"headless"` or `"headed"`
     #[serde(default)]
     pub mode: Option<String>,
-    /// Für `browser`: aktive Browser-Adapter (`["chromium"]`, `["chromium", "firefox", "webkit"]`)
+    /// For `browser`: active browser adapters (`["chromium"]`, `["chromium", "firefox", "webkit"]`)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub browsers: Vec<String>,
     #[serde(default)]
     pub base_url: Option<String>,
-    /// Für `browser`: `"all_pages"` (alle Pages) oder `"smoke"` (10 Kern-Routen)
+    /// For `browser`: `"all_pages"` (all pages) or `"smoke"` (10 core routes)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
-    /// Für `browser`: E2E-User-Stories im echten Browser mitausführen
+    /// For `browser`: run E2E user stories in a real browser as well
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_stories: Option<bool>,
-    /// Für `browser`: Anzahl paralleler Browser-Tabs (1–6)
+    /// For `browser`: number of parallel browser tabs (1–6)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<usize>,
-    /// Optionale konkrete URL-Overrides pro dynamischer Route
+    /// Optional concrete URL overrides per dynamic route
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub route_params: BTreeMap<String, String>,
     #[serde(default)]
@@ -202,9 +202,9 @@ impl Default for AuthPluginConfig {
 pub struct AccountConfig {
     pub id: String,
     pub label: String,
-    /// `"guest"` | `"user"` | `"admin"` | benutzerdefinierte Rolle
+    /// `"guest"` | `"user"` | `"admin"` | custom role
     pub role: String,
-    /// `"none"` | `"env"` (E-Mail + Passwort aus `.env`) | `"token_env"` (Token/Cookie aus `.env`)
+    /// `"none"` | `"env"` (email + password from `.env`) | `"token_env"` (token/cookie from `.env`)
     #[serde(default = "default_account_auth")]
     pub auth: String,
     #[serde(default)]
@@ -260,7 +260,7 @@ pub fn default_engines() -> Vec<EnginePluginConfig> {
             concurrency: None,
             route_params: BTreeMap::new(),
             description: Some(
-                "OXC Static UI, Model-Checker, @case Business-Logik & @ui.action Verträge"
+                "OXC Static UI, Model Checker, @case business logic & @ui.action contracts"
                     .to_string(),
             ),
         },
@@ -277,7 +277,7 @@ pub fn default_engines() -> Vec<EnginePluginConfig> {
             concurrency: None,
             route_params: BTreeMap::new(),
             description: Some(
-                "Prüft reale API-Routen & @http-Verträge per Live-HTTP oder In-Process mit allen konfigurierten Accounts"
+                "Verifies real API routes & @http contracts via live HTTP or in-process across all configured accounts"
                     .to_string(),
             ),
         },
@@ -294,7 +294,7 @@ pub fn default_engines() -> Vec<EnginePluginConfig> {
             concurrency: Some(4),
             route_params: BTreeMap::new(),
             description: Some(
-                "Modulare E2E Browser-Tests (Chromium, Firefox, WebKit/Safari) gegen deine laufende App (Pages, @story + @cleanup, Konsole, Netzwerk, Screenshots)"
+                "Modular E2E browser tests (Chromium, Firefox, WebKit/Safari) against your running app (pages, @story + @cleanup, console, network, screenshots)"
                     .to_string(),
             ),
         },
@@ -305,7 +305,7 @@ pub fn default_accounts() -> Vec<AccountConfig> {
     vec![
         AccountConfig {
             id: "guest".to_string(),
-            label: "Guest (Anonym)".to_string(),
+            label: "Guest (Anonymous)".to_string(),
             role: "guest".to_string(),
             auth: "none".to_string(),
             email_env: None,

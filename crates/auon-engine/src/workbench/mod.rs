@@ -149,12 +149,12 @@ pub fn serve_workbench_with_options(
     let addr = format!("127.0.0.1:{port}");
     let server = Arc::new(
         Server::http(&addr)
-            .map_err(|e| EngineError::Server(format!("Konnte Server nicht auf {addr} starten: {e}")))?,
+            .map_err(|e| EngineError::Server(format!("Failed to start server on {addr}: {e}")))?,
     );
 
-    println!("Auon Workbench läuft auf http://{addr} (non-blocking, 8 Worker)");
-    println!("Projekt: {}", project_root.display());
-    println!("Beenden mit Ctrl+C.");
+    println!("Auon Workbench running at http://{addr} (non-blocking, 8 workers)");
+    println!("Project: {}", project_root.display());
+    println!("Press Ctrl+C to stop.");
 
     let worker_count = 8usize;
     let mut handles = Vec::with_capacity(worker_count);
@@ -356,7 +356,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                             200,
                             serde_json::json!({
                                 "noop": true,
-                                "message": "Alle Checks sind bereits grün — keine fehlgeschlagenen Checks zum erneuten Prüfen."
+                                "message": "All checks are already green — no failed checks to re-run."
                             })
                             .to_string(),
                         );
@@ -476,7 +476,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     respond_json(
                         req,
                         400,
-                        serde_json::json!({ "error": format!("Ungültige auon.config.json: {err}") }).to_string(),
+                        serde_json::json!({ "error": format!("Invalid auon.config.json: {err}") }).to_string(),
                     );
                 }
             }
@@ -495,7 +495,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 })
                 .unwrap_or_default();
             if target.is_empty() {
-                respond_json(req, 400, serde_json::json!({ "error": "file_path oder route fehlt" }).to_string());
+                respond_json(req, 400, serde_json::json!({ "error": "Missing file_path or route" }).to_string());
                 return;
             }
             let cur_manifest = shared.state.read().unwrap().manifest.clone();
@@ -508,7 +508,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 live_sess_str.as_deref(),
             ) {
                 Ok(route_report) => {
-                    // Merge route results into state.api_report so Statusseite stays in sync
+                    // Merge route results into state.api_report so the status view stays in sync
                     {
                         let mut st = shared.state.write().unwrap();
                         let mut existing = st.api_report.take().unwrap_or(DriverVerificationReport {
@@ -661,7 +661,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                                 "needs_login": true,
                                 "account_id": account_id,
                                 "role": account_id,
-                                "error": format!("Keine aktive Live-Session für Account „{account_id}“ — öffne „🔌 Plugins & Accounts“, um den Account einzuloggen oder seine .env-Variablen zu prüfen.")
+                                "error": format!("No active live session for account \"{account_id}\" — open \"🔌 Plugins & Accounts\" to sign in or check its .env variables.")
                             })
                             .to_string(),
                         );
@@ -814,11 +814,11 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         let body = serde_json::to_string(&detail).unwrap_or_else(|_| "{}".to_string());
                         respond_json(request, 200, body);
                     }
-                    Ok(None) => respond_json(request, 404, serde_json::json!({ "error": "Run nicht gefunden" }).to_string()),
+                    Ok(None) => respond_json(request, 404, serde_json::json!({ "error": "Run not found" }).to_string()),
                     Err(err) => respond_json(request, 500, serde_json::json!({ "error": err.to_string() }).to_string()),
                 }
             } else {
-                respond_json(request, 400, serde_json::json!({ "error": "Ungültige Run-ID" }).to_string());
+                respond_json(request, 400, serde_json::json!({ "error": "Invalid run ID" }).to_string());
             }
         }
         (Method::Post, "/api/history/clear") => {
@@ -872,7 +872,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 None => respond_json(
                     request,
                     404,
-                    serde_json::json!({ "ok": false, "error": "Browser-Job nicht gefunden" }).to_string(),
+                    serde_json::json!({ "ok": false, "error": "Browser job not found" }).to_string(),
                 ),
             }
         }
@@ -942,7 +942,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                             "ok": false,
                             "needs_login": true,
                             "account_id": account_id,
-                            "error": format!("Keine aktive Live-Session für Account „{account_id}“ — öffne „Einstellungen → Auth & Accounts“, um den Account einzuloggen oder seine .env-Variablen zu prüfen.")
+                            "error": format!("No active live session for account \"{account_id}\" — open \"Settings → Auth & Accounts\" to sign in or check its .env variables.")
                         })
                         .to_string(),
                     );
@@ -967,7 +967,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 job_id: job_id.clone(),
                 running: true,
                 finished: false,
-                phase: format!("Starte {req_browser_lbl} für {req_route}…"),
+                phase: format!("Starting {req_browser_lbl} for {req_route}…"),
                 url: format!("{}{}", base_url.trim_end_matches('/'), req_route),
                 browser: req_browser_lbl.to_string(),
                 started_at_ms: started_ms,
@@ -1067,11 +1067,11 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                                 let status = if !passed { "fail" } else if warn { "warn" } else { "pass" };
                                 let _ = hist.record_single_run(&target_key_bg, &single_kind_bg, status, &val);
                             }
-                            j.phase = "Abgeschlossen".to_string();
+                            j.phase = "Completed".to_string();
                             j.result = Some(val);
                         }
                         Err(err) => {
-                            j.phase = "Fehler".to_string();
+                            j.phase = "Error".to_string();
                             j.error = Some(err.to_string());
                         }
                     }
@@ -1151,7 +1151,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                             "ok": false,
                             "needs_login": true,
                             "account_id": account_id,
-                            "error": format!("Keine aktive Live-Session für Account „{account_id}“ — öffne „Einstellungen → Auth & Accounts“, um den Account einzuloggen oder seine .env-Variablen zu prüfen.")
+                            "error": format!("No active live session for account \"{account_id}\" — open \"Settings → Auth & Accounts\" to sign in or check its .env variables.")
                         })
                         .to_string(),
                     );
@@ -1341,7 +1341,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 respond_json(
                     req,
                     404,
-                    serde_json::json!({ "error": "User Story nicht gefunden" }).to_string(),
+                    serde_json::json!({ "error": "User story not found" }).to_string(),
                 );
                 return;
             };

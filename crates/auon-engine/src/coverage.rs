@@ -32,7 +32,7 @@ fn derive_domain(path_or_route: &str) -> &'static str {
             return label;
         }
     }
-    "App / Sonstige"
+    "App / Other"
 }
 
 fn is_interactive_component(c: &UiComponentSpec) -> bool {
@@ -80,8 +80,8 @@ pub fn compute_coverage(
                 .iter()
                 .filter(|b| {
                     b.passed
-                        && (b.outcome.contains("Liste leer")
-                            || b.checks.iter().any(|c| c.label.contains("Keine Test-Entität")))
+                        && (b.outcome.contains("List empty")
+                            || b.checks.iter().any(|c| c.label.contains("No test entity")))
                 })
                 .map(|b| b.observed.route.to_lowercase())
                 .collect()
@@ -161,10 +161,10 @@ pub fn compute_coverage(
                 priority: "high".to_string(),
                 category: "browser".to_string(),
                 domain: dom,
-                title: format!("Page {} ohne echte Test-Entität", p.route),
+                title: format!("Page {} has no real test entity", p.route),
                 path: p.file_path.clone(),
-                reason: "Eltern-Liste enthält aktuell 0 Datensätze (⚠ WARN / 404 auf Fallback-ID).".to_string(),
-                recommendation: "Test-Datensatz anlegen oder feste ID über `route_params` in `auon.config.json` hinterlegen.".to_string(),
+                reason: "Parent list currently contains 0 records (⚠ WARN / 404 on fallback ID).".to_string(),
+                recommendation: "Create a test record or configure a fixed ID via `route_params` in `auon.config.json`.".to_string(),
                 action_kind: Some("browser_page".to_string()),
                 action_target: Some(p.file_path.clone()),
             });
@@ -178,10 +178,10 @@ pub fn compute_coverage(
                 priority: if is_important { "medium" } else { "low" }.to_string(),
                 category: "page".to_string(),
                 domain: dom,
-                title: format!("Page {} noch ungeprüft", p.route),
+                title: format!("Page {} not yet verified", p.route),
                 path: p.file_path.clone(),
-                reason: "Weder ein `@story`-Vertrag noch ein abgeschlossener Chromium-E2E-Check vorhanden.".to_string(),
-                recommendation: "Chromium-Suite starten oder einen `@story`-Flow für diese Seite definieren.".to_string(),
+                reason: "Neither a `@story` contract nor a completed Chromium E2E check exists.".to_string(),
+                recommendation: "Run the Chromium suite or define a `@story` flow for this page.".to_string(),
                 action_kind: Some("browser_page".to_string()),
                 action_target: Some(p.file_path.clone()),
             });
@@ -211,13 +211,13 @@ pub fn compute_coverage(
                 priority: "high".to_string(),
                 category: "api".to_string(),
                 domain: dom,
-                title: format!("Auth-API {} ohne expliziten @http-Vertrag", a.route),
+                title: format!("Auth API {} missing explicit @http contract", a.route),
                 path: a.file_path.clone(),
                 reason: format!(
-                    "Geschützte API ({}) wird nur generisch auf Auth-Guard geprüft; Antwort-Schema/Business-Felder sind nicht per @http abgesichert.",
+                    "Protected API ({}) is only generically checked for its auth guard; response schema/business fields are not covered by @http.",
                     a.methods.join("/")
                 ),
-                recommendation: "Ergänze `@http` JSDoc-Vertrag in `route.ts` oder prüfe die Route im API-Inspector.".to_string(),
+                recommendation: "Add an `@http` JSDoc contract in `route.ts` or inspect the route in the API Inspector.".to_string(),
                 action_kind: Some("api".to_string()),
                 action_target: Some(a.file_path.clone()),
             });
@@ -226,10 +226,10 @@ pub fn compute_coverage(
                 priority: "medium".to_string(),
                 category: "api".to_string(),
                 domain: dom,
-                title: format!("API {} noch ohne Laufzeit-Check", a.route),
+                title: format!("API {} not yet runtime-checked", a.route),
                 path: a.file_path.clone(),
-                reason: "Weder `@http`-Vertrag noch abgeschlossener HTTP/API-Check im aktuellen Lauf.".to_string(),
-                recommendation: "Starte `▶ HTTP / API` oder öffne den API-Inspector für einen Live-Check.".to_string(),
+                reason: "Neither an `@http` contract nor a completed HTTP/API check in the current run.".to_string(),
+                recommendation: "Run `▶ HTTP / API` or open the API Inspector for a live check.".to_string(),
                 action_kind: Some("api".to_string()),
                 action_target: Some(a.file_path.clone()),
             });
@@ -260,14 +260,14 @@ pub fn compute_coverage(
                 priority: if has_fetch { "high" } else { "medium" }.to_string(),
                 category: "component".to_string(),
                 domain: dom,
-                title: format!("<{} /> ohne @ui.action / @story", c.name),
+                title: format!("<{} /> missing @ui.action / @story", c.name),
                 path: c.module_path.clone(),
                 reason: if has_fetch {
-                    "Interaktive Client-Komponente mit `fetch()`-Aufrufen, aber ohne UI-Vertrag oder User Story.".to_string()
+                    "Interactive client component with `fetch()` calls, but without a UI contract or user story.".to_string()
                 } else {
-                    "Formular-/Eingabe-Komponente ohne `@ui.action`-Vertrag oder `@story`-Flow.".to_string()
+                    "Form/input component without a `@ui.action` contract or `@story` flow.".to_string()
                 },
-                recommendation: "Komponente in der Sandbox öffnen und `@ui.action` oder `@story` ergänzen.".to_string(),
+                recommendation: "Open the component in the Sandbox and add `@ui.action` or `@story`.".to_string(),
                 action_kind: Some("component".to_string()),
                 action_target: Some(format!("{}::{}", c.name, c.module_path)),
             });
@@ -308,7 +308,7 @@ pub fn compute_coverage(
 
     // Flag core domains that have pages but zero co-located real Browser @story contracts
     for (dom, acc) in &domains_map {
-        if acc.pages_total > 0 && acc.stories == 0 && dom != "App / Sonstige" {
+        if acc.pages_total > 0 && acc.stories == 0 && dom != "App / Other" {
             let sample_page = concrete_pages
                 .iter()
                 .find(|p| derive_domain(&format!("{} {}", p.route, p.file_path)) == dom.as_str());
@@ -316,15 +316,15 @@ pub fn compute_coverage(
                 priority: "medium".to_string(),
                 category: "story".to_string(),
                 domain: dom.clone(),
-                title: format!("Domain „{dom}“ ohne echte Browser-@story"),
+                title: format!("Domain \"{dom}\" has no real browser @story"),
                 path: sample_page
                     .map(|p| p.file_path.clone())
                     .unwrap_or_else(|| dom.clone()),
                 reason: format!(
-                    "Die Domain enthält {} Pages, aber noch keine co-locatete `@story` für einen echten Chromium-End-to-End-Flow.",
+                    "This domain contains {} pages, but no co-located `@story` for a real Chromium end-to-end flow yet.",
                     acc.pages_total
                 ),
-                recommendation: "Ergänze einen `/** @story ... */`-Block direkt an der zentralen `page.tsx` dieser Domain.".to_string(),
+                recommendation: "Add a `/** @story ... */` block directly on the main `page.tsx` of this domain.".to_string(),
                 action_kind: sample_page.map(|_| "browser_page".to_string()),
                 action_target: sample_page.map(|p| p.file_path.clone()),
             });
@@ -340,32 +340,32 @@ pub fn compute_coverage(
             percent: pct(pages_covered, concrete_pages.len()),
             verified_passed: pages_browser_verified,
             detail: format!(
-                "{pages_browser_verified}/{} in Chromium geprüft · {pages_with_story} mit @story",
+                "{pages_browser_verified}/{} verified in Chromium · {pages_with_story} with @story",
                 concrete_pages.len()
             ),
         },
         CoverageDimension {
             id: "apis".to_string(),
-            label: "API-Routen (Live & @http)".to_string(),
+            label: "API Routes (Live & @http)".to_string(),
             covered: apis_covered,
             total: spec.api_routes.len(),
             percent: pct(apis_covered, spec.api_routes.len()),
             verified_passed: api_passed_files.len(),
             detail: format!(
-                "{}/{} geprüft · {apis_with_contract} mit explizitem @http-Vertrag",
+                "{}/{} verified · {apis_with_contract} with explicit @http contract",
                 api_passed_files.len(),
                 spec.api_routes.len()
             ),
         },
         CoverageDimension {
             id: "interactive".to_string(),
-            label: "Interaktive Komponenten".to_string(),
+            label: "Interactive Components".to_string(),
             covered: inter_covered,
             total: interactive_comps.len(),
             percent: pct(inter_covered, interactive_comps.len()),
             verified_passed: ui_passed,
             detail: format!(
-                "{inter_covered}/{} Client-Komponenten mit @ui.action oder @story · {ui_passed}/{ui_total} UI-Branches",
+                "{inter_covered}/{} client components with @ui.action or @story · {ui_passed}/{ui_total} UI branches",
                 interactive_comps.len()
             ),
         },
@@ -383,16 +383,16 @@ pub fn compute_coverage(
             },
             verified_passed: stories_passed,
             detail: if stories_total == 0 {
-                "Noch keine co-locateten @story-Verträge an Pages definiert".to_string()
+                "No co-located @story contracts defined on pages yet".to_string()
             } else if has_story_run {
-                format!("{stories_passed}/{stories_total} echte Chromium-E2E-Stories bestanden")
+                format!("{stories_passed}/{stories_total} real Chromium E2E stories passed")
             } else {
-                format!("{stories_total} co-locatete Stories bereit · noch nicht in Chromium geprüft")
+                format!("{stories_total} co-located stories ready · not yet verified in Chromium")
             },
         },
         CoverageDimension {
             id: "logic".to_string(),
-            label: "Business-Logik (@case)".to_string(),
+            label: "Business Logic (@case)".to_string(),
             covered: if logic_report.is_some() { logic_passed } else { logic_total },
             total: logic_total,
             percent: pct(
@@ -400,7 +400,7 @@ pub fn compute_coverage(
                 logic_total,
             ),
             verified_passed: logic_passed,
-            detail: format!("{logic_passed}/{logic_total} deterministische Domänen-Regeln bestanden"),
+            detail: format!("{logic_passed}/{logic_total} deterministic domain rules passed"),
         },
     ];
 

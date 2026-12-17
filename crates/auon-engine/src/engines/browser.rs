@@ -5,8 +5,8 @@ use crate::{driver_runner, DriverSelection, EngineError, RunOptions};
 
 use super::{EngineOutput, EngineRunContext, VerificationEnginePlugin};
 
-/// Modulares Run-Tool für echte Multi-Browser-E2E-Verifikation (Chromium, Firefox, WebKit/Safari)
-/// inkl. aller Pages, co-located `@story` Flows & garantiertem `@cleanup`.
+/// Modular run tool for real multi-browser E2E verification (Chromium, Firefox, WebKit/Safari)
+/// including all pages, co-located `@story` flows & guaranteed `@cleanup`.
 pub struct BrowserEnginePlugin;
 
 impl VerificationEnginePlugin for BrowserEnginePlugin {
@@ -81,12 +81,12 @@ impl VerificationEnginePlugin for BrowserEnginePlugin {
             && !ctx.manifest.scenarios.is_empty()
         {
             let base_url = ctx.opts.base_url.as_deref().ok_or_else(|| {
-                EngineError::Driver("Browser-Driver benötigt `--base-url http://...`".to_string())
+                EngineError::Driver("Browser driver requires `--base-url http://...`".to_string())
             })?;
             let browser_script = driver_runner::resolve_browser_driver_script(ctx.runtime_dir);
             if !browser_script.exists() {
                 return Err(EngineError::Driver(format!(
-                    "Browser-Driver nicht gefunden: {}",
+                    "Browser driver not found: {}",
                     browser_script.display()
                 )));
             }

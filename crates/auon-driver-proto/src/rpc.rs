@@ -11,7 +11,7 @@ use crate::{
     ObservedUiState, OracleCheck, TraceEvent,
 };
 
-pub const PROTOCOL_VERSION: &str = "ve-driver-v1";
+pub const PROTOCOL_VERSION: &str = "auon-driver-v1";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonRpcRequest {
@@ -40,8 +40,8 @@ pub struct JsonRpcError {
     pub data: Option<Value>,
 }
 
-/// Laufzeit-Event im einheitlichen `ve-driver-v1` Format (genutzt von `driver.trace_batch`,
-/// `ve-driver-runtime` und dem Next.js Trace-SDK).
+/// Runtime event in the unified `auon-driver-v1` format (used by `driver.trace_batch`,
+/// `auon-driver-runtime`, and the Next.js Trace SDK).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeTraceEvent {
     pub flow_id: String,
@@ -62,7 +62,7 @@ pub struct RuntimeTraceEvent {
     pub assumption_violated: Option<String>,
 }
 
-/// Einheitliches Rust-Trait für alle aktiven Driver (Code-UI, HTTP, Browser, Unity, Custom).
+/// Unified Rust trait for all active drivers (Code-UI, HTTP, Browser, Unity, Custom).
 pub trait VerificationDriver {
     fn capabilities(&mut self) -> Result<DriverCapabilities, String>;
     fn reset(&mut self, route: &str, flow_id: &str, base_url: Option<&str>) -> Result<(), String>;
@@ -74,8 +74,8 @@ pub trait VerificationDriver {
     fn shutdown(&mut self) {}
 }
 
-/// Out-of-process JSON-RPC 2.0 Client über `stdin`/`stdout` für beliebige externe Driver
-/// (z. B. Playwright Browser-Driver, Unity C# Bridge, benutzerdefinierte CLI-Driver).
+/// Out-of-process JSON-RPC 2.0 client over `stdin`/`stdout` for arbitrary external drivers
+/// (e.g. Playwright browser driver, Unity C# bridge, custom CLI drivers).
 pub struct StdioJsonRpcDriver {
     child: Child,
     stdin: ChildStdin,
@@ -91,16 +91,16 @@ impl StdioJsonRpcDriver {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("Konnte externen Driver `{program}` nicht starten: {e}"))?;
+            .map_err(|e| format!("Failed to start external driver `{program}`: {e}"))?;
 
         let stdin = child
             .stdin
             .take()
-            .ok_or_else(|| "Konnte stdin des Drivers nicht öffnen".to_string())?;
+            .ok_or_else(|| "Failed to open driver stdin".to_string())?;
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| "Konnte stdout des Drivers nicht öffnen".to_string())?;
+            .ok_or_else(|| "Failed to open driver stdout".to_string())?;
 
         Ok(Self {
             child,
@@ -119,31 +119,31 @@ impl StdioJsonRpcDriver {
             method: method.to_string(),
             params,
         };
-        let line = serde_json::to_string(&req).map_err(|e| format!("JSON-Serialize-Fehler: {e}"))?;
+        let line = serde_json::to_string(&req).map_err(|e| format!("JSON serialization error: {e}"))?;
         writeln!(self.stdin, "{line}")
-            .map_err(|e| format!("Konnte Request `{method}` nicht an Driver senden: {e}"))?;
+            .map_err(|e| format!("Failed to send request `{method}` to driver: {e}"))?;
         self.stdin
             .flush()
-            .map_err(|e| format!("Flush-Fehler an Driver: {e}"))?;
+            .map_err(|e| format!("Failed to flush driver stdin: {e}"))?;
 
         let mut resp_line = String::new();
         let bytes = self
             .stdout
             .read_line(&mut resp_line)
-            .map_err(|e| format!("Konnte Antwort von Driver für `{method}` nicht lesen: {e}"))?;
+            .map_err(|e| format!("Failed to read driver response for `{method}`: {e}"))?;
         if bytes == 0 {
             return Err(format!(
-                "Externer Driver wurde während `{method}` unerwartet beendet"
+                "External driver terminated unexpectedly during `{method}`"
             ));
         }
         let resp: JsonRpcResponse = serde_json::from_str(resp_line.trim()).map_err(|e| {
             format!(
-                "Ungültige JSON-RPC-Antwort für `{method}` ({e}): {}",
+                "Invalid JSON-RPC response for `{method}` ({e}): {}",
                 resp_line.trim()
             )
         })?;
         if let Some(err) = resp.error {
-            return Err(format!("Driver-Fehler ({}): {}", err.code, err.message));
+            return Err(format!("Driver error ({}): {}", err.code, err.message));
         }
         Ok(resp.result.unwrap_or(Value::Null))
     }
@@ -159,7 +159,7 @@ impl Drop for StdioJsonRpcDriver {
 impl VerificationDriver for StdioJsonRpcDriver {
     fn capabilities(&mut self) -> Result<DriverCapabilities, String> {
         let val = self.call("driver.capabilities", json!({}))?;
-        serde_json::from_value(val).map_err(|e| format!("Ungültige DriverCapabilities: {e}"))
+        serde_json::from_value(val).map_err(|e| format!("Invalid DriverCapabilities: {e}"))
     }
 
     fn reset(&mut self, route: &str, flow_id: &str, base_url: Option<&str>) -> Result<(), String> {
@@ -186,7 +186,7 @@ impl VerificationDriver for StdioJsonRpcDriver {
 
     fn observe(&mut self) -> Result<ObservedUiState, String> {
         let val = self.call("driver.observe", json!({}))?;
-        serde_json::from_value(val).map_err(|e| format!("Ungültiger ObservedUiState: {e}"))
+        serde_json::from_value(val).map_err(|e| format!("Invalid ObservedUiState: {e}"))
     }
 
     fn list_branches(&mut self) -> Result<Vec<String>, String> {
@@ -202,8 +202,8 @@ impl VerificationDriver for StdioJsonRpcDriver {
     }
 }
 
-/// Führt dieselben `SpecIR`-Szenarien gegen einen beliebigen `ve-driver-v1` Driver aus
-/// (z. B. Browser-Driver, Unity-Bridge oder Custom Driver) und bewertet alle Orakel einheitlich.
+/// Runs the same `SpecIR` scenarios against any `auon-driver-v1` driver
+/// (e.g. browser driver, Unity bridge, or custom driver) and evaluates all oracles uniformly.
 pub fn run_scenarios_with_driver(
     driver: &mut dyn VerificationDriver,
     scenarios: &[ExecutableBranchScenario],
@@ -265,13 +265,13 @@ pub fn evaluate_observed_state(
         checks.push(OracleCheck {
             label: "no_uncaught_error".into(),
             passed: false,
-            detail: format!("Unbehandelter Laufzeitfehler: {err}"),
+            detail: format!("Uncaught runtime error: {err}"),
         });
     } else {
         checks.push(OracleCheck {
             label: "no_uncaught_error".into(),
             passed: true,
-            detail: "Kein unbehandelter Laufzeitfehler".into(),
+            detail: "No uncaught runtime error".into(),
         });
     }
 
@@ -279,9 +279,9 @@ pub fn evaluate_observed_state(
         label: "no_stuck_submitting".into(),
         passed: !observed.final_submitting,
         detail: if observed.final_submitting {
-            "Submit-Zustand blieb nach Abschluss hängen".into()
+            "Submitting state remained stuck after completion".into()
         } else {
-            "Submit-Zustand sauber zurückgesetzt".into()
+            "Submitting state cleanly reset".into()
         },
     });
 
@@ -293,9 +293,9 @@ pub fn evaluate_observed_state(
                     label: format!("route \"{path}\""),
                     passed: ok,
                     detail: if ok {
-                        format!("Route ist \"{}\"", observed.route)
+                        format!("Route is \"{}\"", observed.route)
                     } else {
-                        format!("Erwartet \"{path}\", beobachtet \"{}\"", observed.route)
+                        format!("Expected \"{path}\", observed \"{}\"", observed.route)
                     },
                 });
             }
@@ -318,7 +318,7 @@ pub fn evaluate_observed_state(
                             None => format!("show {slot}"),
                         },
                         passed: false,
-                        detail: format!("UI-Slot \"{slot}\" wurde nicht gerendert"),
+                        detail: format!("UI slot \"{slot}\" was not rendered"),
                     }),
                     (Some(txt), Some(field)) => {
                         let expected_str = scenario
@@ -332,10 +332,10 @@ pub fn evaluate_observed_state(
                             label: format!("show {slot}({field})"),
                             passed: ok,
                             detail: if ok {
-                                format!("Slot \"{slot}\" enthält \"{expected_str}\"")
+                                format!("Slot \"{slot}\" contains \"{expected_str}\"")
                             } else {
                                 format!(
-                                    "Slot \"{slot}\" zeigt \"{txt}\", enthält aber nicht \"{expected_str}\""
+                                    "Slot \"{slot}\" shows \"{txt}\", but does not contain \"{expected_str}\""
                                 )
                             },
                         });
@@ -343,7 +343,7 @@ pub fn evaluate_observed_state(
                     (Some(txt), None) => checks.push(OracleCheck {
                         label: format!("show {slot}"),
                         passed: true,
-                        detail: format!("Slot \"{slot}\" sichtbar: \"{txt}\""),
+                        detail: format!("Slot \"{slot}\" visible: \"{txt}\""),
                     }),
                 }
             }
@@ -354,9 +354,9 @@ pub fn evaluate_observed_state(
                     label: format!("show text(\"{text}\")"),
                     passed: ok,
                     detail: if ok {
-                        format!("Text \"{text}\" im DOM gefunden")
+                        format!("Text \"{text}\" found in DOM")
                     } else {
-                        format!("Text \"{text}\" nicht im DOM gefunden")
+                        format!("Text \"{text}\" not found in DOM")
                     },
                 });
             }
@@ -370,9 +370,9 @@ pub fn evaluate_observed_state(
                     label: format!("hide {slot}"),
                     passed: !present,
                     detail: if !present {
-                        format!("Slot \"{slot}\" ist verborgen")
+                        format!("Slot \"{slot}\" is hidden")
                     } else {
-                        format!("Slot \"{slot}\" ist unerwartet sichtbar")
+                        format!("Slot \"{slot}\" is unexpectedly visible")
                     },
                 });
             }
@@ -382,9 +382,9 @@ pub fn evaluate_observed_state(
                     label: format!("!{function}"),
                     passed: !called,
                     detail: if !called {
-                        format!("Effekt \"{function}\" wurde nicht aufgerufen")
+                        format!("Effect \"{function}\" was not called")
                     } else {
-                        format!("Effekt \"{function}\" wurde unerwartet aufgerufen")
+                        format!("Effect \"{function}\" was unexpectedly called")
                     },
                 });
             }
@@ -394,9 +394,9 @@ pub fn evaluate_observed_state(
                     label: format!("call {function}"),
                     passed: called,
                     detail: if called {
-                        format!("Effekt \"{function}\" wurde aufgerufen")
+                        format!("Effect \"{function}\" was called")
                     } else {
-                        format!("Effekt \"{function}\" wurde nicht aufgerufen")
+                        format!("Effect \"{function}\" was not called")
                     },
                 });
             }

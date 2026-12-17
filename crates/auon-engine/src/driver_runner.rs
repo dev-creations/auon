@@ -10,7 +10,7 @@ use crate::EngineError;
 pub type ProgressCallback<'a> = &'a (dyn Fn(serde_json::Value) + Send + Sync);
 
 pub fn resolve_runtime_dir() -> PathBuf {
-    if let Ok(custom) = std::env::var("VE_RUNTIME_DIR") {
+    if let Ok(custom) = std::env::var("AUON_RUNTIME_DIR") {
         let p = PathBuf::from(custom);
         if p.exists() {
             return p;
@@ -58,8 +58,8 @@ pub fn browser_screenshots_dir(project_root: &Path) -> PathBuf {
     isolated_cache_dir(project_root).join("browser_screenshots")
 }
 
-/// Erzeugt ein isoliertes Cache-Verzeichnis außerhalb des Ziel-Repos (im OS-Temp-Verzeichnis),
-/// damit `ve verify` / `ve workbench` niemals untracked Dateien in fremden Git-Repos (wie Huatong) hinterlassen.
+/// Creates an isolated cache directory outside the target repository (in the OS temp directory)
+/// so `auon verify` / `auon workbench` never leave untracked files in external Git repositories.
 pub fn isolated_cache_dir(project_root: &Path) -> PathBuf {
     let canon = project_root
         .canonicalize()
@@ -101,7 +101,7 @@ pub fn build_deterministic_bundle_in_dir(
     let script = runtime_dir.join("build-bundle.mjs");
     if !script.exists() {
         return Err(EngineError::Driver(format!(
-            "Code-UI-Driver Build-Script nicht gefunden: {}",
+            "Code-UI driver build script not found: {}",
             script.display()
         )));
     }
@@ -114,13 +114,13 @@ pub fn build_deterministic_bundle_in_dir(
         .arg(out_dir)
         .arg("--browser-only")
         .output()
-        .map_err(|e| EngineError::Driver(format!("Konnte `node` nicht starten: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Failed to start `node`: {e}")))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(EngineError::Driver(format!(
-            "Deterministischer Bundle-Build fehlgeschlagen:\n{stderr}\n{stdout}"
+            "Deterministic bundle build failed:\n{stderr}\n{stdout}"
         )));
     }
 
@@ -161,16 +161,16 @@ fn run_node_verifier_with_args(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| EngineError::Driver(format!("Konnte {label} nicht starten: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Failed to start {label}: {e}")))?;
 
     let mut stdout_pipe = child
         .stdout
         .take()
-        .ok_or_else(|| EngineError::Driver(format!("Kein stdout-Pipe für {label}")))?;
+        .ok_or_else(|| EngineError::Driver(format!("No stdout pipe for {label}")))?;
     let stderr_pipe = child
         .stderr
         .take()
-        .ok_or_else(|| EngineError::Driver(format!("Kein stderr-Pipe für {label}")))?;
+        .ok_or_else(|| EngineError::Driver(format!("No stderr pipe for {label}")))?;
 
     let (stdout_res, stderr_text) = std::thread::scope(|s| {
         let out_handle = s.spawn(move || {
@@ -182,7 +182,7 @@ fn run_node_verifier_with_args(
         let mut err_lines = Vec::new();
         let reader = BufReader::new(stderr_pipe);
         for line in reader.lines().map_while(Result::ok) {
-            if let Some(json_str) = line.strip_prefix("VE_PROGRESS:") {
+            if let Some(json_str) = line.strip_prefix("AUON_PROGRESS:") {
                 if let Some(cb) = on_progress {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
                         cb(val);
@@ -199,17 +199,17 @@ fn run_node_verifier_with_args(
 
     let status = child
         .wait()
-        .map_err(|e| EngineError::Driver(format!("Warten auf {label} fehlgeschlagen: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Waiting for {label} failed: {e}")))?;
 
     if !status.success() {
         return Err(EngineError::Driver(format!(
-            "{label} Fehler:\n{stderr_text}\n{stdout_res}"
+            "{label} error:\n{stderr_text}\n{stdout_res}"
         )));
     }
 
     let report: DriverVerificationReport = serde_json::from_str(stdout_res.trim()).map_err(|e| {
         EngineError::Driver(format!(
-            "Ungültiges JSON vom {label} ({e}):\n{stdout_res}"
+            "Invalid JSON from {label} ({e}):\n{stdout_res}"
         ))
     })?;
     Ok(report)
@@ -237,7 +237,7 @@ pub fn run_headless_verification_with_progress(
     let builder = runtime_dir.join("build-bundle.mjs");
     if !builder.exists() {
         return Err(EngineError::Driver(format!(
-            "Code-UI-Driver Build-Script nicht gefunden: {}",
+            "Code-UI driver build script not found: {}",
             builder.display()
         )));
     }
@@ -249,19 +249,19 @@ pub fn run_headless_verification_with_progress(
         .arg(&cache_dir)
         .arg("--headless-only")
         .output()
-        .map_err(|e| EngineError::Driver(format!("Konnte `node` nicht starten: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Failed to start `node`: {e}")))?;
     if !build_out.status.success() {
         let stderr = String::from_utf8_lossy(&build_out.stderr);
         let stdout = String::from_utf8_lossy(&build_out.stdout);
         return Err(EngineError::Driver(format!(
-            "Deterministischer Headless-Bundle-Build fehlgeschlagen:\n{stderr}\n{stdout}"
+            "Deterministic headless bundle build failed:\n{stderr}\n{stdout}"
         )));
     }
 
     let script = runtime_dir.join("verify-headless.mjs");
     if !script.exists() {
         return Err(EngineError::Driver(format!(
-            "Headless-Verifier nicht gefunden: {}",
+            "Headless verifier not found: {}",
             script.display()
         )));
     }
@@ -306,7 +306,7 @@ pub fn run_logic_verification_with_progress(
     let script = runtime_dir.join("verify-logic.mjs");
     if !script.exists() {
         return Err(EngineError::Driver(format!(
-            "Business-Logic-Verifier nicht gefunden: {}",
+            "Business logic verifier not found: {}",
             script.display()
         )));
     }
@@ -351,7 +351,7 @@ pub fn run_story_verification_with_progress(
     let script = runtime_dir.join("verify-stories.mjs");
     if !script.exists() {
         return Err(EngineError::Driver(format!(
-            "User-Story-Verifier nicht gefunden: {}",
+            "User story verifier not found: {}",
             script.display()
         )));
     }
@@ -406,7 +406,7 @@ pub fn run_api_verification_with_options(
     let script = runtime_dir.join("verify-api.mjs");
     if !script.exists() {
         return Err(EngineError::Driver(format!(
-            "API-Route-Verifier nicht gefunden: {}",
+            "API route verifier not found: {}",
             script.display()
         )));
     }
@@ -462,18 +462,18 @@ pub fn verify_single_api_route(
     }
     let output = cmd
         .output()
-        .map_err(|e| EngineError::Driver(format!("Konnte API-Route-Verifier nicht starten: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Failed to start API route verifier: {e}")))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(EngineError::Driver(format!(
-            "API-Route-Driver Fehler:\n{stderr}\n{stdout}"
+            "API route driver error:\n{stderr}\n{stdout}"
         )));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let report: DriverVerificationReport = serde_json::from_str(stdout.trim()).map_err(|e| {
-        EngineError::Driver(format!("Ungültiges JSON vom API-Route-Driver ({e}):\n{stdout}"))
+        EngineError::Driver(format!("Invalid JSON from API route driver ({e}):\n{stdout}"))
     })?;
     Ok(report)
 }
@@ -499,18 +499,18 @@ pub fn invoke_api_route(
         .arg("--invoke")
         .arg(invoke_json)
         .output()
-        .map_err(|e| EngineError::Driver(format!("Konnte API-Handler nicht ausführen: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Failed to invoke API handler: {e}")))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(EngineError::Driver(format!(
-            "API-Handler Fehler:\n{stderr}\n{stdout}"
+            "API handler error:\n{stderr}\n{stdout}"
         )));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let val: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|e| {
-        EngineError::Driver(format!("Ungültiges JSON vom API-Handler ({e}):\n{stdout}"))
+        EngineError::Driver(format!("Invalid JSON from API handler ({e}):\n{stdout}"))
     })?;
     Ok(val)
 }
@@ -536,18 +536,18 @@ pub fn live_login_api(
         .arg("--live-login")
         .arg(login_json)
         .output()
-        .map_err(|e| EngineError::Driver(format!("Konnte Live-Login nicht starten: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Failed to start live login: {e}")))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(EngineError::Driver(format!(
-            "Live-Login Fehler:\n{stderr}\n{stdout}"
+            "Live login error:\n{stderr}\n{stdout}"
         )));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str(stdout.trim())
-        .map_err(|e| EngineError::Driver(format!("Ungültiges JSON vom Live-Login ({e}):\n{stdout}")))
+        .map_err(|e| EngineError::Driver(format!("Invalid JSON from live login ({e}):\n{stdout}")))
 }
 
 pub fn inspect_account_env_status(
@@ -617,7 +617,7 @@ pub fn run_browser_suite_filtered_with_progress(
     let script = resolve_browser_verifier_script(runtime_dir);
     if !script.exists() {
         return Err(EngineError::Driver(format!(
-            "Browser-Verifier nicht gefunden: {}",
+            "Browser verifier not found: {}",
             script.display()
         )));
     }
@@ -685,7 +685,7 @@ pub fn run_single_browser_check_streaming(
     let script = resolve_browser_verifier_script(runtime_dir);
     if !script.exists() {
         return Err(EngineError::Driver(format!(
-            "Browser-Verifier nicht gefunden: {}",
+            "Browser verifier not found: {}",
             script.display()
         )));
     }
@@ -711,16 +711,16 @@ pub fn run_single_browser_check_streaming(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| EngineError::Driver(format!("Konnte Chromium-Test nicht starten: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Failed to start Chromium test: {e}")))?;
 
     let mut stdout_pipe = child
         .stdout
         .take()
-        .ok_or_else(|| EngineError::Driver("Kein stdout-Pipe für Chromium-Runner".into()))?;
+        .ok_or_else(|| EngineError::Driver("No stdout pipe for Chromium runner".into()))?;
     let stderr_pipe = child
         .stderr
         .take()
-        .ok_or_else(|| EngineError::Driver("Kein stderr-Pipe für Chromium-Runner".into()))?;
+        .ok_or_else(|| EngineError::Driver("No stderr pipe for Chromium runner".into()))?;
 
     let (stdout_res, stderr_text) = std::thread::scope(|s| {
         let out_handle = s.spawn(move || {
@@ -732,7 +732,7 @@ pub fn run_single_browser_check_streaming(
         let mut err_lines = Vec::new();
         let reader = BufReader::new(stderr_pipe);
         for line in reader.lines().map_while(Result::ok) {
-            if let Some(json_str) = line.strip_prefix("VE_BROWSER_LIVE:") {
+            if let Some(json_str) = line.strip_prefix("AUON_BROWSER_LIVE:") {
                 if let Some(cb) = on_live {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
                         cb(val);
@@ -749,18 +749,18 @@ pub fn run_single_browser_check_streaming(
 
     let status = child
         .wait()
-        .map_err(|e| EngineError::Driver(format!("Warten auf Chromium-Test fehlgeschlagen: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Waiting for Chromium test failed: {e}")))?;
 
     if !status.success() {
         return Err(EngineError::Driver(format!(
-            "Chromium-Test Fehler:\n{stderr_text}\n{stdout_res}"
+            "Chromium test error:\n{stderr_text}\n{stdout_res}"
         )));
     }
     serde_json::from_str(stdout_res.trim())
-        .map_err(|e| EngineError::Driver(format!("Ungültiges JSON vom Browser-Runner ({e}):\n{stdout_res}")))
+        .map_err(|e| EngineError::Driver(format!("Invalid JSON from browser runner ({e}):\n{stdout_res}")))
 }
 
-/// Fragt alle registrierten modularen Browser-Adapter (Chromium, Firefox, WebKit/Safari) inkl. lokalem Installationsstatus ab.
+/// Queries all registered modular browser adapters (Chromium, Firefox, WebKit/Safari) including local installation status.
 pub fn list_available_browser_engines(runtime_dir: &Path) -> serde_json::Value {
     let script = resolve_browser_verifier_script(runtime_dir);
     if !script.exists() {

@@ -47,7 +47,7 @@ impl ParsedJsDoc {
     }
 }
 
-/// Parst einen JSDoc-Kommentarblock (`/** ... */`) inklusive eingerückter Outcome-/UI-Blöcke.
+/// Parses a JSDoc comment block (`/** ... */`) including indented outcome/UI blocks.
 pub fn parse_jsdoc(raw_comment: &str, file: &str, start_line: usize) -> ParsedJsDoc {
     let mut parsed = ParsedJsDoc::default();
     let lines = normalize_jsdoc_lines(raw_comment);
@@ -1184,7 +1184,7 @@ mod tests {
     #[test]
     fn parses_function_jsdoc_with_indented_outcomes() {
         let raw = r#"/**
- * Registriert einen Benutzer.
+ * Registers a user.
  *
  * @param email    valid email
  * @param password length >= 8
@@ -1199,7 +1199,7 @@ mod tests {
  *   network_error
  */"#;
         let parsed = parse_jsdoc(raw, "src/lib/auth.ts", 10);
-        assert_eq!(parsed.doc.as_deref(), Some("Registriert einen Benutzer."));
+        assert_eq!(parsed.doc.as_deref(), Some("Registers a user."));
         assert_eq!(parsed.param_constraints.len(), 2);
         assert_eq!(parsed.throws.len(), 2);
         let ret = parsed.returns.expect("returns parsed");
@@ -1287,10 +1287,10 @@ mod tests {
     #[test]
     fn parses_mutating_story_with_save_and_api_and_ui_cleanup() {
         let raw = r#"/**
- * @story Deck anlegen und automatisch aufräumen
+ * @story Create deck and automatically clean up
  * @feature Decks
  * @as admin
- * @step fill "deck-create-input" = "VE Test {{run_id}}"
+ * @step fill "deck-create-input" = "Auon Test {{run_id}}"
  * @step click "deck-create-submit"
  * @step expect api POST /api/decks -> 201 save deckId = response.deck.id
  * @cleanup api DELETE /api/decks/{{deckId}} -> 204

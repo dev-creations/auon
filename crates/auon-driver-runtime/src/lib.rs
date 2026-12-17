@@ -10,9 +10,9 @@ use auon_model_checker::expr::eval_invariant_on_json;
 
 #[derive(Debug, Error)]
 pub enum RuntimeVerifyError {
-    #[error("I/O-Fehler beim Lesen der Trace-Datei: {0}")]
+    #[error("I/O error while reading trace file: {0}")]
     Io(#[from] std::io::Error),
-    #[error("Ungültige JSONL-Trace-Zeile {line}: {message}")]
+    #[error("Invalid JSONL trace line {line}: {message}")]
     Parse { line: usize, message: String },
 }
 
@@ -38,7 +38,7 @@ pub struct RuntimeFinding {
     pub timestamp_ms: u64,
 }
 
-/// Automatisch extrahiertes minimales Repro-Szenario für jeden erkannten `RUNTIME_BUG` (M4).
+/// Automatically extracted minimal repro scenario for every detected `RUNTIME_BUG` (M4).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MinimalReproScenario {
     pub flow_id: String,
@@ -56,7 +56,7 @@ pub struct ReproStep {
     pub duration_ms: Option<u64>,
 }
 
-/// Parst eine JSONL-Datei (eine `RuntimeTraceEvent`-Zeile pro Event) und verifiziert alle Flows.
+/// Parses a JSONL file (one `RuntimeTraceEvent` line per event) and verifies all flows.
 pub fn verify_trace_file(
     spec: &ProjectSpec,
     trace_path: &Path,
@@ -83,9 +83,9 @@ pub fn parse_jsonl_traces(jsonl: &str) -> Result<Vec<RuntimeTraceEvent>, Runtime
     Ok(events)
 }
 
-/// Korreliert parallele Laufzeit-Traces per `flow_id`, prüft `within`-Zeitbudgets,
-/// externe `@assumes`/Outcome-Verträge (`ENVIRONMENT_DRIFT`) sowie `@always`- & `@eventually`-Invarianten
-/// (`RUNTIME_BUG` inkl. automatischem minimalen Repro-Export).
+/// Correlates parallel runtime traces by `flow_id`, checks `within` time budgets,
+/// external `@assumes`/outcome contracts (`ENVIRONMENT_DRIFT`), as well as `@always` & `@eventually` invariants
+/// (`RUNTIME_BUG` including automatic minimal repro export).
 pub fn verify_runtime_traces(
     spec: &ProjectSpec,
     events: &[RuntimeTraceEvent],
@@ -123,8 +123,8 @@ pub fn verify_runtime_traces(
                 findings.push(RuntimeFinding {
                     flow_id: flow_id.clone(),
                     blame: BlameLayer::EnvironmentDrift,
-                    code: "VE_RT_ASSUME".into(),
-                    message: format!("Externe Laufzeit-Annahme verletzt: {viol}"),
+                    code: "AUON_RT_ASSUME".into(),
+                    message: format!("External runtime assumption violated: {viol}"),
                     timestamp_ms: ev.timestamp_ms,
                 });
             }
@@ -141,9 +141,9 @@ pub fn verify_runtime_traces(
                                     findings.push(RuntimeFinding {
                                         flow_id: flow_id.clone(),
                                         blame: BlameLayer::EnvironmentDrift,
-                                        code: "VE_RT_TIMEOUT".into(),
+                                        code: "AUON_RT_TIMEOUT".into(),
                                         message: format!(
-                                            "Effekt `{eff_name}` überschritt Zeitbudget: {actual}ms > {budget}ms"
+                                            "Effect `{eff_name}` exceeded time budget: {actual}ms > {budget}ms"
                                         ),
                                         timestamp_ms: ev.timestamp_ms,
                                     });
@@ -159,9 +159,9 @@ pub fn verify_runtime_traces(
                                     findings.push(RuntimeFinding {
                                         flow_id: flow_id.clone(),
                                         blame: BlameLayer::EnvironmentDrift,
-                                        code: "VE_RT_OUTCOME".into(),
+                                        code: "AUON_RT_OUTCOME".into(),
                                         message: format!(
-                                            "Effekt `{eff_name}` lieferte undeklariertes Outcome `{out}`"
+                                            "Effect `{eff_name}` returned undeclared outcome `{out}`"
                                         ),
                                         timestamp_ms: ev.timestamp_ms,
                                     });
@@ -176,9 +176,9 @@ pub fn verify_runtime_traces(
                                 findings.push(RuntimeFinding {
                                     flow_id: flow_id.clone(),
                                     blame: BlameLayer::EnvironmentDrift,
-                                    code: "VE_RT_TIMEOUT".into(),
+                                    code: "AUON_RT_TIMEOUT".into(),
                                     message: format!(
-                                        "HTTP-Effekt `{eff_name}` überschritt Zeitbudget: {actual}ms > {budget}ms"
+                                        "HTTP effect `{eff_name}` exceeded time budget: {actual}ms > {budget}ms"
                                     ),
                                     timestamp_ms: ev.timestamp_ms,
                                 });
@@ -214,9 +214,9 @@ pub fn verify_runtime_traces(
                             findings.push(RuntimeFinding {
                                 flow_id: flow_id.clone(),
                                 blame,
-                                code: "VE_RT_ALWAYS".into(),
+                                code: "AUON_RT_ALWAYS".into(),
                                 message: format!(
-                                    "@always-Invariante `{}` verletzt bei t={}ms (State: {:?})",
+                                    "@always invariant `{}` violated at t={}ms (state: {:?})",
                                     inv.expression, snap.timestamp_ms, snap.state
                                 ),
                                 timestamp_ms: snap.timestamp_ms,
@@ -256,9 +256,9 @@ pub fn verify_runtime_traces(
                                     findings.push(RuntimeFinding {
                                         flow_id: flow_id.clone(),
                                         blame,
-                                        code: "VE_RT_EVENTUALLY".into(),
+                                        code: "AUON_RT_EVENTUALLY".into(),
                                         message: format!(
-                                            "@eventually-Invariante `{}` nicht innerhalb {}ms ab t={}ms erfüllt",
+                                            "@eventually invariant `{}` not satisfied within {}ms from t={}ms",
                                             inv.expression, budget, t_start
                                         ),
                                         timestamp_ms: t_start,

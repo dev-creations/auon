@@ -26,13 +26,13 @@ use auon_model_checker::ModelCheckReport;
 pub enum EngineError {
     #[error(transparent)]
     Analyze(#[from] AnalyzeError),
-    #[error("I/O-Fehler: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("JSON-Fehler: {0}")]
+    #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("Driver-Fehler: {0}")]
+    #[error("Driver error: {0}")]
     Driver(String),
-    #[error("Server-Fehler: {0}")]
+    #[error("Server error: {0}")]
     Server(String),
 }
 
@@ -57,13 +57,13 @@ pub struct RunOptions {
     pub driver: DriverSelection,
     pub base_url: Option<String>,
     pub external_driver_cmd: Option<String>,
-    /// Optional Engine-Plugin-Filter: `None` / `"all"` | `"auon-core"` | `"http-api"` | `"browser"`
+    /// Optional engine plugin filter: `None` / `"all"` | `"auon-core"` | `"http-api"` | `"browser"`
     pub engine_filter: Option<String>,
-    /// Optional vor-authentifizierte Live-Sessions (JSON-Map `account_id -> { headers }`) für `http-api` Live-HTTP
+    /// Optional pre-authenticated live sessions (JSON map `account_id -> { headers }`) for `http-api` live HTTP
     pub live_sessions_json: Option<String>,
-    /// Optional gezielter Browser-Routen-Filter (Route-Pattern oder `file_path`), z. B. für Watch-Mode / „Nur Fehler“
+    /// Optional targeted browser route filter (route pattern or `file_path`), e.g. for watch mode / "Failures only"
     pub only_browser_routes: Vec<String>,
-    /// Optional gezielter Browser-Story-ID-Filter, z. B. für Watch-Mode / „Nur Fehler“
+    /// Optional targeted browser story ID filter, e.g. for watch mode / "Failures only"
     pub only_browser_story_ids: Vec<String>,
 }
 
@@ -141,9 +141,9 @@ pub fn analyze_and_check_with_options(
         if enforce_snapshot && !diff.identical {
             for ch in &diff.changes {
                 model_report.diagnostics.push(
-                    Diagnostic::error("VE_SNAP", BlameLayer::SnapshotDrift, ch.detail.clone())
+                    Diagnostic::error("AUON_SNAP", BlameLayer::SnapshotDrift, ch.detail.clone())
                         .with_hint(
-                            "Prüfe die Vertragsänderung fachlich und führe `auon snapshot --update` aus",
+                            "Review the contract change and run `auon snapshot --update`",
                         ),
                 );
             }
@@ -153,11 +153,11 @@ pub fn analyze_and_check_with_options(
         if enforce_snapshot {
             model_report.diagnostics.push(
                 Diagnostic::warning(
-                    "VE_SNAP_MISSING",
+                    "AUON_SNAP_MISSING",
                     BlameLayer::SnapshotDrift,
-                    "Noch kein Contract-Snapshot (`auon.snapshot.json`) vorhanden",
+                    "No contract snapshot (`auon.snapshot.json`) exists yet",
                 )
-                .with_hint("Erzeuge einen initialen Snapshot mit `auon snapshot <dir> --update`"),
+                .with_hint("Generate an initial snapshot with `auon snapshot <dir> --update`"),
             );
         }
         None
@@ -357,7 +357,7 @@ pub(crate) fn split_command_line(cmd: &str) -> Vec<String> {
     parts
 }
 
-/// Strikte Blame-Priorität (M1–M4):
+/// Strict blame priority (M1–M4):
 /// `SPEC_DEFECT` -> `SNAPSHOT_DRIFT` -> `UI_STATIC_DEFECT` -> `UI_RUNTIME_DEFECT` -> `BACKEND_DEFECT` -> `BROWSER_DEFECT` -> `RUNTIME_BUG`.
 fn compute_primary_blame(
     model_report: &ModelCheckReport,

@@ -98,7 +98,7 @@ pub(super) fn serve_file(request: tiny_http::Request, path: &PathBuf, content_ty
         }
         Err(_) => {
             let _ = request.respond(
-                Response::from_string(format!("Datei nicht gefunden: {}", path.display()))
+                Response::from_string(format!("File not found: {}", path.display()))
                     .with_status_code(StatusCode(404)),
             );
         }

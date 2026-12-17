@@ -11,14 +11,14 @@ use auon_ir::{EnvVarSpec, ProjectSpec, SkippedFile};
 
 #[derive(Debug, Error)]
 pub enum AnalyzeError {
-    #[error("Projektpfad nicht gefunden: {0}")]
+    #[error("Project path not found: {0}")]
     MissingPath(String),
-    #[error("I/O-Fehler beim Lesen von {path}: {source}")]
+    #[error("I/O error while reading {path}: {source}")]
     Io {
         path: String,
         source: std::io::Error,
     },
-    #[error("Parse-Fehler in {file}: {message}")]
+    #[error("Parse error in {file}: {message}")]
     Parse { file: String, message: String },
 }
 
@@ -130,7 +130,7 @@ pub fn analyze_project_with_runtime(
             Err(e) => {
                 spec.skipped_files.push(SkippedFile {
                     file: rel,
-                    reason: format!("I/O-Fehler: {e}"),
+                    reason: format!("I/O error: {e}"),
                 });
                 continue;
             }
@@ -370,7 +370,7 @@ fn is_skipped_ts_file(rel: &str) -> bool {
         || rel.ends_with(".test.tsx")
         || rel.ends_with(".spec.ts")
         || rel.ends_with(".spec.tsx")
-        || (rel.ends_with(".stories.ts") && !rel.ends_with("ve.stories.ts"))
+        || (rel.ends_with(".stories.ts") && !rel.ends_with("auon.stories.ts"))
         || rel.ends_with(".stories.tsx")
         || rel.contains("/generated/")
 }

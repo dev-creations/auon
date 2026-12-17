@@ -1,8 +1,8 @@
 use serde_json::{Map, Value as JsonValue};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Entscheidbare Ausdrucks-AST für den reinen Rust Model-Checker (P4)
-/// und den Runtime-Trace-Verifier (M4).
+/// Decidable expression AST for the pure-Rust Model Checker (P4)
+/// and the Runtime Trace Verifier (M4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
     Bool(bool),
@@ -61,13 +61,13 @@ pub fn parse_expr(input: &str) -> Result<Expr, String> {
     let cleaned = strip_temporal_keywords(input);
     let tokens = tokenize(&cleaned)?;
     if tokens.is_empty() {
-        return Err("Leerer Ausdruck".to_string());
+        return Err("Empty expression".to_string());
     }
     let mut parser = ExprParser { tokens, pos: 0 };
     let expr = parser.parse_iff()?;
     if parser.pos < parser.tokens.len() {
         return Err(format!(
-            "Unerwartetes Token nach Ausdruck: {:?}",
+            "Unexpected token after expression: {:?}",
             parser.tokens[parser.pos]
         ));
     }
@@ -112,7 +112,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
                 i += 1;
             }
             if i >= chars.len() {
-                return Err("Nicht geschlossener String im Ausdruck".to_string());
+                return Err("Unterminated string in expression".to_string());
             }
             i += 1;
             tokens.push(Token::Str(s));
@@ -202,7 +202,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
             let raw: String = chars[start..i].iter().collect();
             let n = raw
                 .parse::<i64>()
-                .map_err(|_| format!("Ungültige Zahl `{raw}`"))?;
+                .map_err(|_| format!("Invalid number `{raw}`"))?;
             tokens.push(Token::Num(n));
             continue;
         }
@@ -217,7 +217,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token::Ident(ident));
             continue;
         }
-        return Err(format!("Unerwartetes Zeichen `{ch}` im Ausdruck"));
+        return Err(format!("Unexpected character `{ch}` in expression"));
     }
     Ok(tokens)
 }
@@ -317,7 +317,7 @@ impl ExprParser {
             Some(Token::LParen) => {
                 let inner = self.parse_iff()?;
                 if !matches!(self.next(), Some(Token::RParen)) {
-                    return Err("Fehlende schließende Klammer `)`".to_string());
+                    return Err("Missing closing parenthesis `)`".to_string());
                 }
                 Ok(inner)
             }
@@ -353,7 +353,7 @@ impl ExprParser {
                     _ => Ok(Expr::Var(id)),
                 }
             }
-            other => Err(format!("Unerwartetes Atom im Ausdruck: {other:?}")),
+            other => Err(format!("Unexpected atom in expression: {other:?}")),
         }
     }
 }
@@ -420,7 +420,7 @@ fn as_bool(v: &Val) -> bool {
     }
 }
 
-/// Hilfsfunktion für `ve-driver-runtime` (M4): wertet eine Invariante direkt auf einem JSON-State aus.
+/// Helper for `auon-driver-runtime` (M4): evaluates an invariant directly against a JSON state.
 pub fn eval_invariant_on_json(expr_str: &str, state: &Map<String, JsonValue>) -> Option<bool> {
     let expr = parse_expr(expr_str).ok()?;
     let mut env = BTreeMap::new();
@@ -444,8 +444,8 @@ pub fn eval_invariant_on_json(expr_str: &str, state: &Map<String, JsonValue>) ->
     eval_expr(&expr, &env).map(|v| as_bool(&v))
 }
 
-/// Sammelt alle Variablen, opaken Prädikate und Vergleichsliterale aus einem Ausdruck,
-/// um eine kompakte endliche Domain für garantiert terminierendes Model-Checking zu bauen.
+/// Collects all variables, opaque predicates, and comparison literals from expressions
+/// to build a compact finite domain for guaranteed-terminating model checking.
 pub fn collect_domains(
     exprs: &[Expr],
     field_types: &BTreeMap<String, String>,
@@ -575,8 +575,8 @@ fn gather(
     }
 }
 
-/// Prüft exakt (mit festem Budget von max. 16.384 Zuständen), ob mindestens eine Belegung
-/// alle gegebenen Ausdrücke (inkl. optional erzwungener Fix-Belegungen) gleichzeitig erfüllt.
+/// Checks exactly (with a fixed budget of at most 16,384 states) whether at least one assignment
+/// satisfies all given expressions simultaneously (including optionally forced fixed assignments).
 pub fn is_satisfiable(
     exprs: &[Expr],
     domains: &BTreeMap<String, Vec<Val>>,
@@ -604,7 +604,7 @@ pub fn is_satisfiable(
         steps: &mut usize,
     ) -> bool {
         if *steps >= MAX_STEPS {
-            // Budget erschöpft -> konservativ als erfüllbar betrachten (keine False Positives!)
+            // Budget exhausted -> conservatively treat as satisfiable (avoid false positives!)
             return true;
         }
         if idx == keys.len() {

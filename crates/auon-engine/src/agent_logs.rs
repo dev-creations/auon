@@ -97,8 +97,8 @@ fn repro_cmd_for_result(engine: &str, r: &BranchExecutionResult) -> Option<Strin
     None
 }
 
-/// Schreibt kompakte, KI-freundliche Logs (`last-run.json`, `failures.md`, `events.jsonl`)
-/// in den per `auon.config.json -> storage` konfigurierten Pfad (Standard: `.auon/logs/`, gitignored).
+/// Writes compact, AI-friendly logs (`last-run.json`, `failures.md`, `events.jsonl`)
+/// to the path configured via `auon.config.json -> storage` (default: `.auon/logs/`, gitignored).
 pub fn write_run_logs(
     project_root: &Path,
     state: &FullCheckResult,
@@ -227,7 +227,7 @@ pub fn write_run_logs(
     );
     let _ = writeln!(
         md,
-        "- **Checks:** {}/{} bestanden ({} Fehler) · **Dauer:** {:.1}s · **Trigger:** `{}`",
+        "- **Checks:** {}/{} passed ({} failed) · **Duration:** {:.1}s · **Trigger:** `{}`",
         log_obj.passed_checks,
         log_obj.total_checks,
         log_obj.failed_checks,
@@ -237,7 +237,7 @@ pub fn write_run_logs(
     if let Some(rt) = &log_obj.runtime {
         let _ = writeln!(
             md,
-            "- **Runtime:** {rt} · **Browser:** `{}`",
+            "- **Runtime:** {rt} · **Browsers:** `{}`",
             log_obj.browsers.join(", ")
         );
     }
@@ -247,9 +247,9 @@ pub fn write_run_logs(
     md.push('\n');
 
     if failures.is_empty() {
-        md.push_str("Keine Fehler im letzten Lauf.\n");
+        md.push_str("No failures in the last run.\n");
     } else {
-        let _ = writeln!(md, "## Fehler ({})\n", failures.len());
+        let _ = writeln!(md, "## Failures ({})\n", failures.len());
         for (idx, f) in failures.iter().enumerate() {
             let _ = writeln!(
                 md,
@@ -260,7 +260,7 @@ pub fn write_run_logs(
                 f.engine
             );
             if !f.route.is_empty() {
-                let _ = writeln!(md, "- **Ziel/Datei:** `{}`", f.route);
+                let _ = writeln!(md, "- **Target/File:** `{}`", f.route);
             }
             for fc in &f.failed_checks {
                 let _ = writeln!(md, "- **Check:** {fc}");

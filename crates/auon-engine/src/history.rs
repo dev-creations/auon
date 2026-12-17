@@ -26,8 +26,8 @@ pub fn project_history_db_path(project_root: &Path, storage: &StorageConfig) -> 
     project_storage_dir(project_root, storage).join("history.sqlite")
 }
 
-/// Legt das konfigurierte Auon-Verzeichnis (Standard: `.auon/`) samt `.gitignore` (`*`) an,
-/// damit lokale SQLite-Run-Daten & KI-Logs niemals versehentlich ins Git-Repository committed werden.
+/// Creates the configured Auon directory (default: `.auon/`) along with `.gitignore` (`*`),
+/// so local SQLite run data & AI logs are never accidentally committed to the Git repository.
 pub fn ensure_storage_dir_gitignored(
     project_root: &Path,
     storage: &StorageConfig,
@@ -38,7 +38,7 @@ pub fn ensure_storage_dir_gitignored(
     if storage.auto_gitignore && !gi.exists() {
         std::fs::write(
             &gi,
-            "# Lokale Auon Run-Historie (SQLite) & KI-Logs — nicht committen!\n*\n",
+            "# Local Auon run history (SQLite) & AI logs — do not commit!\n*\n",
         )?;
     }
     Ok(gi.exists())
@@ -73,8 +73,8 @@ fn classify_branch_status(r: &BranchExecutionResult) -> &'static str {
     let has_warn = r.outcome.contains('⚠')
         || r.checks.iter().any(|c| {
             c.label.starts_with('⚠')
-                || c.label.starts_with("Runtime-Warnung")
-                || c.label.starts_with("Keine Test-Entität")
+                || c.label.starts_with("Runtime warning")
+                || c.label.starts_with("No test entity")
         });
     if has_warn {
         "warn"
@@ -175,7 +175,7 @@ impl HistoryStore {
         let gitignored = ensure_storage_dir_gitignored(project_root, storage)?;
         let db_path = project_history_db_path(project_root, storage);
         let conn = Connection::open(&db_path)
-            .map_err(|e| EngineError::Driver(format!("Konnte SQLite {} nicht öffnen: {e}", db_path.display())))?;
+            .map_err(|e| EngineError::Driver(format!("Failed to open SQLite {}: {e}", db_path.display())))?;
         let _ = conn.busy_timeout(Duration::from_secs(5));
         conn.execute_batch(
             r#"
@@ -227,7 +227,7 @@ impl HistoryStore {
             );
             "#,
         )
-        .map_err(|e| EngineError::Driver(format!("SQLite Schema-Init fehlgeschlagen: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("SQLite schema init failed: {e}")))?;
 
         Ok(Self {
             project_root: project_root.to_path_buf(),
@@ -297,7 +297,7 @@ impl HistoryStore {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn
             .transaction()
-            .map_err(|e| EngineError::Driver(format!("SQLite TX-Start fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite transaction start failed: {e}")))?;
 
         tx.execute(
             r#"
@@ -329,7 +329,7 @@ impl HistoryStore {
                 coverage_json,
             ],
         )
-        .map_err(|e| EngineError::Driver(format!("SQLite INSERT runs fehlgeschlagen: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("SQLite INSERT runs failed: {e}")))?;
 
         let run_id = tx.last_insert_rowid();
         {
@@ -341,7 +341,7 @@ impl HistoryStore {
                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                     "#,
                 )
-                .map_err(|e| EngineError::Driver(format!("SQLite prepare outcomes fehlgeschlagen: {e}")))?;
+                .map_err(|e| EngineError::Driver(format!("SQLite prepare outcomes failed: {e}")))?;
 
             for (eng, item) in &outcomes {
                 let status = classify_branch_status(item);
@@ -372,7 +372,7 @@ impl HistoryStore {
         );
 
         tx.commit()
-            .map_err(|e| EngineError::Driver(format!("SQLite Commit fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite commit failed: {e}")))?;
 
         Ok(RunSummary {
             id: run_id,
@@ -398,7 +398,7 @@ impl HistoryStore {
         result_json: &serde_json::Value,
     ) -> Result<(), EngineError> {
         let serialized = serde_json::to_string(result_json)
-            .map_err(|e| EngineError::Driver(format!("JSON-Fehler bei single_run: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("JSON error in single_run: {e}")))?;
         let conn = self.conn.lock().unwrap();
         conn.execute(
             r#"
@@ -412,7 +412,7 @@ impl HistoryStore {
             "#,
             params![target_key, kind, now_epoch_ms(), status, serialized],
         )
-        .map_err(|e| EngineError::Driver(format!("SQLite single_run speichern fehlgeschlagen: {e}")))?;
+        .map_err(|e| EngineError::Driver(format!("Failed to save SQLite single_run: {e}")))?;
         Ok(())
     }
 
@@ -430,16 +430,16 @@ impl HistoryStore {
                 LIMIT 12
                 "#,
             )
-            .map_err(|e| EngineError::Driver(format!("SQLite load_latest_reports fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite load_latest_reports failed: {e}")))?;
 
         let mut rows = stmt
             .query([])
-            .map_err(|e| EngineError::Driver(format!("SQLite Query fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite query failed: {e}")))?;
 
         let mut out: Option<PersistedLatestReports> = None;
         while let Some(row) = rows
             .next()
-            .map_err(|e| EngineError::Driver(format!("SQLite Row-Fehler: {e}")))?
+            .map_err(|e| EngineError::Driver(format!("SQLite row error: {e}")))?
         {
             let run_id: i64 = row.get(0).unwrap_or(0);
             let created_at_ms: i64 = row.get(1).unwrap_or(0);
@@ -491,14 +491,14 @@ impl HistoryStore {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
             .prepare("SELECT target_key, result_json FROM single_runs ORDER BY updated_at_ms DESC LIMIT 200")
-            .map_err(|e| EngineError::Driver(format!("SQLite single_runs Abfrage fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite single_runs query failed: {e}")))?;
         let mut rows = stmt
             .query([])
-            .map_err(|e| EngineError::Driver(format!("SQLite Query fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite query failed: {e}")))?;
         let mut map = serde_json::Map::new();
         while let Some(row) = rows
             .next()
-            .map_err(|e| EngineError::Driver(format!("SQLite Row-Fehler: {e}")))?
+            .map_err(|e| EngineError::Driver(format!("SQLite row error: {e}")))?
         {
             let key: String = row.get(0).unwrap_or_default();
             let raw: String = row.get(1).unwrap_or_default();
@@ -530,7 +530,7 @@ impl HistoryStore {
                 LIMIT ?1
                 "#,
             )
-            .map_err(|e| EngineError::Driver(format!("SQLite list_runs fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite list_runs failed: {e}")))?;
 
         let runs: Vec<RunSummary> = stmt
             .query_map(params![limit as i64], |row| {
@@ -549,7 +549,7 @@ impl HistoryStore {
                     git_commit: row.get(11)?,
                 })
             })
-            .map_err(|e| EngineError::Driver(format!("SQLite query_map fehlgeschlagen: {e}")))?
+            .map_err(|e| EngineError::Driver(format!("SQLite query_map failed: {e}")))?
             .filter_map(Result::ok)
             .collect();
 
@@ -691,7 +691,7 @@ impl HistoryStore {
                 },
             )
             .optional()
-            .map_err(|e| EngineError::Driver(format!("SQLite load_run_by_id fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite load_run_by_id failed: {e}")))?;
 
         Ok(row_opt)
     }
@@ -699,7 +699,7 @@ impl HistoryStore {
     pub fn clear_all(&self) -> Result<(), EngineError> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch("DELETE FROM check_outcomes; DELETE FROM runs; DELETE FROM single_runs;")
-            .map_err(|e| EngineError::Driver(format!("SQLite clear fehlgeschlagen: {e}")))?;
+            .map_err(|e| EngineError::Driver(format!("SQLite clear failed: {e}")))?;
         Ok(())
     }
 }
@@ -755,12 +755,12 @@ mod tests {
             scenario_id: id.to_string(),
             flow_id: String::new(),
             component: comp.to_string(),
-            outcome: if warn { "Chromium (guest · ⚠ Next.js-Warnung)".into() } else { "Chromium (guest)".into() },
+            outcome: if warn { "Chromium (guest · ⚠ Next.js warning)".into() } else { "Chromium (guest)".into() },
             passed,
             blame: if passed { None } else { Some(auon_ir::BlameLayer::BrowserDefect) },
             duration_ms: 420,
             checks: vec![OracleCheck {
-                label: if warn { "Runtime-Warnung (Next.js)".into() } else { "HTTP 200".into() },
+                label: if warn { "Runtime warning (Next.js)".into() } else { "HTTP 200".into() },
                 passed,
                 detail: if passed { "OK".into() } else { "HTTP 500".into() },
             }],
@@ -774,7 +774,7 @@ mod tests {
 
     #[test]
     fn sqlite_history_creates_gitignore_persists_runs_and_detects_regressions_and_flakiness() {
-        let tmp = std::env::temp_dir().join(format!("ve_hist_test_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("auon_hist_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
 

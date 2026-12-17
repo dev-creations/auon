@@ -11,10 +11,10 @@ use auon_ir::{
 
 use super::{RuntimeOptions, RuntimePlugin, WatchImpact};
 
-/// Modulares Runtime-Plugin für moderne Python-Web-Backends (FastAPI & Django).
-/// - Auto-Erkennung via `pyproject.toml`, `requirements.txt`, `manage.py`, `Pipfile`
-/// - Extrahiert FastAPI-Endpunkte (`@app.get(...)`, `@router.post(...)`, `APIRouter(prefix=...)`)
-/// - Extrahiert Django-Routen (`path("...", ...)`, `re_path(...)` in `urls.py`)
+/// Modular runtime plugin for modern Python web backends (FastAPI & Django).
+/// - Auto-detection via `pyproject.toml`, `requirements.txt`, `manage.py`, `Pipfile`
+/// - Extracts FastAPI endpoints (`@app.get(...)`, `@router.post(...)`, `APIRouter(prefix=...)`)
+/// - Extracts Django routes (`path("...", ...)`, `re_path(...)` in `urls.py`)
 pub struct PythonRuntimePlugin;
 
 impl PythonRuntimePlugin {
@@ -65,24 +65,24 @@ impl PythonRuntimePlugin {
         vec![
             RuntimeModuleInfo {
                 id: "python.fastapi_routes".to_string(),
-                name: "FastAPI Route & Param Extraktor".to_string(),
-                description: "Erkennt @app.* / @router.* Decorators, APIRouter(prefix=...) und {param}-Pfade"
+                name: "FastAPI Route & Param Extractor".to_string(),
+                description: "Detects @app.* / @router.* decorators, APIRouter(prefix=...), and {param} paths"
                     .to_string(),
                 enabled: has_fastapi || !has_django,
                 stats: None,
             },
             RuntimeModuleInfo {
                 id: "python.django_urls".to_string(),
-                name: "Django URLconf Extraktor".to_string(),
-                description: "Erkennt path(...) und re_path(...) Definitionen aus urls.py-Dateien"
+                name: "Django URLconf Extractor".to_string(),
+                description: "Detects path(...) and re_path(...) definitions from urls.py files"
                     .to_string(),
                 enabled: has_django || !has_fastapi,
                 stats: None,
             },
             RuntimeModuleInfo {
                 id: "python.auth_guards".to_string(),
-                name: "Python Auth-Guard Erkennung".to_string(),
-                description: "Erkennt Depends(...auth/user...), OAuth2PasswordBearer, @login_required & IsAuthenticated"
+                name: "Python Auth Guard Detection".to_string(),
+                description: "Detects Depends(...auth/user...), OAuth2PasswordBearer, @login_required & IsAuthenticated"
                     .to_string(),
                 enabled: true,
                 stats: None,
@@ -108,7 +108,7 @@ impl PythonRuntimePlugin {
             ],
             extensions: vec![".py".to_string(), ".toml".to_string(), ".html".to_string()],
             strategy_description:
-                "Überwacht Python-Module (*.py) & pyproject.toml und triggert gezielt HTTP / API oder Browser E2E."
+                "Watches Python modules (*.py) & pyproject.toml and targets HTTP / API or Browser E2E."
                     .to_string(),
         }
     }
@@ -150,7 +150,7 @@ impl RuntimePlugin for PythonRuntimePlugin {
             id: self.id().to_string(),
             name: self.name().to_string(),
             version: None,
-            signals: vec!["Manuell aktiviert (auon.config.json)".to_string()],
+            signals: vec!["Manually enabled (auon.config.json)".to_string()],
             modules: self.build_modules(true, true),
             watch: Some(Self::build_watch_config()),
             warning_rules: Vec::new(),
@@ -309,14 +309,14 @@ impl RuntimePlugin for PythonRuntimePlugin {
         for m in &mut info.modules {
             match m.id.as_str() {
                 "python.fastapi_routes" => {
-                    m.stats = Some(format!("{} API-Routen erkannt", spec.api_routes.len()));
+                    m.stats = Some(format!("{} API routes detected", spec.api_routes.len()));
                 }
                 "python.django_urls" => {
-                    m.stats = Some(format!("{} Pages erkannt", spec.pages.len()));
+                    m.stats = Some(format!("{} pages detected", spec.pages.len()));
                 }
                 "python.auth_guards" => {
                     let authed = spec.api_routes.iter().filter(|a| a.requires_auth).count();
-                    m.stats = Some(format!("{authed} Auth-geschützte Routen"));
+                    m.stats = Some(format!("{authed} auth-protected routes"));
                 }
                 _ => {}
             }
@@ -330,13 +330,13 @@ impl RuntimePlugin for PythonRuntimePlugin {
                 return Some(WatchImpact {
                     rule: "Python Route / Template".to_string(),
                     engine_filter: "browser".to_string(),
-                    reason: "Python-URL/Template geändert → Browser- & API-Checks prüfen".to_string(),
+                    reason: "Python URL/template changed → run browser & API checks".to_string(),
                 });
             }
             return Some(WatchImpact {
-                rule: "Python Backend-Modul".to_string(),
+                rule: "Python Backend Module".to_string(),
                 engine_filter: "http-api".to_string(),
-                reason: "Python-Endpunkt/-Logik geändert → HTTP / API Engine prüfen".to_string(),
+                reason: "Python endpoint/logic changed → verify HTTP / API engine".to_string(),
             });
         }
         None

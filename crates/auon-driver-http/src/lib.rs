@@ -13,9 +13,9 @@ use auon_ir::{BlameLayer, HttpCaseSpec, HttpContract, ProjectSpec};
 
 #[derive(Debug, Error)]
 pub enum HttpDriverError {
-    #[error("Ungültige Basis-URL `{0}`")]
+    #[error("Invalid base URL `{0}`")]
     InvalidUrl(String),
-    #[error("HTTP-Verbindungsfehler zu {url}: {detail}")]
+    #[error("HTTP connection error to {url}: {detail}")]
     Connection { url: String, detail: String },
 }
 
@@ -27,8 +27,8 @@ pub struct HttpResponseData {
     pub duration_ms: u64,
 }
 
-/// Führt alle `@http`-Contracts aus `spec` gegen eine laufende Ziel-URL (`--base-url`) aus.
-/// Meldet bei Verletzungen eindeutig `BlameLayer::BackendDefect`.
+/// Executes all `@http` contracts from `spec` against a running target URL (`--base-url`).
+/// Clearly reports violations as `BlameLayer::BackendDefect`.
 pub fn verify_http_contracts(
     spec: &ProjectSpec,
     base_url: &str,
@@ -134,10 +134,10 @@ fn run_http_case(
                 label: format!("status {}", case.expected_status),
                 passed: status_ok,
                 detail: if status_ok {
-                    format!("HTTP-Status {} wie erwartet", resp.status)
+                    format!("HTTP status {} as expected", resp.status)
                 } else {
                     format!(
-                        "Erwartet Status {}, erhalten {} (Body: {})",
+                        "Expected status {}, received {} (body: {})",
                         case.expected_status,
                         resp.status,
                         truncate(&resp.body, 160)
@@ -150,7 +150,7 @@ fn run_http_case(
                 checks.push(OracleCheck {
                     label: format!("within {budget}ms"),
                     passed: lat_ok,
-                    detail: format!("Antwortzeit {}ms (Budget: {budget}ms)", resp.duration_ms),
+                    detail: format!("Response time {}ms (budget: {budget}ms)", resp.duration_ms),
                 });
             }
 
@@ -160,10 +160,10 @@ fn run_http_case(
                     label: format!("contains \"{needle}\""),
                     passed: ok,
                     detail: if ok {
-                        format!("Response-Body enthält \"{needle}\"")
+                        format!("Response body contains \"{needle}\"")
                     } else {
                         format!(
-                            "Response-Body enthält \"{needle}\" nicht (Body: {})",
+                            "Response body does not contain \"{needle}\" (body: {})",
                             truncate(&resp.body, 160)
                         )
                     },
@@ -179,10 +179,10 @@ fn run_http_case(
                                 label: format!("json field `{field_path}`"),
                                 passed: found,
                                 detail: if found {
-                                    format!("JSON-Feld `{field_path}` vorhanden")
+                                    format!("JSON field `{field_path}` present")
                                 } else {
                                     format!(
-                                        "JSON-Feld `{field_path}` fehlt in Antwort ({})",
+                                        "JSON field `{field_path}` missing in response ({})",
                                         truncate(&resp.body, 160)
                                     )
                                 },
@@ -193,7 +193,7 @@ fn run_http_case(
                         checks.push(OracleCheck {
                             label: "valid_json".into(),
                             passed: false,
-                            detail: format!("Antwort ist kein gültiges JSON: {e}"),
+                            detail: format!("Response is not valid JSON: {e}"),
                         });
                     }
                 }
@@ -259,8 +259,8 @@ fn encode_request_body(case: &HttpCaseSpec) -> (Option<String>, Option<Vec<u8>>)
     }
 }
 
-/// Konvertiert kompakte JSDoc-Objektliterale wie `{ email: "ada@example.com", locale: "en" }`
-/// tolerant in gültiges JSON.
+/// Tolerantly converts compact JSDoc object literals like `{ email: "ada@example.com", locale: "en" }`
+/// into valid JSON.
 pub fn relax_js_object_to_json(input: &str) -> String {
     if serde_json::from_str::<Value>(input).is_ok() {
         return input.to_string();
@@ -347,8 +347,8 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-/// Führt eine echte HTTP/1.1-Anfrage nativ in Rust (`TcpStream`) für `http://` aus
-/// und weicht für `https://` sauber auf `curl.exe` / `curl` aus.
+/// Executes a real HTTP/1.1 request natively in Rust (`TcpStream`) for `http://`
+/// and cleanly falls back to `curl.exe` / `curl` for `https://`.
 pub fn execute_http_request(
     method: &str,
     url: &str,
@@ -383,7 +383,7 @@ pub fn execute_http_request(
 
     let body_slice = body.unwrap_or(&[]);
     let mut req = format!(
-        "{method} {path_and_query} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\nUser-Agent: ve-driver-http/0.1\r\n"
+        "{method} {path_and_query} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\nUser-Agent: auon-driver-http/0.1\r\n"
     );
     if let Some(ct) = content_type {
         req.push_str(&format!("Content-Type: {ct}\r\n"));
@@ -414,7 +414,7 @@ pub fn execute_http_request(
 
     parse_http_response(&raw_resp, duration_ms).ok_or_else(|| HttpDriverError::Connection {
         url: url.to_string(),
-        detail: "Ungültige HTTP-Antwort vom Server".to_string(),
+        detail: "Invalid HTTP response from server".to_string(),
     })
 }
 
@@ -502,7 +502,7 @@ fn execute_https_via_curl(
         "--max-time",
         &((timeout_ms / 1000).max(1)).to_string(),
         "-w",
-        "\n__VE_STATUS__:%{http_code}",
+        "\n__AUON_STATUS__:%{http_code}",
     ]);
     if let Some(ct) = content_type {
         cmd.args(["-H", &format!("Content-Type: {ct}")]);
@@ -514,12 +514,12 @@ fn execute_https_via_curl(
 
     let out = cmd.output().map_err(|e| HttpDriverError::Connection {
         url: url.to_string(),
-        detail: format!("curl-Fehler: {e}"),
+        detail: format!("curl error: {e}"),
     })?;
     let duration_ms = started.elapsed().as_millis() as u64;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let (body_part, status_part) = stdout
-        .rsplit_once("\n__VE_STATUS__:")
+        .rsplit_once("\n__AUON_STATUS__:")
         .ok_or_else(|| HttpDriverError::Connection {
             url: url.to_string(),
             detail: String::from_utf8_lossy(&out.stderr).to_string(),

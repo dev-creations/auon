@@ -11,7 +11,7 @@ use auon_ir::{
     RuntimeWatchConfig,
 };
 
-/// Klassifiziert eine geänderte Datei abhängig von der erkannten Runtime in die betroffene Prüf-Engine.
+/// Classifies a changed file into the affected verification engine based on the detected runtime.
 #[derive(Debug, Clone)]
 pub struct WatchImpact {
     pub rule: String,
@@ -19,7 +19,7 @@ pub struct WatchImpact {
     pub reason: String,
 }
 
-/// Konfigurierbare Optionen für das aktive Runtime-Plugin (aus `auon.config.json`).
+/// Configurable options for the active runtime plugin (from `auon.config.json`).
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeOptions {
     pub adapter: String,
@@ -39,7 +39,7 @@ impl RuntimeOptions {
     }
 }
 
-/// Modulare Schnittstelle für Framework-/Runtime-Plugins (Next.js, Python FastAPI/Django, PHP Laravel, Generic TS).
+/// Modular interface for framework/runtime plugins (Next.js, Python FastAPI/Django, PHP Laravel, Generic TS).
 pub trait RuntimePlugin: Send + Sync {
     fn id(&self) -> &'static str;
     fn name(&self) -> &'static str;
@@ -52,16 +52,16 @@ pub trait RuntimePlugin: Send + Sync {
         program: &Program<'_>,
         opts: &RuntimeOptions,
     ) -> Vec<ApiMethodSchema>;
-    /// Optionaler projektspezifischer Discovery-Hook (z. B. für nicht-TS-Runtimes wie Python oder Laravel).
+    /// Optional project-specific discovery hook (e.g. for non-TS runtimes like Python or Laravel).
     fn discover_project(&self, _root: &Path, _spec: &mut ProjectSpec, _opts: &RuntimeOptions) {}
     fn enrich_stats(&self, info: &mut RuntimeInfo, spec: &ProjectSpec, opts: &RuntimeOptions);
-    /// Optionale runtime-spezifische Klassifikation einer geänderten Datei im Watch-Mode.
+    /// Optional runtime-specific classification of a changed file in watch mode.
     fn classify_watch_change(&self, _rel_path: &str) -> Option<WatchImpact> {
         None
     }
 }
 
-/// Zentrale Registry aller eingebauten Runtime-Plugins in Auto-Detection-Priorität.
+/// Central registry of all built-in runtime plugins in auto-detection priority order.
 pub fn all_runtime_plugins() -> Vec<Box<dyn RuntimePlugin>> {
     vec![
         Box::new(nextjs::NextJsRuntimePlugin),
@@ -81,9 +81,9 @@ pub fn classify_watch_change(runtime_id: &str, rel_path: &str) -> WatchImpact {
         || low == "composer.json"
     {
         return WatchImpact {
-            rule: "Konfiguration geändert".to_string(),
+            rule: "Configuration changed".to_string(),
             engine_filter: "all".to_string(),
-            reason: "Projekt-/Runtime-Konfiguration aktualisiert → Re-Analyse & aktive Engines prüfen".to_string(),
+            reason: "Project/runtime configuration updated → re-analyze & verify active engines".to_string(),
         };
     }
 
@@ -103,7 +103,7 @@ pub fn classify_watch_change(runtime_id: &str, rel_path: &str) -> WatchImpact {
             return WatchImpact {
                 rule: "Next.js API Route Handler".to_string(),
                 engine_filter: "http-api".to_string(),
-                reason: "API-Route geändert → gezielt HTTP / API Engine & Contract-Drift prüfen".to_string(),
+                reason: "API route changed → run HTTP / API engine & contract drift checks".to_string(),
             };
         }
         if low.ends_with("/page.tsx")
@@ -115,28 +115,28 @@ pub fn classify_watch_change(runtime_id: &str, rel_path: &str) -> WatchImpact {
             return WatchImpact {
                 rule: "Next.js App Router Page / Layout".to_string(),
                 engine_filter: "auon-core".to_string(),
-                reason: "App-Router-Seite/Layout geändert → Auon Core & betroffene Route prüfen".to_string(),
+                reason: "App Router page/layout changed → verify Auon Core & affected route".to_string(),
             };
         }
         if low.starts_with("services/") || low.starts_with("prisma/") || low.contains("/services/") {
             return WatchImpact {
-                rule: "Next.js Server-Service / Schema".to_string(),
+                rule: "Next.js Server Service / Schema".to_string(),
                 engine_filter: "http-api".to_string(),
-                reason: "Backend-Service geändert → HTTP / API Engine & Verträge prüfen".to_string(),
+                reason: "Backend service changed → verify HTTP / API engine & contracts".to_string(),
             };
         }
         if low.starts_with("lib/") || low.contains("/lib/") {
             return WatchImpact {
-                rule: "Domain-Logik (lib/)".to_string(),
+                rule: "Domain Logic (lib/)".to_string(),
                 engine_filter: "auon-core".to_string(),
-                reason: "Domain-Funktion geändert → Business-Logik (@case) & Auon Core prüfen".to_string(),
+                reason: "Domain function changed → verify @case business logic & Auon Core".to_string(),
             };
         }
         if low.starts_with("components/") || low.contains("/_components/") {
             return WatchImpact {
-                rule: "UI-Komponente".to_string(),
+                rule: "UI Component".to_string(),
                 engine_filter: "auon-core".to_string(),
-                reason: "UI-Komponente geändert → Static UI & @ui.action prüfen".to_string(),
+                reason: "UI component changed → verify Static UI & @ui.action".to_string(),
             };
         }
     }
@@ -144,15 +144,15 @@ pub fn classify_watch_change(runtime_id: &str, rel_path: &str) -> WatchImpact {
     // 3. Generic fallback
     if low.contains("api/") || low.contains("routes/") || low.contains("server/") {
         return WatchImpact {
-            rule: "API / Backend-Modul".to_string(),
+            rule: "API / Backend Module".to_string(),
             engine_filter: "http-api".to_string(),
-            reason: "Server-/API-Datei geändert → HTTP / API Engine prüfen".to_string(),
+            reason: "Server/API file changed → verify HTTP / API engine".to_string(),
         };
     }
     WatchImpact {
-        rule: "Quellcode geändert".to_string(),
+        rule: "Source code changed".to_string(),
         engine_filter: "auon-core".to_string(),
-        reason: "Quellcode geändert → Auon Core Verifikation ausführen".to_string(),
+        reason: "Source code changed → run Auon Core verification".to_string(),
     }
 }
 
@@ -161,7 +161,7 @@ pub fn load_package_json(root: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&raw).ok()
 }
 
-/// Erkennt automatisch die Projekt-Runtime (oder nutzt den in `auon.config.json` gewählten Adapter-Override).
+/// Automatically detects the project runtime (or uses the adapter override chosen in `auon.config.json`).
 pub fn resolve_runtime(root: &Path, opts: &RuntimeOptions) -> (Box<dyn RuntimePlugin>, RuntimeInfo) {
     let pkg_json = load_package_json(root);
     let requested = opts.adapter.trim();
@@ -210,7 +210,7 @@ fn apply_module_overrides(info: &mut RuntimeInfo, opts: &RuntimeOptions) {
     }
 }
 
-/// Fallback-Runtime für generische TypeScript/React-Projekte.
+/// Fallback runtime for generic TypeScript/React projects.
 pub struct GenericTsRuntimePlugin;
 
 impl GenericTsRuntimePlugin {
@@ -226,7 +226,7 @@ impl GenericTsRuntimePlugin {
             }
         }
         if signals.is_empty() {
-            signals.push("Standard TypeScript / OXC Analyse".to_string());
+            signals.push("Standard TypeScript / OXC analysis".to_string());
         }
         let mut info = RuntimeInfo {
             id: self.id().to_string(),
@@ -236,7 +236,7 @@ impl GenericTsRuntimePlugin {
             modules: vec![RuntimeModuleInfo {
                 id: "generic.ts_ast".to_string(),
                 name: "TypeScript AST & Contracts".to_string(),
-                description: "OXC-Extraktion von Komponenten, @case Logik, @ui.action & @story".to_string(),
+                description: "OXC extraction of components, @case logic, @ui.action & @story".to_string(),
                 enabled: true,
                 stats: None,
             }],
@@ -262,7 +262,7 @@ impl GenericTsRuntimePlugin {
                     ".jsx".to_string(),
                     ".mjs".to_string(),
                 ],
-                strategy_description: "Überwacht src/, components/, lib/ und triggert gezielt Auon Core oder HTTP/API."
+                strategy_description: "Watches src/, components/, lib/ and targets Auon Core or HTTP/API accordingly."
                     .to_string(),
             }),
             warning_rules: Vec::new(),
@@ -278,7 +278,7 @@ impl RuntimePlugin for GenericTsRuntimePlugin {
     }
 
     fn name(&self) -> &'static str {
-        "TypeScript / React (Generisch)"
+        "TypeScript / React (Generic)"
     }
 
     fn detect(&self, _root: &Path, pkg_json: Option<&serde_json::Value>) -> Option<RuntimeInfo> {
@@ -302,7 +302,7 @@ impl RuntimePlugin for GenericTsRuntimePlugin {
     fn enrich_stats(&self, info: &mut RuntimeInfo, spec: &ProjectSpec, _opts: &RuntimeOptions) {
         if let Some(m) = info.modules.first_mut() {
             m.stats = Some(format!(
-                "{} Komp., {} @case, {} @story",
+                "{} comp., {} @case, {} @story",
                 spec.ui_components.len(),
                 spec.logic_cases.len(),
                 spec.stories.len()

@@ -5,7 +5,7 @@ use crate::{driver_runner, DriverSelection, EngineError, RunOptions};
 
 use super::{EngineOutput, EngineRunContext, VerificationEnginePlugin};
 
-/// Modulares Run-Tool für HTTP / API Route-Verifikation (Live-HTTP oder In-Process) inkl. Auth-Accounts.
+/// Modular run tool for HTTP / API route verification (live HTTP or in-process) including auth accounts.
 pub struct HttpApiEnginePlugin;
 
 impl VerificationEnginePlugin for HttpApiEnginePlugin {
@@ -59,7 +59,7 @@ impl VerificationEnginePlugin for HttpApiEnginePlugin {
         }
         if ctx.opts.driver == DriverSelection::Http {
             let base_url = ctx.opts.base_url.as_deref().ok_or_else(|| {
-                EngineError::Driver("HTTP-Driver benötigt `--base-url http://...`".to_string())
+                EngineError::Driver("HTTP driver requires `--base-url http://...`".to_string())
             })?;
             if !ctx.spec.http_contracts.is_empty() {
                 let hr = auon_driver_http::verify_http_contracts(ctx.spec, base_url)

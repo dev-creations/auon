@@ -10,7 +10,7 @@ use auon_ir::{AuonProjectConfig, ProjectSpec};
 
 use crate::{driver_runner, DriverSelection, EngineError, FullCheckResult, RunOptions};
 
-/// Kontext, der jedem modularen Verification-Engine-Plugin beim Ausführen übergeben wird.
+/// Context passed to each modular verification engine plugin when executing.
 pub struct EngineRunContext<'a> {
     pub project_root: &'a Path,
     pub runtime_dir: &'a Path,
@@ -21,7 +21,7 @@ pub struct EngineRunContext<'a> {
     pub on_progress: Option<driver_runner::ProgressCallback<'a>>,
 }
 
-/// Einheitliches Ergebnis-Delta eines einzelnen Engine-Plugins.
+/// Unified result delta produced by a single engine plugin.
 #[derive(Debug, Default)]
 pub struct EngineOutput {
     pub logic_report: Option<DriverVerificationReport>,
@@ -55,24 +55,24 @@ impl EngineOutput {
     }
 }
 
-/// Modulare Schnittstelle für jedes Run-Tool / Engine-Plugin (Auon Core, HTTP/API, Multi-Browser, External RPC, ...).
-/// Neue Run-Tools werden durch Implementieren dieses Traits und Registrieren in `EngineRegistry` angebunden.
+/// Modular interface for every run tool / engine plugin (Auon Core, HTTP/API, Multi-Browser, External RPC, ...).
+/// New run tools are integrated by implementing this trait and registering them in `EngineRegistry`.
 pub trait VerificationEnginePlugin: Send + Sync {
     fn id(&self) -> &'static str;
     fn kind(&self) -> &'static str;
     fn label(&self) -> &'static str;
 
-    /// Entscheidet anhand von `RunOptions` (`driver`, `engine_filter`) und `auon.config.json`, ob diese Engine läuft.
+    /// Decides whether this engine runs based on `RunOptions` (`driver`, `engine_filter`) and `auon.config.json`.
     fn is_selected(&self, opts: &RunOptions, config: &AuonProjectConfig) -> bool;
 
-    /// Schätzt die Anzahl der Prüfungen vorab für die Fortschrittsanzeige.
+    /// Estimates the number of check units up front for progress reporting.
     fn estimate_units(&self, spec: &ProjectSpec, manifest: &BranchManifest, opts: &RunOptions, config: &AuonProjectConfig) -> usize;
 
-    /// Führt die Verifikation dieser Engine aus und liefert ihren Report.
+    /// Runs this engine's verification and returns its report.
     fn run(&self, ctx: &EngineRunContext<'_>) -> Result<EngineOutput, EngineError>;
 }
 
-/// Zentrale Registry aller verfügbaren Engine-Plugins.
+/// Central registry of all available engine plugins.
 pub struct EngineRegistry {
     plugins: Vec<Box<dyn VerificationEnginePlugin>>,
 }
@@ -97,7 +97,7 @@ impl EngineRegistry {
         &self.plugins
     }
 
-    /// Führt alle selektierten Engine-Plugins parallel aus und wendet ihre Ergebnisse auf `FullCheckResult` an.
+    /// Runs all selected engine plugins in parallel and applies their outputs to `FullCheckResult`.
     pub fn run_selected_parallel(
         &self,
         project_root: &Path,
@@ -137,7 +137,7 @@ impl EngineRegistry {
                 .into_iter()
                 .map(|h| {
                     h.join()
-                        .map_err(|_| EngineError::Driver("Engine-Plugin-Thread abgestürzt".into()))
+                        .map_err(|_| EngineError::Driver("Engine plugin thread panicked".into()))
                         .and_then(|r| r)
                 })
                 .collect()

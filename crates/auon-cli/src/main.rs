@@ -15,7 +15,7 @@ use auon_ir::Severity;
 #[command(
     name = "auon",
     version,
-    about = "Auon — JSDoc-Contracts, Model Checker & Deterministischer Next.js Code-UI-Driver"
+    about = "Auon — JSDoc Contracts, Model Checker & Deterministic Next.js Code-UI Driver"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -24,125 +24,125 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Analysiert TS/TSX + JSDoc-Contracts und prüft Spec-Konsistenz & statische UI-Abdeckung
+    /// Analyzes TS/TSX + JSDoc contracts and checks spec consistency & static UI coverage
     Check {
-        /// Pfad zum Zielprojekt
+        /// Path to the target project
         project: PathBuf,
-        /// Optionale externe Contract-Overlay-Datei(en) (nicht-invasiv)
+        /// Optional external contract overlay file(s) (non-invasive)
         #[arg(long = "overlay")]
         overlays: Vec<PathBuf>,
-        /// Prüft zusätzlich gegen gespeicherten auon.snapshot.json
+        /// Also verify against saved auon.snapshot.json
         #[arg(long)]
         snapshot: bool,
-        /// Maschinenlesbare JSON-Ausgabe
+        /// Machine-readable JSON output
         #[arg(long)]
         json: bool,
     },
-    /// Durchsucht ein Next.js-Projekt (auch ohne Annotationen) nach Seiten, API-Routen, Client-Komponenten & Effekten
+    /// Scans a project (even without annotations) for pages, API routes, client components & effects
     Discover {
-        /// Pfad zum Zielprojekt
+        /// Path to the target project
         project: PathBuf,
-        /// Maschinenlesbare JSON-Ausgabe
+        /// Machine-readable JSON output
         #[arg(long)]
         json: bool,
     },
-    /// Erzeugt oder vergleicht den semantischen Contract-Snapshot (auon.snapshot.json)
+    /// Creates or compares the semantic contract snapshot (auon.snapshot.json)
     Snapshot {
-        /// Pfad zum Zielprojekt
+        /// Path to the target project
         project: PathBuf,
-        /// Optionale externe Contract-Overlay-Datei(en)
+        /// Optional external contract overlay file(s)
         #[arg(long = "overlay")]
         overlays: Vec<PathBuf>,
-        /// Schreibt bzw. aktualisiert auon.snapshot.json
+        /// Write or update auon.snapshot.json
         #[arg(long)]
         update: bool,
     },
-    /// Vollständige End-to-End-Verifikation: Model-Check + Static UI + Code-UI / HTTP / Browser / External Driver
+    /// Full end-to-end verification: Model Check + Static UI + Code-UI / HTTP / Browser / External Driver
     Verify {
-        /// Pfad zum Zielprojekt
+        /// Path to the target project
         project: PathBuf,
-        /// Driver-Auswahl: code-ui | http | browser | external | all
+        /// Driver selection: code-ui | http | browser | external | all
         #[arg(long, default_value = "code-ui")]
         driver: String,
-        /// Basis-URL der laufenden Anwendung (für `--driver http`, `browser` oder `all`)
+        /// Base URL of the running application (for `--driver http`, `browser`, or `all`)
         #[arg(long)]
         base_url: Option<String>,
-        /// Befehl für externen `ve-driver-v1` JSON-RPC-Driver (z. B. Unity-Bridge)
+        /// Command for an external `auon-driver-v1` JSON-RPC driver (e.g. Unity bridge)
         #[arg(long)]
         external_driver: Option<String>,
-        /// Optionale externe Contract-Overlay-Datei(en) (nicht-invasiv)
+        /// Optional external contract overlay file(s) (non-invasive)
         #[arg(long = "overlay")]
         overlays: Vec<PathBuf>,
-        /// Optionaler Komponenten-Filter (z. B. --component NewsLetterForm)
+        /// Optional component filter (e.g. --component NewsLetterForm)
         #[arg(long = "component")]
         components: Vec<String>,
-        /// Gezielter Browser-Routen-Filter (z. B. --only-route /en/dashboard)
+        /// Targeted browser route filter (e.g. --only-route /en/dashboard)
         #[arg(long = "only-route")]
         only_routes: Vec<String>,
-        /// Gezielter Browser-Story-ID-Filter (z. B. --only-story story_us_001)
+        /// Targeted browser story ID filter (e.g. --only-story story_us_001)
         #[arg(long = "only-story")]
         only_stories: Vec<String>,
-        /// Prüft zusätzlich gegen auon.snapshot.json
+        /// Also verify against auon.snapshot.json
         #[arg(long)]
         snapshot: bool,
-        /// CI/CD-Modus: kompakter Output, strikter Exit-Code (0/1) und automatisches $GITHUB_STEP_SUMMARY
+        /// CI/CD mode: compact output, strict exit code (0/1), and automatic $GITHUB_STEP_SUMMARY
         #[arg(long)]
         ci: bool,
-        /// Schreibt standardkonformes JUnit-XML (für GitHub Actions / GitLab CI / Jenkins)
+        /// Write standards-compliant JUnit XML (for GitHub Actions / GitLab CI / Jenkins)
         #[arg(long)]
         junit: Option<PathBuf>,
-        /// Schreibt eine Markdown-CI-Zusammenfassung (GitHub Step Summary Format)
+        /// Write a Markdown CI summary (GitHub Step Summary format)
         #[arg(long)]
         summary: Option<PathBuf>,
-        /// Schreibt den vollständigen JSON-Report in eine Datei
+        /// Write the full JSON report to a file
         #[arg(long = "json-report")]
         json_report: Option<PathBuf>,
-        /// Maschinenlesbare JSON-Ausgabe auf stdout
+        /// Machine-readable JSON output on stdout
         #[arg(long)]
         json: bool,
     },
-    /// Verifiziert reale Laufzeit-Traces (JSONL mit flow_id) gegen Invarianten & @assumes (ENVIRONMENT_DRIFT vs. RUNTIME_BUG)
+    /// Verifies real runtime traces (JSONL with flow_id) against invariants & @assumes (ENVIRONMENT_DRIFT vs. RUNTIME_BUG)
     Trace {
-        /// Pfad zum Zielprojekt
+        /// Path to the target project
         project: PathBuf,
-        /// Pfad zur JSONL-Trace-Datei
+        /// Path to the JSONL trace file
         #[arg(long)]
         input: PathBuf,
-        /// Optionale externe Contract-Overlay-Datei(en)
+        /// Optional external contract overlay file(s)
         #[arg(long = "overlay")]
         overlays: Vec<PathBuf>,
-        /// Exportiert minimale Repro-Szenarien für erkannte RUNTIME_BUGs als JSON
+        /// Export minimal repro scenarios for detected RUNTIME_BUGs as JSON
         #[arg(long)]
         export_repro: Option<PathBuf>,
-        /// Maschinenlesbare JSON-Ausgabe
+        /// Machine-readable JSON output
         #[arg(long)]
         json: bool,
     },
-    /// Startet die interaktive Branch-Workbench (deterministische Webanwendung im Browser)
+    /// Launches the interactive Branch Workbench (deterministic web app in the browser)
     Workbench {
-        /// Pfad zum Zielprojekt
+        /// Path to the target project
         project: PathBuf,
-        /// Optionale externe Contract-Overlay-Datei(en) (nicht-invasiv)
+        /// Optional external contract overlay file(s) (non-invasive)
         #[arg(long = "overlay")]
         overlays: Vec<PathBuf>,
-        /// Optionaler Komponenten-Filter (z. B. --component LoginForm)
+        /// Optional component filter (e.g. --component LoginForm)
         #[arg(long = "component")]
         components: Vec<String>,
-        /// Lokaler HTTP-Port
+        /// Local HTTP port
         #[arg(long, default_value_t = 4173)]
         port: u16,
     },
-    /// Generiert lebende, verifizierte Produkt-Dokumentation (Markdown oder HTML) inkl. letztem SQLite-Prüfstatus
+    /// Generates living, verified product documentation (Markdown or HTML) including the latest SQLite check status
     Docs {
-        /// Pfad zum Zielprojekt
+        /// Path to the target project
         project: PathBuf,
-        /// Optionale externe Contract-Overlay-Datei(en)
+        /// Optional external contract overlay file(s)
         #[arg(long = "overlay")]
         overlays: Vec<PathBuf>,
-        /// Ausgabeformat: md | html
+        /// Output format: md | html
         #[arg(long, default_value = "md")]
         format: String,
-        /// Optionale Zieldatei (sonst Ausgabe auf stdout)
+        /// Optional output file path (otherwise printed to stdout)
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -178,7 +178,7 @@ fn main() -> ExitCode {
                 }
             }
             Err(e) => {
-                eprintln!("Fehler: {e}");
+                eprintln!("Error: {e}");
                 ExitCode::from(2)
             }
         },
@@ -193,7 +193,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                eprintln!("Fehler: {e}");
+                eprintln!("Error: {e}");
                 ExitCode::from(2)
             }
         },
@@ -214,27 +214,27 @@ fn main() -> ExitCode {
                     match snapshot_store::save_snapshot(&project, &res.snapshot) {
                         Ok(path) => {
                             println!(
-                                "Contract-Snapshot gespeichert: {} (Hash: {})",
+                                "Contract snapshot saved: {} (hash: {})",
                                 path.display(),
                                 &res.snapshot.hash[..12]
                             );
                             ExitCode::SUCCESS
                         }
                         Err(e) => {
-                            eprintln!("Fehler beim Speichern: {e}");
+                            eprintln!("Failed to save snapshot: {e}");
                             ExitCode::from(2)
                         }
                     }
                 } else if let Some(diff) = res.snapshot_diff {
                     if diff.identical {
                         println!(
-                            "Contract-Snapshot ist aktuell (Hash: {}).",
+                            "Contract snapshot is up to date (hash: {}).",
                             &diff.current_hash[..12]
                         );
                         ExitCode::SUCCESS
                     } else {
                         println!(
-                            "SNAPSHOT_DRIFT erkannt ({} -> {}):",
+                            "SNAPSHOT_DRIFT detected ({} -> {}):",
                             &diff.previous_hash[..12],
                             &diff.current_hash[..12]
                         );
@@ -244,12 +244,12 @@ fn main() -> ExitCode {
                         ExitCode::from(1)
                     }
                 } else {
-                    println!("Noch kein auon.snapshot.json vorhanden. Nutze `--update` zum Anlegen.");
+                    println!("No auon.snapshot.json exists yet. Use `--update` to create one.");
                     ExitCode::from(1)
                 }
             }
             Err(e) => {
-                eprintln!("Fehler: {e}");
+                eprintln!("Error: {e}");
                 ExitCode::from(2)
             }
         },
@@ -278,7 +278,7 @@ fn main() -> ExitCode {
                 "all" => DriverSelection::All,
                 other => {
                     eprintln!(
-                        "Unbekannter Driver `{other}`. Erlaubt: code-ui | http | browser | external | all"
+                        "Unknown driver `{other}`. Allowed: code-ui | http | browser | external | all"
                     );
                     return ExitCode::from(2);
                 }
@@ -308,11 +308,11 @@ fn main() -> ExitCode {
                         }
                         let xml = ci_report::generate_junit_xml(&res);
                         if let Err(e) = std::fs::write(&junit_path, xml) {
-                            eprintln!("Konnte JUnit-XML nicht schreiben ({}): {e}", junit_path.display());
+                            eprintln!("Failed to write JUnit XML ({}): {e}", junit_path.display());
                             return ExitCode::from(2);
                         }
                         if ci {
-                            eprintln!("[CI] JUnit-Report geschrieben: {}", junit_path.display());
+                            eprintln!("[CI] JUnit report written: {}", junit_path.display());
                         }
                     }
 
@@ -331,14 +331,14 @@ fn main() -> ExitCode {
                             }
                             if let Err(e) = std::fs::write(&summary_path, &md_summary) {
                                 eprintln!(
-                                    "Konnte Summary-Datei nicht schreiben ({}): {e}",
+                                    "Failed to write summary file ({}): {e}",
                                     summary_path.display()
                                 );
                                 return ExitCode::from(2);
                             }
                             if ci {
                                 eprintln!(
-                                    "[CI] Markdown-Summary geschrieben: {}",
+                                    "[CI] Markdown summary written: {}",
                                     summary_path.display()
                                 );
                             }
@@ -367,7 +367,7 @@ fn main() -> ExitCode {
                         let raw = serde_json::to_string_pretty(&res).unwrap_or_default();
                         if let Err(e) = std::fs::write(&json_path, raw) {
                             eprintln!(
-                                "Konnte JSON-Report nicht schreiben ({}): {e}",
+                                "Failed to write JSON report ({}): {e}",
                                 json_path.display()
                             );
                             return ExitCode::from(2);
@@ -389,7 +389,7 @@ fn main() -> ExitCode {
                     }
                 }
                 Err(e) => {
-                    eprintln!("Fehler: {e}");
+                    eprintln!("Error: {e}");
                     ExitCode::from(2)
                 }
             }
@@ -406,7 +406,7 @@ fn main() -> ExitCode {
                 if let Some(repro_path) = export_repro {
                     if let Ok(content) = serde_json::to_string_pretty(&report.repro_scenarios) {
                         if let Err(e) = std::fs::write(&repro_path, content) {
-                            eprintln!("Konnte Repro-Datei nicht schreiben: {e}");
+                            eprintln!("Failed to write repro file: {e}");
                             return ExitCode::from(2);
                         }
                     }
@@ -417,9 +417,9 @@ fn main() -> ExitCode {
                         serde_json::to_string_pretty(&report).unwrap_or_default()
                     );
                 } else {
-                    println!("=== Runtime-Trace-Verifikation ({}) ===", report.driver);
+                    println!("=== Runtime Trace Verification ({}) ===", report.driver);
                     println!(
-                        "  Flows: {} gesamt | {} PASS | {} ENVIRONMENT_DRIFT | {} RUNTIME_BUG",
+                        "  Flows: {} total | {} PASS | {} ENVIRONMENT_DRIFT | {} RUNTIME_BUG",
                         report.total_flows,
                         report.passed_flows,
                         report.environment_drifts,
@@ -433,18 +433,18 @@ fn main() -> ExitCode {
                     }
                     if !report.repro_scenarios.is_empty() {
                         println!(
-                            "  Minimale Repro-Szenarien erzeugt: {}",
+                            "  Minimal repro scenarios generated: {}",
                             report.repro_scenarios.len()
                         );
                     }
                     if report.passed {
-                        println!("\nERGEBNIS: VERIFIED ✓");
+                        println!("\nRESULT: VERIFIED ✓");
                     } else {
                         let blame = report
                             .primary_blame
                             .map(|b| b.to_string())
                             .unwrap_or_else(|| "RUNTIME_BUG".into());
-                        println!("\nERGEBNIS: FAILED — Hauptursache: {blame}");
+                        println!("\nRESULT: FAILED — Primary blame: {blame}");
                     }
                 }
                 if report.passed {
@@ -454,7 +454,7 @@ fn main() -> ExitCode {
                 }
             }
             Err(e) => {
-                eprintln!("Fehler: {e}");
+                eprintln!("Error: {e}");
                 ExitCode::from(2)
             }
         },
@@ -474,7 +474,7 @@ fn main() -> ExitCode {
             if let Err(e) =
                 workbench::serve_workbench_with_options(&project, &runtime_dir, port, &opts)
             {
-                eprintln!("Workbench-Fehler: {e}");
+                eprintln!("Workbench error: {e}");
                 return ExitCode::from(2);
             }
             ExitCode::SUCCESS
@@ -532,7 +532,7 @@ fn main() -> ExitCode {
                     "md" | "markdown" => docgen::generate_living_markdown(&res),
                     "html" | "htm" => docgen::generate_living_html(&res),
                     other => {
-                        eprintln!("Unbekanntes Format `{other}`. Erlaubt: md | html");
+                        eprintln!("Unknown format `{other}`. Allowed: md | html");
                         return ExitCode::from(2);
                     }
                 };
@@ -544,17 +544,17 @@ fn main() -> ExitCode {
                         }
                     }
                     if let Err(e) = std::fs::write(&path, rendered) {
-                        eprintln!("Konnte Doku nicht schreiben: {e}");
+                        eprintln!("Failed to write documentation: {e}");
                         return ExitCode::from(2);
                     }
-                    println!("Lebende Produkt-Dokumentation geschrieben nach {}", path.display());
+                    println!("Living product documentation written to {}", path.display());
                 } else {
                     print!("{rendered}");
                 }
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                eprintln!("Fehler: {e}");
+                eprintln!("Error: {e}");
                 ExitCode::from(2)
             }
         },
@@ -566,18 +566,18 @@ fn print_discovery_report(res: &FullCheckResult) {
     println!("=== Auon Discovery: {} ===", spec.project_name);
     println!("  Pages (App Router):   {}", spec.pages.len());
     println!("  API Routes:           {}", spec.api_routes.len());
-    println!("  UI-Komponenten:       {} (davon Client: {})",
+    println!("  UI Components:        {} (client: {})",
         spec.ui_components.len(),
         spec.ui_components.iter().filter(|c| c.is_client).count()
     );
     println!("  Stylesheets:          {}", spec.stylesheets.len());
-    println!("  Contracts:            {} Funktionen | {} HTTP | {} Invarianten",
+    println!("  Contracts:            {} functions | {} HTTP | {} invariants",
         spec.functions.len(),
         spec.http_contracts.len(),
         spec.states.iter().map(|s| s.invariants.len()).sum::<usize>()
     );
     if !spec.skipped_files.is_empty() {
-        println!("  Übersprungene Dateien: {}", spec.skipped_files.len());
+        println!("  Skipped files:        {}", spec.skipped_files.len());
     }
 
     let interactive: Vec<_> = spec
@@ -592,7 +592,7 @@ fn print_discovery_report(res: &FullCheckResult) {
         .collect();
 
     if !interactive.is_empty() {
-        println!("\nInteraktive Client-Komponenten ({}):", interactive.len());
+        println!("\nInteractive Client Components ({}):", interactive.len());
         for c in interactive.iter().take(20) {
             let fetches: Vec<String> = c
                 .extracted_ui
@@ -611,12 +611,12 @@ fn print_discovery_report(res: &FullCheckResult) {
             );
         }
         if interactive.len() > 20 {
-            println!("  ... und {} weitere", interactive.len() - 20);
+            println!("  ... and {} more", interactive.len() - 20);
         }
     }
 
     if !spec.api_routes.is_empty() {
-        println!("\nEntdeckte Next.js API-Routen ({}):", spec.api_routes.len());
+        println!("\nDiscovered API Routes ({}):", spec.api_routes.len());
         for api in spec.api_routes.iter().take(15) {
             println!(
                 "  - {} [{}] statuses={:?} errors={:?}",
@@ -627,7 +627,7 @@ fn print_discovery_report(res: &FullCheckResult) {
             );
         }
         if spec.api_routes.len() > 15 {
-            println!("  ... und {} weitere", spec.api_routes.len() - 15);
+            println!("  ... and {} more", spec.api_routes.len() - 15);
         }
     }
 }
@@ -635,7 +635,7 @@ fn print_discovery_report(res: &FullCheckResult) {
 fn print_report(res: &FullCheckResult) {
     println!("=== Auon: {} ===", res.spec.project_name);
     println!(
-        "  Contracts: {} Funktionen | {} UI-Komponenten | {} Invarianten | {} Logik-Regeln | {} User Stories | {} Seiten",
+        "  Contracts: {} functions | {} UI components | {} invariants | {} logic rules | {} user stories | {} pages",
         res.model_report.checked_functions,
         res.model_report.checked_ui_components,
         res.model_report.checked_invariants,
@@ -644,7 +644,7 @@ fn print_report(res: &FullCheckResult) {
         res.spec.pages.len()
     );
     println!(
-        "  Model-Check (Spec):  {}",
+        "  Model Check (Spec):  {}",
         if res.model_report.spec_valid { "PASS" } else { "FAIL (SPEC_DEFECT)" }
     );
     println!(
@@ -655,10 +655,10 @@ fn print_report(res: &FullCheckResult) {
             "FAIL (UI_STATIC_DEFECT)"
         }
     );
-    println!("  Snapshot-Hash:       {}", &res.snapshot.hash[..12]);
+    println!("  Snapshot Hash:       {}", &res.snapshot.hash[..12]);
 
     if !res.model_report.diagnostics.is_empty() {
-        println!("\nDiagnosen:");
+        println!("\nDiagnostics:");
         for d in &res.model_report.diagnostics {
             let sev = match d.severity {
                 Severity::Error => "ERROR",
@@ -672,23 +672,23 @@ fn print_report(res: &FullCheckResult) {
                 .unwrap_or_default();
             println!("  [{sev}] [{}] {} — {}{loc}", d.blame, d.code, d.message);
             if let Some(h) = &d.hint {
-                println!("          Hinweis: {h}");
+                println!("          Hint: {h}");
             }
         }
     }
 
     for (label, report_opt) in [
-        ("Business-Logik-Driver", &res.logic_report),
-        ("API-Route-Driver", &res.api_report),
-        ("Code-UI-Driver", &res.driver_report),
-        ("User-Story-Driver", &res.story_report),
-        ("HTTP-Driver", &res.http_report),
-        ("Browser-Driver", &res.browser_report),
-        ("External-Driver", &res.external_report),
+        ("Business Logic Driver", &res.logic_report),
+        ("API Route Driver", &res.api_report),
+        ("Code-UI Driver", &res.driver_report),
+        ("User Story Driver", &res.story_report),
+        ("HTTP Driver", &res.http_report),
+        ("Browser Driver", &res.browser_report),
+        ("External Driver", &res.external_report),
     ] {
         if let Some(dr) = report_opt {
             println!(
-                "\n{label} ({}): {}/{} Checks bestanden",
+                "\n{label} ({}): {}/{} checks passed",
                 dr.driver, dr.passed_branches, dr.total_branches
             );
             for br in &dr.results {
@@ -707,12 +707,12 @@ fn print_report(res: &FullCheckResult) {
 
     println!();
     if res.overall_passed {
-        println!("ERGEBNIS: VERIFIED ✓");
+        println!("RESULT: VERIFIED ✓");
     } else {
         let blame = res
             .primary_blame
             .map(|b| b.to_string())
             .unwrap_or_else(|| "UNKNOWN".to_string());
-        println!("ERGEBNIS: FAILED — Hauptursache: {blame}");
+        println!("RESULT: FAILED — Primary blame: {blame}");
     }
 }

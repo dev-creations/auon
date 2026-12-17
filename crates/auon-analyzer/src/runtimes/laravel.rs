@@ -10,10 +10,10 @@ use auon_ir::{
 
 use super::{RuntimeOptions, RuntimePlugin, WatchImpact};
 
-/// Modulares Runtime-Plugin für PHP Laravel.
-/// - Auto-Erkennung via `artisan` + `composer.json` (`laravel/framework`)
-/// - Extrahiert `Route::get/post/put/patch/delete/apiResource/resource` aus `routes/api.php` & `routes/web.php`
-/// - Erkennt Auth-Middleware (`auth`, `auth:sanctum`, `auth:api`) und `{param}`-Segmente
+/// Modular runtime plugin for PHP Laravel.
+/// - Auto-detection via `artisan` + `composer.json` (`laravel/framework`)
+/// - Extracts `Route::get/post/put/patch/delete/apiResource/resource` from `routes/api.php` & `routes/web.php`
+/// - Detects auth middleware (`auth`, `auth:sanctum`, `auth:api`) and `{param}` segments
 pub struct LaravelRuntimePlugin;
 
 impl LaravelRuntimePlugin {
@@ -22,7 +22,7 @@ impl LaravelRuntimePlugin {
         let mut version: Option<String> = None;
         let has_artisan = root.join("artisan").exists();
         if has_artisan {
-            signals.push("artisan CLI gefunden".to_string());
+            signals.push("artisan CLI found".to_string());
         }
 
         let mut has_composer_laravel = false;
@@ -51,24 +51,24 @@ impl LaravelRuntimePlugin {
         vec![
             RuntimeModuleInfo {
                 id: "laravel.api_routes".to_string(),
-                name: "Laravel API-Routen (routes/api.php)".to_string(),
-                description: "Extrahiert Route::get/post/put/patch/delete & apiResource inkl. /api-Präfix"
+                name: "Laravel API Routes (routes/api.php)".to_string(),
+                description: "Extracts Route::get/post/put/patch/delete & apiResource including /api prefix"
                     .to_string(),
                 enabled: true,
                 stats: None,
             },
             RuntimeModuleInfo {
                 id: "laravel.web_routes".to_string(),
-                name: "Laravel Web-Routen (routes/web.php)".to_string(),
-                description: "Extrahiert Blade-/Inertia-Seiten aus routes/web.php für Browser- & Story-Tests"
+                name: "Laravel Web Routes (routes/web.php)".to_string(),
+                description: "Extracts Blade/Inertia pages from routes/web.php for browser & story tests"
                     .to_string(),
                 enabled: true,
                 stats: None,
             },
             RuntimeModuleInfo {
                 id: "laravel.middleware_auth".to_string(),
-                name: "Sanctum / Auth-Middleware Erkennung".to_string(),
-                description: "Erkennt ->middleware('auth...'), auth:sanctum & auth:api Schutzgrenzen"
+                name: "Sanctum / Auth Middleware Detection".to_string(),
+                description: "Detects ->middleware('auth...'), auth:sanctum & auth:api protection boundaries"
                     .to_string(),
                 enabled: true,
                 stats: None,
@@ -100,7 +100,7 @@ impl LaravelRuntimePlugin {
                 ".vue".to_string(),
             ],
             strategy_description:
-                "Überwacht routes/*.php, app/Http/** & resources/views/** und triggert gezielt HTTP / API oder Browser E2E."
+                "Watches routes/*.php, app/Http/** & resources/views/** and targets HTTP / API or Browser E2E."
                     .to_string(),
         }
     }
@@ -133,7 +133,7 @@ impl RuntimePlugin for LaravelRuntimePlugin {
             id: self.id().to_string(),
             name: self.name().to_string(),
             version: None,
-            signals: vec!["Manuell aktiviert (auon.config.json)".to_string()],
+            signals: vec!["Manually enabled (auon.config.json)".to_string()],
             modules: Self::build_modules(),
             watch: Some(Self::build_watch_config()),
             warning_rules: Vec::new(),
@@ -248,14 +248,14 @@ impl RuntimePlugin for LaravelRuntimePlugin {
         for m in &mut info.modules {
             match m.id.as_str() {
                 "laravel.api_routes" => {
-                    m.stats = Some(format!("{} API-Routen erkannt", spec.api_routes.len()));
+                    m.stats = Some(format!("{} API routes detected", spec.api_routes.len()));
                 }
                 "laravel.web_routes" => {
-                    m.stats = Some(format!("{} Web-Pages erkannt", spec.pages.len()));
+                    m.stats = Some(format!("{} web pages detected", spec.pages.len()));
                 }
                 "laravel.middleware_auth" => {
                     let authed = spec.api_routes.iter().filter(|a| a.requires_auth).count();
-                    m.stats = Some(format!("{authed} Auth-geschützte APIs"));
+                    m.stats = Some(format!("{authed} auth-protected APIs"));
                 }
                 _ => {}
             }
@@ -266,23 +266,23 @@ impl RuntimePlugin for LaravelRuntimePlugin {
         let low = rel_path.replace('\\', "/").to_lowercase();
         if low.starts_with("routes/api.php") || low.starts_with("app/http/controllers/api") {
             return Some(WatchImpact {
-                rule: "Laravel API-Route / Controller".to_string(),
+                rule: "Laravel API Route / Controller".to_string(),
                 engine_filter: "http-api".to_string(),
-                reason: "Laravel API geändert → HTTP / API Engine prüfen".to_string(),
+                reason: "Laravel API changed → verify HTTP / API engine".to_string(),
             });
         }
         if low.starts_with("routes/web.php") || low.ends_with(".blade.php") {
             return Some(WatchImpact {
-                rule: "Laravel Web-Route / Blade View".to_string(),
+                rule: "Laravel Web Route / Blade View".to_string(),
                 engine_filter: "browser".to_string(),
-                reason: "Laravel View/Web-Route geändert → Browser E2E prüfen".to_string(),
+                reason: "Laravel view/web route changed → verify Browser E2E".to_string(),
             });
         }
         if low.ends_with(".php") {
             return Some(WatchImpact {
-                rule: "Laravel PHP-Klasse".to_string(),
+                rule: "Laravel PHP Class".to_string(),
                 engine_filter: "http-api".to_string(),
-                reason: "Backend-Code geändert → HTTP / API Engine prüfen".to_string(),
+                reason: "Backend code changed → verify HTTP / API engine".to_string(),
             });
         }
         None

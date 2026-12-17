@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::types::{ProjectSpec, TypeKind, UiExpectedEffect};
 
-/// Normalisierter, refactoring-stabiler Contract-Snapshot (ohne Zeilennummern oder Dateipfade).
+/// Normalized, refactoring-stable contract snapshot (without line numbers or file paths).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ContractSnapshot {
     pub schema_version: u32,
@@ -265,7 +265,7 @@ impl ContractSnapshot {
                 None => changes.push(SnapshotChange {
                     kind: "removed_function".into(),
                     target: k.clone(),
-                    detail: format!("Funktions-Contract `{k}` wurde entfernt"),
+                    detail: format!("Function contract `{k}` was removed"),
                 }),
                 Some(new_fn) if old_fn != new_fn => {
                     for outcome in old_fn.outcomes.keys() {
@@ -273,7 +273,7 @@ impl ContractSnapshot {
                             changes.push(SnapshotChange {
                                 kind: "removed_outcome".into(),
                                 target: format!("{k}.{outcome}"),
-                                detail: format!("Outcome `{outcome}` aus `{k}` entfernt"),
+                                detail: format!("Outcome `{outcome}` removed from `{k}`"),
                             });
                         }
                     }
@@ -282,7 +282,7 @@ impl ContractSnapshot {
                             changes.push(SnapshotChange {
                                 kind: "added_outcome".into(),
                                 target: format!("{k}.{outcome}"),
-                                detail: format!("Neues Outcome `{outcome}` zu `{k}` hinzugefügt"),
+                                detail: format!("New outcome `{outcome}` added to `{k}`"),
                             });
                         }
                     }
@@ -291,7 +291,7 @@ impl ContractSnapshot {
                             kind: "changed_throws".into(),
                             target: k.clone(),
                             detail: format!(
-                                "@throws in `{k}` geändert ({:?} -> {:?})",
+                                "@throws in `{k}` changed ({:?} -> {:?})",
                                 old_fn.throws, new_fn.throws
                             ),
                         });
@@ -301,7 +301,7 @@ impl ContractSnapshot {
                             kind: "changed_timeout".into(),
                             target: k.clone(),
                             detail: format!(
-                                "Zeitbudget in `{k}` geändert ({:?}ms -> {:?}ms)",
+                                "Time budget in `{k}` changed ({:?}ms -> {:?}ms)",
                                 old_fn.within_ms, new_fn.within_ms
                             ),
                         });
@@ -315,7 +315,7 @@ impl ContractSnapshot {
                 changes.push(SnapshotChange {
                     kind: "added_function".into(),
                     target: k.clone(),
-                    detail: format!("Neuer Funktions-Contract `{k}` hinzugefügt"),
+                    detail: format!("New function contract `{k}` added"),
                 });
             }
         }
@@ -325,7 +325,7 @@ impl ContractSnapshot {
                 None => changes.push(SnapshotChange {
                     kind: "removed_ui_action".into(),
                     target: k.clone(),
-                    detail: format!("UI-Action `{k}` entfernt"),
+                    detail: format!("UI action `{k}` removed"),
                 }),
                 Some(new_act) if old_act != new_act => {
                     for (br, old_eff) in &old_act.branches {
@@ -333,12 +333,12 @@ impl ContractSnapshot {
                             None => changes.push(SnapshotChange {
                                 kind: "removed_ui_branch".into(),
                                 target: format!("{k}::{br}"),
-                                detail: format!("UI-Branch `{br}` in `{k}` entfernt"),
+                                detail: format!("UI branch `{br}` in `{k}` removed"),
                             }),
                             Some(new_eff) if old_eff != new_eff => changes.push(SnapshotChange {
                                 kind: "changed_ui_branch".into(),
                                 target: format!("{k}::{br}"),
-                                detail: format!("Erwartetes UI-Verhalten für `{k}::{br}` geändert"),
+                                detail: format!("Expected UI behavior for `{k}::{br}` changed"),
                             }),
                             _ => {}
                         }
@@ -348,7 +348,7 @@ impl ContractSnapshot {
                             changes.push(SnapshotChange {
                                 kind: "added_ui_branch".into(),
                                 target: format!("{k}::{br}"),
-                                detail: format!("Neuer UI-Branch `{br}` in `{k}` hinzugefügt"),
+                                detail: format!("New UI branch `{br}` added to `{k}`"),
                             });
                         }
                     }
@@ -361,7 +361,7 @@ impl ContractSnapshot {
                 changes.push(SnapshotChange {
                     kind: "added_ui_action".into(),
                     target: k.clone(),
-                    detail: format!("Neue UI-Action `{k}` hinzugefügt"),
+                    detail: format!("New UI action `{k}` added"),
                 });
             }
         }
@@ -371,12 +371,12 @@ impl ContractSnapshot {
                 None => changes.push(SnapshotChange {
                     kind: "removed_state".into(),
                     target: k.clone(),
-                    detail: format!("State-Contract `{k}` entfernt"),
+                    detail: format!("State contract `{k}` removed"),
                 }),
                 Some(new_st) if old_st != new_st => changes.push(SnapshotChange {
                     kind: "changed_state".into(),
                     target: k.clone(),
-                    detail: format!("State/Invarianten in `{k}` geändert"),
+                    detail: format!("State/invariants in `{k}` changed"),
                 }),
                 _ => {}
             }
@@ -386,7 +386,7 @@ impl ContractSnapshot {
                 changes.push(SnapshotChange {
                     kind: "added_state".into(),
                     target: k.clone(),
-                    detail: format!("Neuer State-Contract `{k}` hinzugefügt"),
+                    detail: format!("New state contract `{k}` added"),
                 });
             }
         }
@@ -396,12 +396,12 @@ impl ContractSnapshot {
                 None => changes.push(SnapshotChange {
                     kind: "removed_http_contract".into(),
                     target: k.clone(),
-                    detail: format!("HTTP-Contract `{k}` entfernt"),
+                    detail: format!("HTTP contract `{k}` removed"),
                 }),
                 Some(new_hc) if old_hc != new_hc => changes.push(SnapshotChange {
                     kind: "changed_http_contract".into(),
                     target: k.clone(),
-                    detail: format!("HTTP-Contract `{k}` geändert"),
+                    detail: format!("HTTP contract `{k}` changed"),
                 }),
                 _ => {}
             }
@@ -411,7 +411,7 @@ impl ContractSnapshot {
                 changes.push(SnapshotChange {
                     kind: "added_http_contract".into(),
                     target: k.clone(),
-                    detail: format!("Neuer HTTP-Contract `{k}` hinzugefügt"),
+                    detail: format!("New HTTP contract `{k}` added"),
                 });
             }
         }
@@ -420,7 +420,7 @@ impl ContractSnapshot {
             changes.push(SnapshotChange {
                 kind: "changed_types".into(),
                 target: "types".into(),
-                detail: "Typ-Definitionen haben sich geändert".into(),
+                detail: "Type definitions have changed".into(),
             });
         }
 

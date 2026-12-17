@@ -162,9 +162,12 @@ pub(super) fn start_background_verification_targeted(
         let browser_include_stories = browser_cfg
             .and_then(|e| e.include_stories)
             .unwrap_or(true);
-        let run_core = eff_filter == "ve-core" || eff_filter == "all";
+        let run_core = eff_filter == "auon-core" || eff_filter == "all";
         let run_api = eff_filter == "http-api" || eff_filter == "all";
-        let run_browser = eff_filter == "browser-chromium" || (eff_filter == "all" && browser_enabled);
+        let run_browser = matches!(
+            eff_filter.as_str(),
+            "browser" | "browser-e2e" | "browser-chromium"
+        ) || (eff_filter == "all" && browser_enabled);
         let logic = if run_core { st.spec.logic_cases.len() } else { 0 };
         let stories = 0;
         let ui = if run_core { st.manifest.scenarios.len() } else { 0 };

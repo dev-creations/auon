@@ -37,7 +37,7 @@ pub(super) fn build_watch_state_from_runtime(rt: Option<&auon_ir::RuntimeInfo>, 
             watch_paths: vec!["src".into(), "app".into(), "components".into(), "lib".into()],
             ignore_patterns: vec!["node_modules".into(), ".next".into(), ".git".into(), "dist".into()],
             extensions: vec![".ts".into(), ".tsx".into(), ".js".into(), ".jsx".into()],
-            strategy_description: "Standard Datei-Überwachung".into(),
+            strategy_description: "Standard file watching".into(),
         });
         WatchState {
             enabled,
@@ -60,7 +60,7 @@ pub(super) fn build_watch_state_from_runtime(rt: Option<&auon_ir::RuntimeInfo>, 
             watch_paths: vec!["src".into(), "components".into(), "lib".into()],
             ignore_patterns: vec!["node_modules".into(), ".git".into(), "dist".into()],
             extensions: vec![".ts".into(), ".tsx".into(), ".js".into(), ".jsx".into()],
-            strategy_description: "Überwacht Projekt-Quellcode".into(),
+            strategy_description: "Watches project source code".into(),
             watched_files: 0,
             last_change_at_ms: None,
             trigger_count: 0,
@@ -237,11 +237,11 @@ pub(super) fn spawn_runtime_watcher_thread(shared: Arc<WorkbenchShared>) {
                     let story_note = if story_ids.is_empty() {
                         String::new()
                     } else {
-                        format!(" + {} co-locatete @story", story_ids.len())
+                        format!(" + {} co-located @story", story_ids.len())
                     };
                     impact.engine_filter = format!("browser-route:{}", pg.route);
                     impact.reason = format!(
-                        "Gezielter Watch-Lauf: nur Route {}{} in Chromium (~3s)",
+                        "Targeted watch run: only route {}{} in Chromium (~3s)",
                         pg.route, story_note
                     );
                     TargetedVerifyRequest {

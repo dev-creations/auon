@@ -6,7 +6,7 @@ use crate::{DriverSelection, EngineError, RunOptions};
 
 use super::{EngineOutput, EngineRunContext, VerificationEnginePlugin};
 
-/// Modulares Run-Tool für beliebige externe JSON-RPC-2.0-Driver (`--driver external --external-driver "..."`).
+/// Modular run tool for arbitrary external JSON-RPC 2.0 drivers (`--driver external --external-driver "..."`).
 pub struct ExternalRpcEnginePlugin;
 
 impl VerificationEnginePlugin for ExternalRpcEnginePlugin {
@@ -39,12 +39,12 @@ impl VerificationEnginePlugin for ExternalRpcEnginePlugin {
     fn run(&self, ctx: &EngineRunContext<'_>) -> Result<EngineOutput, EngineError> {
         let cmd_str = ctx.opts.external_driver_cmd.as_deref().ok_or_else(|| {
             EngineError::Driver(
-                "--driver external benötigt --external-driver \"<befehl>\"".to_string(),
+                "--driver external requires --external-driver \"<command>\"".to_string(),
             )
         })?;
         let parts = crate::split_command_line(cmd_str);
         if parts.is_empty() {
-            return Err(EngineError::Driver("Leerer --external-driver Befehl".into()));
+            return Err(EngineError::Driver("Empty --external-driver command".into()));
         }
         let mut drv = StdioJsonRpcDriver::spawn(&parts[0], &parts[1..])
             .map_err(EngineError::Driver)?;

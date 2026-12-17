@@ -496,8 +496,8 @@ pub fn analyze_file_with_runtime(
     Ok(())
 }
 
-/// Analysiert eine externe, nicht-invasive Contract-Overlay-Datei (z. B. für fremde/unveränderte Repos wie Huatong).
-/// Verknüpft `@ui.component`, `@effect`, `@http`, `@state` mit bereits erkannten Projekt-Artefakten.
+/// Analyzes an external, non-invasive contract overlay file (e.g. for third-party/unmodified repos).
+/// Links `@ui.component`, `@effect`, `@http`, `@state` to already discovered project artifacts.
 pub fn analyze_overlay_file(
     rel_path: &str,
     source: &str,
@@ -636,7 +636,7 @@ pub fn analyze_overlay_file(
     Ok(())
 }
 
-/// Löst Prop-Referenzen wie `__ref__:LoginFormProps` auf, sobald alle Projektdateien geparst sind.
+/// Resolves prop references such as `__ref__:LoginFormProps` once all project files have been parsed.
 pub fn resolve_component_props(spec: &mut ProjectSpec) {
     let types_snapshot = spec.types.clone();
     for comp in &mut spec.ui_components {
@@ -689,8 +689,8 @@ fn is_http_method(name: &str) -> bool {
     matches!(name, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS")
 }
 
-/// Erkennt Next.js App Router Pages unter `src/app/**/page.tsx` oder `app/**/page.tsx`,
-/// entfernt Route-Groups `(auth)` und sammelt dynamische Parameter `[lang]`.
+/// Detects Next.js App Router pages under `src/app/**/page.tsx` or `app/**/page.tsx`,
+/// strips route groups `(auth)`, and collects dynamic parameters `[lang]`.
 pub fn nextjs_page_route(rel_path: &str) -> Option<(String, Vec<String>)> {
     let trimmed = rel_path
         .strip_prefix("src/app/")
@@ -743,7 +743,7 @@ pub fn nextjs_page_route(rel_path: &str) -> Option<(String, Vec<String>)> {
     Some((route, dynamic_params))
 }
 
-/// Erkennt Next.js App Router API Routes unter `app/**/route.ts` oder `src/app/**/route.ts`.
+/// Detects Next.js App Router API routes under `app/**/route.ts` or `src/app/**/route.ts`.
 pub fn nextjs_api_route(rel_path: &str) -> Option<String> {
     let trimmed = rel_path
         .strip_prefix("src/app/")

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use auon_ir::{BlameLayer, UiExpectedEffect};
 
-/// Einheitliches Driver-Protokoll `ve-driver-v1` (für Code-UI, HTTP, Browser, Runtime, Unity).
+/// Unified driver protocol `auon-driver-v1` (for Code-UI, HTTP, Browser, Runtime, Unity).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriverCapabilities {
     pub protocol_version: String,
@@ -56,7 +56,7 @@ pub struct RouteEntry {
     pub dynamic_params: Vec<String>,
 }
 
-/// Direkt mountbare Client-Komponente für reale Next.js-Projekte (wenn `page.tsx` eine `async` RSC ist).
+/// Directly mountable client component for real Next.js projects (when `page.tsx` is an `async` RSC).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ComponentMountEntry {
     pub name: String,

@@ -75,7 +75,7 @@ fn write_testsuite(
     out.push_str("  </testsuite>\n");
 }
 
-/// Generiert standardkonformes JUnit-XML (kompatibel mit GitHub Actions, GitLab CI, Jenkins, Azure DevOps).
+/// Generates standards-compliant JUnit XML (compatible with GitHub Actions, GitLab CI, Jenkins, Azure DevOps).
 pub fn generate_junit_xml(state: &FullCheckResult) -> String {
     let mut suites_buf = String::new();
     let mut grand_total = 0usize;
@@ -93,18 +93,18 @@ pub fn generate_junit_xml(state: &FullCheckResult) -> String {
     grand_failures += diag_errors.len();
     let _ = writeln!(
         suites_buf,
-        r#"  <testsuite name="ve-static-model" tests="{}" failures="{}" errors="0" time="0.000">"#,
+        r#"  <testsuite name="auon-static-model" tests="{}" failures="{}" errors="0" time="0.000">"#,
         1 + diag_errors.len(),
         diag_errors.len()
     );
     suites_buf.push_str(
-        r#"    <testcase classname="ve.model" name="Spec &amp; Static UI Consistency" time="0.000" />"#,
+        r#"    <testcase classname="auon.model" name="Spec &amp; Static UI Consistency" time="0.000" />"#,
     );
     suites_buf.push('\n');
     for d in &diag_errors {
         let _ = writeln!(
             suites_buf,
-            r#"    <testcase classname="ve.model" name="{}" time="0.000"><failure type="{:?}" message="{}">{}</failure></testcase>"#,
+            r#"    <testcase classname="auon.model" name="{}" time="0.000"><failure type="{:?}" message="{}">{}</failure></testcase>"#,
             xml_escape(&d.code),
             d.blame,
             xml_escape(&d.message),
@@ -123,10 +123,10 @@ pub fn generate_junit_xml(state: &FullCheckResult) -> String {
         }
     };
 
-    add_report("ve-logic", state.logic_report.as_ref());
-    add_report("ve-api", state.api_report.as_ref());
-    add_report("ve-ui-contracts", state.driver_report.as_ref());
-    add_report("ve-http", state.http_report.as_ref());
+    add_report("auon-logic", state.logic_report.as_ref());
+    add_report("auon-api", state.api_report.as_ref());
+    add_report("auon-ui-contracts", state.driver_report.as_ref());
+    add_report("auon-http", state.http_report.as_ref());
 
     if let Some(br) = &state.browser_report {
         let pages: Vec<&BranchExecutionResult> = br
@@ -143,8 +143,8 @@ pub fn generate_junit_xml(state: &FullCheckResult) -> String {
         grand_failures += pages.iter().filter(|x| !x.passed).count()
             + stories.iter().filter(|x| !x.passed).count();
         grand_ms += br.results.iter().map(|x| x.duration_ms).sum::<u64>();
-        write_testsuite(&mut suites_buf, "ve-browser-pages", &pages);
-        write_testsuite(&mut suites_buf, "ve-browser-stories", &stories);
+        write_testsuite(&mut suites_buf, "auon-browser-pages", &pages);
+        write_testsuite(&mut suites_buf, "auon-browser-stories", &stories);
     }
 
     let mut out = String::new();
@@ -163,17 +163,17 @@ pub fn generate_junit_xml(state: &FullCheckResult) -> String {
     out
 }
 
-/// Generiert eine kompakte, direkt für `$GITHUB_STEP_SUMMARY` geeignete CI-Zusammenfassung in Markdown.
+/// Generates a compact Markdown CI summary directly suitable for `$GITHUB_STEP_SUMMARY`.
 pub fn generate_github_summary(state: &FullCheckResult, duration_ms: u64) -> String {
     let mut reports: Vec<(&str, &DriverVerificationReport)> = Vec::new();
     if let Some(r) = &state.logic_report {
-        reports.push(("Business-Logik (`@case`)", r));
+        reports.push(("Business Logic (`@case`)", r));
     }
     if let Some(r) = &state.api_report {
         reports.push(("HTTP / API Engine", r));
     }
     if let Some(r) = &state.driver_report {
-        reports.push(("UI-Verträge (`@ui.action`)", r));
+        reports.push(("UI Contracts (`@ui.action`)", r));
     }
     if let Some(r) = &state.browser_report {
         reports.push(("Browser (Chromium Pages & Stories)", r));
@@ -192,7 +192,7 @@ pub fn generate_github_summary(state: &FullCheckResult, duration_ms: u64) -> Str
     let status_txt = if ok { "VERIFIED" } else { "FAILED" };
     let _ = writeln!(
         out,
-        "## {icon} Auon — `{}`: **{status_txt}** ({passed}/{total} Checks · {:.1}s)\n",
+        "## {icon} Auon — `{}`: **{status_txt}** ({passed}/{total} checks · {:.1}s)\n",
         state.spec.project_name,
         duration_ms as f64 / 1000.0
     );
@@ -204,13 +204,13 @@ pub fn generate_github_summary(state: &FullCheckResult, duration_ms: u64) -> Str
     if let Some(cov) = &state.coverage {
         let _ = writeln!(
             out,
-            "- **Coverage:** **{}%** ({} Hoch · {} Mittel · {} Niedrig Lücken)",
+            "- **Coverage:** **{}%** ({} high · {} medium · {} low gaps)",
             cov.overall_percent, cov.high_gap_count, cov.medium_gap_count, cov.low_gap_count
         );
     }
     out.push('\n');
 
-    out.push_str("| Engine | Status | Bestanden | Fehler |\n|---|---|---:|---:|\n");
+    out.push_str("| Engine | Status | Passed | Failed |\n|---|---|---:|---:|\n");
     for (name, rep) in &reports {
         let st = if rep.passed { "✅ PASS" } else { "❌ FAIL" };
         let _ = writeln!(
@@ -222,8 +222,8 @@ pub fn generate_github_summary(state: &FullCheckResult, duration_ms: u64) -> Str
     out.push('\n');
 
     if let Some(cov) = &state.coverage {
-        out.push_str("### Coverage-Dimensionen\n\n");
-        out.push_str("| Dimension | Abdeckung | Details |\n|---|---:|---|\n");
+        out.push_str("### Coverage Dimensions\n\n");
+        out.push_str("| Dimension | Coverage | Details |\n|---|---:|---|\n");
         for d in &cov.dimensions {
             let _ = writeln!(out, "| {} | **{}%** | {} |", d.label, d.percent, d.detail);
         }
@@ -256,7 +256,7 @@ pub fn generate_github_summary(state: &FullCheckResult, duration_ms: u64) -> Str
     }
 
     if !failure_lines.is_empty() {
-        out.push_str("### ❌ Fehlgeschlagene Checks\n\n");
+        out.push_str("### ❌ Failed Checks\n\n");
         for line in failure_lines {
             out.push_str(&line);
             out.push('\n');
@@ -346,8 +346,8 @@ mod tests {
 
         let xml = generate_junit_xml(&state);
         assert!(xml.contains("<?xml version=\"1.0\""));
-        assert!(xml.contains("name=\"ve-browser-pages\""));
-        assert!(xml.contains("name=\"ve-browser-stories\""));
+        assert!(xml.contains("name=\"auon-browser-pages\""));
+        assert!(xml.contains("name=\"auon-browser-stories\""));
         assert!(xml.contains("Login &lt;Form&gt; &amp; Guard"));
         assert!(xml.contains("<failure type=\"BrowserDefect\""));
 

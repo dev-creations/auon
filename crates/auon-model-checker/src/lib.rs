@@ -42,9 +42,9 @@ impl ModelCheckReport {
     }
 }
 
-/// Verifiziert die extrahierte `ProjectSpec` formal in sich selbst (`SPEC_DEFECT`: Exhaustiveness,
-/// Widerspruchs-SAT, Invarianten-Erhalt, Precondition-Konsistenz) sowie statisch gegen den
-/// JSX/TSX UI-Code (`UI_STATIC_DEFECT`) und Next.js API-Routen.
+/// Formally verifies the extracted `ProjectSpec` for internal consistency (`SPEC_DEFECT`: exhaustiveness,
+/// contradiction SAT, invariant preservation, precondition consistency) as well as statically against the
+/// JSX/TSX UI code (`UI_STATIC_DEFECT`) and Next.js API routes.
 pub fn check_project(spec: &ProjectSpec) -> ModelCheckReport {
     let mut diagnostics = Vec::new();
 
@@ -103,10 +103,10 @@ fn check_function_contract(
         if let Some(unknown) = p.name.strip_prefix("__unknown__:") {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE004",
+                    "AUON004",
                     BlameLayer::SpecDefect,
                     format!(
-                        "@param `{unknown}` in `{}` existiert nicht in der Funktionssignatur",
+                        "@param `{unknown}` in `{}` does not exist in the function signature",
                         func.name
                     ),
                 )
@@ -115,7 +115,7 @@ fn check_function_contract(
         }
     }
 
-    // Formal Precondition / @throws Consistency Check (VE009)
+    // Formal Precondition / @throws Consistency Check (AUON009)
     check_param_and_throw_consistency(func, diagnostics);
 
     let Some(ret) = &func.returns else { return };
@@ -124,10 +124,10 @@ fn check_function_contract(
     if ret.is_async && !func.is_async {
         diagnostics.push(
             Diagnostic::error(
-                "VE001",
+                "AUON001",
                 BlameLayer::SpecDefect,
                 format!(
-                    "`{}` deklariert @returns.async, ist aber im Code keine async-Funktion",
+                    "`{}` declares @returns.async, but is not an async function in code",
                     func.name
                 ),
             )
@@ -141,10 +141,10 @@ fn check_function_contract(
         if !seen_outcomes.insert(o.name.clone()) {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE003",
+                    "AUON003",
                     BlameLayer::SpecDefect,
                     format!(
-                        "Doppeltes Outcome `{}` im Contract von `{}`",
+                        "Duplicate outcome `{}` in contract of `{}`",
                         o.name, func.name
                     ),
                 )
@@ -157,10 +157,10 @@ fn check_function_contract(
     if ret.outcomes.len() > 7 {
         diagnostics.push(
             Diagnostic::warning(
-                "VE_COMPLEXITY",
+                "AUON_COMPLEXITY",
                 BlameLayer::SpecDefect,
                 format!(
-                    "`{}` hat {} Outcomes — die Funktion übernimmt möglicherweise zu viele Verantwortlichkeiten",
+                    "`{}` has {} outcomes — the function may have too many responsibilities",
                     func.name,
                     ret.outcomes.len()
                 ),
@@ -182,15 +182,15 @@ fn check_function_contract(
                     if !doc_outcomes.contains(v.name.as_str()) {
                         diagnostics.push(
                             Diagnostic::error(
-                                "VE002",
+                                "AUON002",
                                 BlameLayer::SpecDefect,
                                 format!(
-                                    "TypeScript-Variante `{}` aus `{ret_ty_name}` fehlt im @returns-Contract von `{}`",
+                                    "TypeScript variant `{}` from `{ret_ty_name}` is missing in the @returns contract of `{}`",
                                     v.name, func.name
                                 ),
                             )
                             .with_hint(format!(
-                                "Ergänze `{}` im JSDoc von `{}` oder entferne die Variante aus `{ret_ty_name}`",
+                                "Add `{}` to the JSDoc of `{}` or remove the variant from `{ret_ty_name}`",
                                 v.name, func.name
                             ))
                             .with_location(func.location.clone()),
@@ -202,10 +202,10 @@ fn check_function_contract(
                     if !ts_variants.contains(o.name.as_str()) {
                         diagnostics.push(
                             Diagnostic::error(
-                                "VE002",
+                                "AUON002",
                                 BlameLayer::SpecDefect,
                                 format!(
-                                    "Outcome `{}` im JSDoc von `{}` existiert nicht im TypeScript-Typ `{ret_ty_name}`",
+                                    "Outcome `{}` in JSDoc of `{}` does not exist in TypeScript type `{ret_ty_name}`",
                                     o.name, func.name
                                 ),
                             )
@@ -216,10 +216,10 @@ fn check_function_contract(
                             if !variant.fields.iter().any(|f| f.name == *field) {
                                 diagnostics.push(
                                     Diagnostic::error(
-                                        "VE002",
+                                        "AUON002",
                                         BlameLayer::SpecDefect,
                                         format!(
-                                            "Feld `{field}` in Outcome `{}` existiert nicht auf Variante `{}` von `{ret_ty_name}`",
+                                            "Field `{field}` in outcome `{}` does not exist on variant `{}` of `{ret_ty_name}`",
                                             o.name, variant.name
                                         ),
                                     )
@@ -234,8 +234,8 @@ fn check_function_contract(
     }
 }
 
-/// Prüft formal per SAT/Intervall-Domain, ob `@param`-Constraints erfüllbar sind und nicht
-/// vollständig von einer `@throws`-Bedingung verschluckt werden (VE009).
+/// Formally checks via SAT/interval domains whether `@param` constraints are satisfiable and not
+/// completely swallowed by a `@throws` condition (AUON009).
 fn check_param_and_throw_consistency(
     func: &FunctionContract,
     diagnostics: &mut Vec<Diagnostic>,
@@ -256,10 +256,10 @@ fn check_param_and_throw_consistency(
                 {
                     diagnostics.push(
                         Diagnostic::error(
-                            "VE009",
+                            "AUON009",
                             BlameLayer::SpecDefect,
                             format!(
-                                "Widersprüchliche @param-Bedingung für `{}` in `{}`: `{constraint}` ist unerfüllbar",
+                                "Contradictory @param constraint for `{}` in `{}`: `{constraint}` is unsatisfiable",
                                 p.name, func.name
                             ),
                         )
@@ -290,14 +290,14 @@ fn check_param_and_throw_consistency(
         if !expr::is_satisfiable(&non_throwing_conjunction, &domains, &BTreeMap::new()) {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE009",
+                    "AUON009",
                     BlameLayer::SpecDefect,
                     format!(
-                        "Widerspruch zwischen @param und @throws in `{}`: jede valide Eingabe löst zwingend einen @throws-Fall aus",
+                        "Contradiction between @param and @throws in `{}`: every valid input inevitably triggers a @throws case",
                         func.name
                     ),
                 )
-                .with_hint("Prüfe die Grenzbedingungen (z. B. `>= 8` vs. `< 8`) in @param und @throws")
+                .with_hint("Check boundary conditions (e.g. `>= 8` vs. `< 8`) in @param and @throws")
                 .with_location(func.location.clone()),
             );
         }
@@ -342,10 +342,10 @@ fn check_state_invariants(
                     if clean.starts_with('/') && !spec.has_matching_page(clean) {
                         diagnostics.push(
                             Diagnostic::warning(
-                                "VE007",
+                                "AUON007",
                                 BlameLayer::SpecDefect,
                                 format!(
-                                    "State `{}` deklariert Route `{clean}`, aber es existiert keine Next.js-Page dafür",
+                                    "State `{}` declares route `{clean}`, but no matching page exists for it",
                                     state.name
                                 ),
                             )
@@ -370,10 +370,10 @@ fn check_state_invariants(
         if !matched_any && !field_names.is_empty() {
             diagnostics.push(
                 Diagnostic::warning(
-                    "VE007",
+                    "AUON007",
                     BlameLayer::SpecDefect,
                     format!(
-                        "Invariante `{}` in State `{}` referenziert keines der State-Felder ({:?})",
+                        "Invariant `{}` in state `{}` does not reference any state fields ({:?})",
                         inv.expression, state.name, field_names
                     ),
                 )
@@ -388,20 +388,20 @@ fn check_state_invariants(
         }
     }
 
-    // VE008: Exact finite-domain SAT check for @always invariants!
+    // AUON008: Exact finite-domain SAT check for @always invariants!
     if !always_exprs.is_empty() {
         let domains = expr::collect_domains(&always_exprs, &field_types);
         if !expr::is_satisfiable(&always_exprs, &domains, &BTreeMap::new()) {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE008",
+                    "AUON008",
                     BlameLayer::SpecDefect,
                     format!(
-                        "Widersprüchliche @always-Invarianten in State `{}`: kein Zustand kann alle Invarianten gleichzeitig erfüllen",
+                        "Contradictory @always invariants in state `{}`: no state can satisfy all invariants simultaneously",
                         state.name
                     ),
                 )
-                .with_hint("Prüfe sich gegenseitig ausschließende @always-Regeln im State-Contract")
+                .with_hint("Check for mutually exclusive @always rules in the state contract")
                 .with_location(state.location.clone()),
             );
         }
@@ -413,7 +413,7 @@ fn check_ui_component(
     comp: &UiComponentSpec,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    // Pre-parse all @always invariants across states for branch post-state verification (VE010)
+    // Pre-parse all @always invariants across states for branch post-state verification (AUON010)
     let mut all_always = Vec::new();
     let mut state_field_types = BTreeMap::new();
     for st in &spec.states {
@@ -450,10 +450,10 @@ fn check_ui_component(
             if !seen_branch_keys.insert(branch_key.clone()) {
                 diagnostics.push(
                     Diagnostic::error(
-                        "VE003",
+                        "AUON003",
                         BlameLayer::SpecDefect,
                         format!(
-                            "Doppelter Branch `{branch_key}` in @ui.action `{}` von `{}`",
+                            "Duplicate branch `{branch_key}` in @ui.action `{}` of `{}`",
                             action.trigger, comp.name
                         ),
                     )
@@ -470,10 +470,10 @@ fn check_ui_component(
                         if !spec.pages.is_empty() && !spec.has_matching_page(path) {
                             diagnostics.push(
                                 Diagnostic::error(
-                                    "VE007",
+                                    "AUON007",
                                     BlameLayer::SpecDefect,
                                     format!(
-                                        "@ui.action `{}` in `{}` erwartet Route `{path}`, aber im Projekt existiert keine Page für `{path}`",
+                                        "@ui.action `{}` in `{}` expects route `{path}`, but no matching page exists in the project",
                                         action.trigger, comp.name
                                     ),
                                 )
@@ -503,19 +503,19 @@ fn check_ui_component(
                 }
             }
 
-            // VE010: Does the branch's implied post-state violate any @always invariant?
+            // AUON010: Does the branch's implied post-state violate any @always invariant?
             if !always_only.is_empty() && !branch_fixed.is_empty() {
                 if !expr::is_satisfiable(&always_only, &always_domains, &branch_fixed) {
                     diagnostics.push(
                         Diagnostic::error(
-                            "VE010",
+                            "AUON010",
                             BlameLayer::SpecDefect,
                             format!(
-                                "Branch `{}` in @ui.action `{}` von `{}` verletzt eine @always-Systeminvariante (Post-State {:?})",
+                                "Branch `{}` in @ui.action `{}` of `{}` violates an @always system invariant (post-state {:?})",
                                 br.outcome, action.trigger, comp.name, branch_fixed
                             ),
                         )
-                        .with_hint("Prüfe, ob die erwarteten UI-Effekte (z. B. route + show error) den @always-Regeln widersprechen")
+                        .with_hint("Check whether the expected UI effects (e.g. route + show error) contradict the @always rules")
                         .with_location(comp.location.clone()),
                     );
                 }
@@ -528,10 +528,10 @@ fn check_ui_component(
                 None => {
                     diagnostics.push(
                         Diagnostic::error(
-                            "VE004",
+                            "AUON004",
                             BlameLayer::SpecDefect,
                             format!(
-                                "@ui.action `{}` in `{}` verweist auf unbekannten Contract `{target_name}`",
+                                "@ui.action `{}` in `{}` references unknown contract `{target_name}`",
                                 action.trigger, comp.name
                             ),
                         )
@@ -551,15 +551,15 @@ fn check_ui_component(
                     if !seen_branches.contains(&outcome.name) {
                         diagnostics.push(
                             Diagnostic::error(
-                                "VE005",
+                                "AUON005",
                                 BlameLayer::SpecDefect,
                                 format!(
-                                    "@ui.action `{}` in `{}` behandelt Outcome `{}` aus `{}` nicht",
+                                    "@ui.action `{}` in `{}` does not handle outcome `{}` from `{}`",
                                     action.trigger, comp.name, outcome.name, tf.name
                                 ),
                             )
                             .with_hint(format!(
-                                "Ergänze `{}: ...` im @ui.action-Block von `{}`",
+                                "Add `{}: ...` to the @ui.action block of `{}`",
                                 outcome.name, comp.name
                             ))
                             .with_location(comp.location.clone()),
@@ -570,10 +570,10 @@ fn check_ui_component(
             if !tf.throws.is_empty() && !seen_branches.contains("invalid") {
                 diagnostics.push(
                     Diagnostic::warning(
-                        "VE005",
+                        "AUON005",
                         BlameLayer::SpecDefect,
                         format!(
-                            "`{}` definiert @throws-Fehlerfälle, aber @ui.action `{}` in `{}` hat keinen `invalid:`-Branch",
+                            "`{}` defines @throws error cases, but @ui.action `{}` in `{}` has no `invalid:` branch",
                             tf.name, action.trigger, comp.name
                         ),
                     )
@@ -590,10 +590,10 @@ fn check_ui_component(
         if comp.extracted_ui.triggers.is_empty() {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE101",
+                    "AUON101",
                     BlameLayer::UiStaticDefect,
                     format!(
-                        "UI-Komponente `{}` deklariert @ui.action `{}`, enthält im JSX aber keinen auslösbaren Trigger (<form onSubmit> oder <button>)",
+                        "UI component `{}` declares @ui.action `{}`, but its JSX contains no triggerable element (<form onSubmit> or <button>)",
                         comp.name, action.trigger
                     ),
                 )
@@ -612,10 +612,10 @@ fn check_ui_component(
             if !called {
                 diagnostics.push(
                     Diagnostic::error(
-                        "VE102",
+                        "AUON102",
                         BlameLayer::UiStaticDefect,
                         format!(
-                            "UI-Komponente `{}` ruft die im Contract gebundene Funktion/Effekt `{}` im Code gar nicht auf",
+                            "UI component `{}` never calls the contract-bound function/effect `{}` in code",
                             comp.name, target_lookup
                         ),
                     )
@@ -644,15 +644,15 @@ fn check_ui_component(
                     {
                         diagnostics.push(
                             Diagnostic::error(
-                                "VE103",
+                                "AUON103",
                                 BlameLayer::UiStaticDefect,
                                 format!(
-                                    "Outcome `{}` aus `{}` wird im UI-Code von `{}` nicht verzweigt/behandelt",
+                                    "Outcome `{}` from `{}` is not branched/handled in the UI code of `{}`",
                                     outcome.name, tf.name, comp.name
                                 ),
                             )
                             .with_hint(format!(
-                                "Prüfe switch/if auf `\"{}\"` in `{}`",
+                                "Check switch/if handling for `\"{}\"` in `{}`",
                                 outcome.name, comp.module_path
                             ))
                             .with_location(comp.location.clone()),
@@ -671,10 +671,10 @@ fn check_ui_component(
         if expects_error_slot && !comp.extracted_ui.alert_slots.iter().any(|s| s == "error") {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE104",
+                    "AUON104",
                     BlameLayer::UiStaticDefect,
                     format!(
-                        "`{}` erwartet `show error`, aber im JSX fehlt ein Element mit `role=\"alert\"`, `<Alert>` oder `data-slot=\"error\"`",
+                        "`{}` expects `show error`, but its JSX is missing an element with `role=\"alert\"`, `<Alert>`, or `data-slot=\"error\"`",
                         comp.name
                     ),
                 )
@@ -690,10 +690,10 @@ fn check_ui_component(
         if expects_route && !comp.extracted_ui.uses_router {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE105",
+                    "AUON105",
                     BlameLayer::UiStaticDefect,
                     format!(
-                        "`{}` erwartet eine Routen-Weiterleitung, nutzt im Code aber weder `useRouter()` noch `redirect()`",
+                        "`{}` expects a route redirect, but its code uses neither `useRouter()` nor `redirect()`",
                         comp.name
                     ),
                 )
@@ -714,10 +714,10 @@ fn check_ui_component(
             if tf.is_async && !comp.extracted_ui.has_finally_reset && !has_managed_pending {
                 diagnostics.push(
                     Diagnostic::warning(
-                        "VE106",
+                        "AUON106",
                         BlameLayer::UiStaticDefect,
                         format!(
-                            "`{}` ruft async `{}` auf, hat aber keinen `finally`-Block zum sicheren Zurücksetzen des Loading-Zustands",
+                            "`{}` calls async `{}`, but has no `finally` block to reliably reset the loading state",
                             comp.name, tf.name
                         ),
                     )
@@ -736,9 +736,9 @@ fn check_http_contract(
     if hc.cases.is_empty() {
         diagnostics.push(
             Diagnostic::error(
-                "VE011",
+                "AUON011",
                 BlameLayer::SpecDefect,
-                format!("@http Contract `{}` definiert keine erwarteten Cases", hc.name),
+                format!("@http contract `{}` defines no expected cases", hc.name),
             )
             .with_location(hc.location.clone()),
         );
@@ -753,10 +753,10 @@ fn check_http_contract(
         None => {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE011",
+                    "AUON011",
                     BlameLayer::SpecDefect,
                     format!(
-                        "@http Contract `{}` verweist auf `{}`, aber es existiert kein Next.js `route.ts` dafür",
+                        "@http contract `{}` references `{}`, but no matching API route handler exists for it",
                         hc.name, hc.path
                     ),
                 )
@@ -767,10 +767,10 @@ fn check_http_contract(
             if !api_route.methods.iter().any(|m| m.eq_ignore_ascii_case(&hc.method)) {
                 diagnostics.push(
                     Diagnostic::error(
-                        "VE011",
+                        "AUON011",
                         BlameLayer::BackendDefect,
                         format!(
-                            "@http Contract `{}` erwartet HTTP-Methode `{}`, aber `{}` exportiert nur {:?}",
+                            "@http contract `{}` expects HTTP method `{}`, but `{}` only exports {:?}",
                             hc.name, hc.method, api_route.file_path, api_route.methods
                         ),
                     )
@@ -781,10 +781,10 @@ fn check_http_contract(
                 if !api_route.observed_statuses.contains(&case.expected_status) {
                     diagnostics.push(
                         Diagnostic::warning(
-                            "VE012",
+                            "AUON012",
                             BlameLayer::BackendDefect,
                             format!(
-                                "@http Case `{}.{}` erwartet Status {}, der in `{}` statisch nicht gefunden wurde (gefunden: {:?})",
+                                "@http case `{}.{}` expects status {}, which was not found statically in `{}` (found: {:?})",
                                 hc.name, case.name, case.expected_status, api_route.file_path, api_route.observed_statuses
                             ),
                         )
@@ -810,9 +810,9 @@ fn parse_http_effect_target(raw: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// Erkennt statischen Contract-Drift zwischen UI-Effekten / `fetch()`-Aufrufen und den realen
-/// Next.js API-Route-Handlern (`app/api/**/route.ts`): fehlende Routen, fehlende HTTP-Methoden,
-/// nicht mehr existierende Statuscodes und abweichende JSON-Antwortfelder.
+/// Detects static contract drift between UI effects / `fetch()` calls and real
+/// Next.js API route handlers (`app/api/**/route.ts`): missing routes, missing HTTP methods,
+/// non-existent status codes, and mismatched JSON response fields.
 fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
     if spec.api_routes.is_empty() {
         return;
@@ -828,14 +828,14 @@ fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
         let Some(route) = spec.find_api_route(api_path) else {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE_DRIFT_ROUTE",
+                    "AUON_DRIFT_ROUTE",
                     BlameLayer::BackendDefect,
                     format!(
-                        "Contract-Drift: @effect `{method} {api_path}` verweist auf keine existierende API-Route (`app/api/**/route.ts`)"
+                        "Contract drift: @effect `{method} {api_path}` points to a non-existent API route (`app/api/**/route.ts`)"
                     ),
                 )
                 .with_location(func.location.clone())
-                .with_hint("Prüfe ob die API-Route umbenannt oder gelöscht wurde und passe @effect bzw. die UI-Aufrufe an"),
+                .with_hint("Check whether the API route was renamed or deleted and update @effect or the UI calls accordingly"),
             );
             continue;
         };
@@ -843,10 +843,10 @@ fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
         if !route.methods.iter().any(|m| m.eq_ignore_ascii_case(method)) {
             diagnostics.push(
                 Diagnostic::error(
-                    "VE_DRIFT_METHOD",
+                    "AUON_DRIFT_METHOD",
                     BlameLayer::BackendDefect,
                     format!(
-                        "Contract-Drift: @effect `{method} {api_path}` erwartet `{method}`, aber `{}` exportiert nur {:?}",
+                        "Contract drift: @effect `{method} {api_path}` expects `{method}`, but `{}` only exports {:?}",
                         route.file_path, route.methods
                     ),
                 )
@@ -854,7 +854,7 @@ fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
             );
         }
 
-        // Cross-check mocked _veHttp statuses and 2xx JSON response keys against real route.ts AST
+        // Cross-check mocked _auonHttp statuses and 2xx JSON response keys against real route.ts AST
         if let Some(ret) = &func.returns {
             let non_error_keys: BTreeSet<&str> = route
                 .observed_json_keys
@@ -870,7 +870,7 @@ fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
                 let Ok(val) = serde_json::from_str::<serde_json::Value>(detail.trim()) else {
                     continue;
                 };
-                let Some(http_obj) = val.get("_veHttp").and_then(|v| v.as_object()) else {
+                let Some(http_obj) = val.get("_auonHttp").and_then(|v| v.as_object()) else {
                     continue;
                 };
                 if let Some(status) = http_obj.get("status").and_then(|v| v.as_u64()) {
@@ -880,10 +880,10 @@ fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
                     {
                         diagnostics.push(
                             Diagnostic::warning(
-                                "VE_DRIFT_STATUS",
+                                "AUON_DRIFT_STATUS",
                                 BlameLayer::BackendDefect,
                                 format!(
-                                    "Contract-Drift: @effect `{method} {api_path}` Outcome `{}` mockt HTTP {}, aber `{}` liefert statisch nur {:?}",
+                                    "Contract drift: @effect `{method} {api_path}` outcome `{}` mocks HTTP {}, but `{}` statically returns only {:?}",
                                     out.name, status_u16, route.file_path, route.observed_statuses
                                 ),
                             )
@@ -896,10 +896,10 @@ fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
                                 if !non_error_keys.contains(k.as_str()) {
                                     diagnostics.push(
                                         Diagnostic::warning(
-                                            "VE_DRIFT_FIELD",
+                                            "AUON_DRIFT_FIELD",
                                             BlameLayer::BackendDefect,
                                             format!(
-                                                "Contract-Drift: UI-Stub `{method} {api_path}` ({}) erwartet JSON-Feld `{k}`, das in `{}` nicht zurückgegeben wird (gefunden: {:?})",
+                                                "Contract drift: UI stub `{method} {api_path}` ({}) expects JSON field `{k}`, which is not returned by `{}` (found: {:?})",
                                                 out.name, route.file_path, non_error_keys
                                             ),
                                         )
@@ -929,10 +929,10 @@ fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
                 None => {
                     diagnostics.push(
                         Diagnostic::error(
-                            "VE_DRIFT_ROUTE",
+                            "AUON_DRIFT_ROUTE",
                             BlameLayer::BackendDefect,
                             format!(
-                                "Contract-Drift: UI-Komponente `<{} />` ruft `fetch(\"{} {}\")` auf, aber es existiert keine passende Next.js API-Route",
+                                "Contract drift: UI component `<{} />` calls `fetch(\"{} {}\")`, but no matching API route exists",
                                 comp.name, fc.method, clean_url
                             ),
                         )
@@ -945,10 +945,10 @@ fn check_contract_drift(spec: &ProjectSpec, diagnostics: &mut Vec<Diagnostic>) {
                     {
                         diagnostics.push(
                             Diagnostic::error(
-                                "VE_DRIFT_METHOD",
+                                "AUON_DRIFT_METHOD",
                                 BlameLayer::BackendDefect,
                                 format!(
-                                    "Contract-Drift: UI-Komponente `<{} />` sendet `{} {}`, aber `{}` exportiert nur {:?}",
+                                    "Contract drift: UI component `<{} />` sends `{} {}`, but `{}` only exports {:?}",
                                     comp.name, fc.method, clean_url, route.file_path, route.methods
                                 ),
                             )
@@ -1049,7 +1049,7 @@ mod tests {
         let report = check_project(&spec);
         assert!(!report.spec_valid);
         assert!(report.diagnostics.iter().any(|d| {
-            d.code == "VE002"
+            d.code == "AUON002"
                 && d.blame == BlameLayer::SpecDefect
                 && d.message.contains("weak_password")
         }));
@@ -1128,14 +1128,14 @@ mod tests {
         assert!(report.spec_valid);
         assert!(!report.ui_static_valid);
         assert!(report.diagnostics.iter().any(|d| {
-            d.code == "VE103"
+            d.code == "AUON103"
                 && d.blame == BlameLayer::UiStaticDefect
                 && d.message.contains("weak_password")
         }));
     }
 
     #[test]
-    fn catches_contradictory_always_invariants_as_ve008() {
+    fn catches_contradictory_always_invariants_as_auon008() {
         let mut spec = make_base_spec();
         spec.functions.clear();
         spec.states.push(StateContract {
@@ -1184,11 +1184,11 @@ mod tests {
 
         let report = check_project(&spec);
         assert!(!report.spec_valid);
-        assert!(report.diagnostics.iter().any(|d| d.code == "VE008"));
+        assert!(report.diagnostics.iter().any(|d| d.code == "AUON008"));
     }
 
     #[test]
-    fn catches_branch_violating_always_invariant_as_ve010() {
+    fn catches_branch_violating_always_invariant_as_auon010() {
         let mut spec = make_base_spec();
         spec.functions[0]
             .returns
@@ -1277,11 +1277,11 @@ mod tests {
 
         let report = check_project(&spec);
         assert!(!report.spec_valid);
-        assert!(report.diagnostics.iter().any(|d| d.code == "VE010"));
+        assert!(report.diagnostics.iter().any(|d| d.code == "AUON010"));
     }
 
     #[test]
-    fn catches_contradictory_param_and_throws_as_ve009() {
+    fn catches_contradictory_param_and_throws_as_auon009() {
         let mut spec = make_base_spec();
         spec.functions[0].returns.as_mut().unwrap().outcomes.push(OutcomeSpec {
             name: "weak_password".into(),
@@ -1300,7 +1300,7 @@ mod tests {
 
         let report = check_project(&spec);
         assert!(!report.spec_valid);
-        assert!(report.diagnostics.iter().any(|d| d.code == "VE009"));
+        assert!(report.diagnostics.iter().any(|d| d.code == "AUON009"));
     }
 
     #[test]
@@ -1347,12 +1347,12 @@ mod tests {
                     OutcomeSpec {
                         name: "ok".into(),
                         fields: vec![],
-                        detail: Some(r#"{ "_veHttp": { "status": 200, "body": { "wrongField": [] } } }"#.into()),
+                        detail: Some(r#"{ "_auonHttp": { "status": 200, "body": { "wrongField": [] } } }"#.into()),
                     },
                     OutcomeSpec {
                         name: "conflict".into(),
                         fields: vec![],
-                        detail: Some(r#"{ "_veHttp": { "status": 409, "body": { "error": "Conflict" } } }"#.into()),
+                        detail: Some(r#"{ "_auonHttp": { "status": 409, "body": { "error": "Conflict" } } }"#.into()),
                     },
                 ],
             }),
@@ -1385,8 +1385,8 @@ mod tests {
         });
 
         let report = check_project(&spec);
-        assert!(report.diagnostics.iter().any(|d| d.code == "VE_DRIFT_METHOD"));
-        assert!(report.diagnostics.iter().any(|d| d.code == "VE_DRIFT_STATUS"));
-        assert!(report.diagnostics.iter().any(|d| d.code == "VE_DRIFT_FIELD"));
+        assert!(report.diagnostics.iter().any(|d| d.code == "AUON_DRIFT_METHOD"));
+        assert!(report.diagnostics.iter().any(|d| d.code == "AUON_DRIFT_STATUS"));
+        assert!(report.diagnostics.iter().any(|d| d.code == "AUON_DRIFT_FIELD"));
     }
 }

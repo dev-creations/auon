@@ -29,12 +29,12 @@ pub struct ProjectSpec {
     pub skipped_files: Vec<SkippedFile>,
 }
 
-/// Automatisch erkannte Projekt-Runtime (z. B. Next.js App Router) inkl. geladener Runtime-Module.
+/// Automatically detected project runtime (e.g. Next.js App Router) including loaded runtime modules.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeInfo {
-    /// z. B. `"nextjs-app-router"` | `"react-vite"` | `"generic-ts"`
+    /// e.g. `"nextjs-app-router"` | `"react-vite"` | `"generic-ts"`
     pub id: String,
-    /// z. B. `"Next.js (App Router)"`
+    /// e.g. `"Next.js (App Router)"`
     pub name: String,
     #[serde(default)]
     pub version: Option<String>,
@@ -52,31 +52,30 @@ fn default_true_flag() -> bool {
     true
 }
 
-/// Modulare Runtime-Warnregel: Jede Runtime (z. B. Next.js, Vite, Remix) kann bekannte
-/// Framework-/Dev-Mode-Fehler registrieren, die nur bei dieser Runtime als `⚠ WARN`
-/// statt als harter App-Fehler gewertet werden.
+/// Modular runtime warning rule: each runtime (e.g. Next.js, Vite, Remix) can register known
+/// framework/dev-mode errors that are treated as `⚠ WARN` instead of a hard app error for that runtime.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeWarningRule {
     pub id: String,
-    /// Quelle: `"pageerror"` | `"console_error"` | `"any"`
+    /// Source: `"pageerror"` | `"console_error"` | `"any"`
     pub source: String,
-    /// Alle Teilstrings müssen (case-insensitive) im Fehlertext vorkommen
+    /// All substrings must appear (case-insensitively) in the error message
     pub match_all: Vec<String>,
-    /// Kurzer Titel für die Check-Zeile
+    /// Short title for the check line
     pub label: String,
-    /// Erklärung, warum diese Runtime den Fehler als Warnung einstuft
+    /// Explanation of why this runtime classifies the error as a warning
     pub reason: String,
-    /// Optionaler Upstream-Issue-Verweis (z. B. `"vercel/next.js#99032"`)
+    /// Optional upstream issue reference (e.g. `"vercel/next.js#99032"`)
     #[serde(default)]
     pub reference: Option<String>,
-    /// Optionales Runtime-Modul, über das die Regel ein-/ausgeschaltet werden kann
+    /// Optional runtime module that controls enabling/disabling this rule
     #[serde(default)]
     pub module_id: Option<String>,
     #[serde(default = "default_true_flag")]
     pub enabled: bool,
 }
 
-/// Runtime-abhängige Watch-Konfiguration (welche Verzeichnisse überwacht, welche Build-Artefakte ignoriert werden).
+/// Runtime-dependent watch configuration (which directories are watched and which build artifacts are ignored).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeWatchConfig {
     #[serde(default)]
@@ -152,7 +151,7 @@ pub struct RuntimeModuleInfo {
     pub stats: Option<String>,
 }
 
-/// Ausführbarer Business-Logik-Vertrag (`@case`) für reine Domain-Funktionen (z. B. `lib/**`).
+/// Executable business logic contract (`@case`) for pure domain functions (e.g. `lib/**`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LogicCaseSpec {
     pub function_name: String,
@@ -164,20 +163,20 @@ pub struct LogicCaseSpec {
     pub location: SourceLocation,
 }
 
-/// Mehrstufige End-to-End User Story (`@story`) mit Schritten, `.env`-Vorbedingungen, Assertions & automatischem `@cleanup`.
+/// Multi-step end-to-end user story (`@story`) with steps, `.env` preconditions, assertions & automatic `@cleanup`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UserStorySpec {
     pub id: String,
     pub title: String,
     pub feature: String,
     pub description: Option<String>,
-    /// `"component"` oder `"page"`
+    /// `"component"` or `"page"`
     pub target_kind: String,
-    /// Komponentenname (z. B. `PlanSelector`) oder Page-Route (z. B. `/[lang]/pricing`)
+    /// Component name (e.g. `PlanSelector`) or page route (e.g. `/[lang]/pricing`)
     pub target: String,
     #[serde(default)]
     pub target_file: Option<String>,
-    /// Explizite Test-Rolle für echte Browser-Ausführung (`@as guest | user | admin`)
+    /// Explicit test role for real browser execution (`@as guest | user | admin`)
     #[serde(default)]
     pub role: Option<String>,
     #[serde(default)]
@@ -185,17 +184,17 @@ pub struct UserStorySpec {
     #[serde(default)]
     pub props_json: Option<String>,
     pub steps: Vec<StoryStep>,
-    /// Automatische Aufräumschritte (`@cleanup`), die im Browser-Runner garantiert im `finally`-Block laufen.
+    /// Automatic cleanup steps (`@cleanup`) guaranteed to run in the browser runner's `finally` block.
     #[serde(default)]
     pub cleanup: Vec<CleanupStep>,
     pub location: SourceLocation,
 }
 
-/// Garantiert im `finally`-Block ausgeführter Aufräumschritt einer schreibenden User Story (`@cleanup`).
+/// Cleanup step of a mutating user story (`@cleanup`), guaranteed to run in the `finally` block.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CleanupStep {
-    /// Authentifizierter HTTP-Cleanup-Request über dieselbe Browser-Session (`@cleanup api DELETE /api/decks/{{deckId}}`)
+    /// Authenticated HTTP cleanup request over the same browser session (`@cleanup api DELETE /api/decks/{{deckId}}`)
     Api {
         method: String,
         path: String,
@@ -204,7 +203,7 @@ pub enum CleanupStep {
         #[serde(default)]
         expected_status: Option<u16>,
     },
-    /// UI-basierter Cleanup-Schritt im Browser (`@cleanup goto "/en/decks"`, `@cleanup click "deck-delete-{{deckId}}"`)
+    /// UI-based cleanup step in the browser (`@cleanup goto "/en/decks"`, `@cleanup click "deck-delete-{{deckId}}"`)
     Ui { step: StoryStep },
 }
 
@@ -234,7 +233,7 @@ pub enum StoryAssertion {
     Called { effect: String, negated: bool },
     CalledWith { effect: String, subset_json: String },
     Error { expected: bool },
-    /// Echter Netzwerk-Request im Browser (`@step expect api POST /api/decks -> 200 save deckId = response.deckId`)
+    /// Real network request in the browser (`@step expect api POST /api/decks -> 200 save deckId = response.deckId`)
     Api {
         method: String,
         path: String,
@@ -277,8 +276,8 @@ impl ProjectSpec {
     }
 }
 
-/// Vergleicht eine Next.js-Route (inkl. dynamischer Segmente wie `/[lang]/dashboard` oder `[...slug]`)
-/// gegen eine konkrete oder parametrisierte Ziel-Route (z. B. `/en/dashboard` oder `/{lang}/dashboard`).
+/// Matches a Next.js route (including dynamic segments like `/[lang]/dashboard` or `[...slug]`)
+/// against a concrete or parameterized target route (e.g. `/en/dashboard` or `/{lang}/dashboard`).
 pub fn routes_match(pattern: &str, candidate: &str) -> bool {
     let p_clean = pattern.split('?').next().unwrap_or(pattern).trim_end_matches('/');
     let c_clean = candidate.split('?').next().unwrap_or(candidate).trim_end_matches('/');
@@ -559,7 +558,7 @@ pub struct ApiParamSchema {
     pub required: bool,
     #[serde(default)]
     pub example: Option<String>,
-    /// Quelle: `"segment"` | `"searchParams"` | `"request.json"` | `"zod"`
+    /// Source: `"segment"` | `"searchParams"` | `"request.json"` | `"zod"`
     #[serde(default)]
     pub source: String,
 }

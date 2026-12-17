@@ -23,7 +23,7 @@ impl NextJsRuntimePlugin {
             id: self.id().to_string(),
             name: self.name().to_string(),
             version,
-            signals: vec!["Manuell aktiviert (auon.config.json)".to_string()],
+            signals: vec!["Manually enabled (auon.config.json)".to_string()],
             modules: default_nextjs_modules(),
             watch: Some(default_nextjs_watch_config()),
             warning_rules: default_nextjs_warning_rules(),
@@ -41,7 +41,7 @@ fn default_nextjs_warning_rules() -> Vec<RuntimeWarningRule> {
                 "cannot have a negative time stamp".to_string(),
             ],
             label: "Next.js Dev Performance-Track Bug".to_string(),
-            reason: "Bekannter Next.js 16 / React 19 Dev-Mode-Bug in performance.measure() (tritt nur in `next dev` auf, betrifft nicht Production)."
+            reason: "Known Next.js 16 / React 19 dev-mode bug in performance.measure() (occurs only in `next dev`, does not affect production)."
                 .to_string(),
             reference: Some("vercel/next.js#99032 · facebook/react#37561".to_string()),
             module_id: Some(MODULE_DEV_WARNINGS.to_string()),
@@ -55,7 +55,7 @@ fn default_nextjs_warning_rules() -> Vec<RuntimeWarningRule> {
                 "cannot be negative".to_string(),
             ],
             label: "Next.js Dev Performance-Track Bug (Firefox)".to_string(),
-            reason: "Bekannter Next.js 16 / React 19 Dev-Mode-Bug in performance.measure() unter Gecko/Firefox (tritt nur in `next dev` auf, betrifft nicht Production)."
+            reason: "Known Next.js 16 / React 19 dev-mode bug in performance.measure() under Gecko/Firefox (occurs only in `next dev`, does not affect production)."
                 .to_string(),
             reference: Some("vercel/next.js#99032 · facebook/react#37561".to_string()),
             module_id: Some(MODULE_DEV_WARNINGS.to_string()),
@@ -92,7 +92,7 @@ fn default_nextjs_watch_config() -> RuntimeWatchConfig {
             ".jsx".to_string(),
             ".mjs".to_string(),
         ],
-        strategy_description: "Next.js App Router Watch: app/api/**/route.ts & services/** → HTTP/API Engine · app/**/page.tsx, components/** & lib/** → VE Core · ignoriert .next/, app/generated/ & node_modules/."
+        strategy_description: "Next.js App Router Watch: app/api/**/route.ts & services/** → HTTP/API Engine · app/**/page.tsx, components/** & lib/** → Auon Core · ignores .next/, app/generated/ & node_modules/."
             .to_string(),
     }
 }
@@ -102,7 +102,7 @@ fn default_nextjs_modules() -> Vec<RuntimeModuleInfo> {
         RuntimeModuleInfo {
             id: MODULE_APP_ROUTER_ROUTES.to_string(),
             name: "App Router Discovery".to_string(),
-            description: "Erkennt app/**/page.tsx, app/api/**/route.ts, Layouts und dynamische [param]-Segmente."
+            description: "Detects app/**/page.tsx, app/api/**/route.ts, layouts, and dynamic [param] segments."
                 .to_string(),
             enabled: true,
             stats: None,
@@ -110,7 +110,7 @@ fn default_nextjs_modules() -> Vec<RuntimeModuleInfo> {
         RuntimeModuleInfo {
             id: MODULE_API_SCHEMA.to_string(),
             name: "API Request/Response Schema & Params".to_string(),
-            description: "Extrahiert Path-Params, searchParams.get(), request.json()/Zod-Body-Felder und NextResponse.json()-Antworten pro Methode & Statuscode."
+            description: "Extracts path params, searchParams.get(), request.json()/Zod body fields, and NextResponse.json() responses per method & status code."
                 .to_string(),
             enabled: true,
             stats: None,
@@ -118,15 +118,15 @@ fn default_nextjs_modules() -> Vec<RuntimeModuleInfo> {
         RuntimeModuleInfo {
             id: MODULE_RSC_SANDBOX.to_string(),
             name: "RSC & Next.js Sandbox Shims".to_string(),
-            description: "Deterministische Shims für next/navigation, next/headers, next/cache, next/image, next/link und Tailwind CSS."
+            description: "Deterministic shims for next/navigation, next/headers, next/cache, next/image, next/link, and Tailwind CSS."
                 .to_string(),
             enabled: true,
             stats: None,
         },
         RuntimeModuleInfo {
             id: MODULE_DEV_WARNINGS.to_string(),
-            name: "Next.js Dev-Mode Warnregeln".to_string(),
-            description: "Registriert bekannte Next.js-Dev-Mode-Framework-Bugs (z. B. negative Performance.measure Timestamps in next dev) als ⚠ WARN statt als harten App-Fehler."
+            name: "Next.js Dev-Mode Warning Rules".to_string(),
+            description: "Registers known Next.js dev-mode framework bugs (e.g. negative Performance.measure timestamps in next dev) as ⚠ WARN instead of hard app errors."
                 .to_string(),
             enabled: true,
             stats: None,
@@ -245,22 +245,22 @@ impl RuntimePlugin for NextJsRuntimePlugin {
             match m.id.as_str() {
                 MODULE_APP_ROUTER_ROUTES => {
                     m.stats = Some(format!(
-                        "{} Pages · {} API-Routen",
+                        "{} pages · {} API routes",
                         spec.pages.len(),
                         spec.api_routes.len()
                     ));
                 }
                 MODULE_API_SCHEMA => {
                     m.stats = Some(if m.enabled {
-                        format!("{total_methods} Handler · {total_params} Parameter/Felder")
+                        format!("{total_methods} handlers · {total_params} params/fields")
                     } else {
-                        "Deaktiviert".to_string()
+                        "Disabled".to_string()
                     });
                 }
                 MODULE_RSC_SANDBOX => {
                     let rsc_count = spec.pages.iter().filter(|p| p.is_async_rsc).count();
                     m.stats = Some(format!(
-                        "{rsc_count} RSC-Pages · {} CSS-Dateien",
+                        "{rsc_count} RSC pages · {} CSS files",
                         spec.stylesheets.len()
                     ));
                 }
@@ -272,11 +272,11 @@ impl RuntimePlugin for NextJsRuntimePlugin {
                         .count();
                     m.stats = Some(if m.enabled && active_rules > 0 {
                         format!(
-                            "{active_rules} aktive {}",
-                            if active_rules == 1 { "Warnregel" } else { "Warnregeln" }
+                            "{active_rules} active {}",
+                            if active_rules == 1 { "warning rule" } else { "warning rules" }
                         )
                     } else {
-                        "Deaktiviert".to_string()
+                        "Disabled".to_string()
                     });
                 }
                 _ => {}
@@ -287,8 +287,8 @@ impl RuntimePlugin for NextJsRuntimePlugin {
 
 const HTTP_METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
-/// Extrahiert pro exportiertem Next.js-Route-Handler (`GET`, `POST`, …) das typisierte
-/// Request-/Response-Schema direkt aus dem OXC-AST (Path-Params, Query-Params, Body-Felder, Responses).
+/// Extracts the typed request/response schema directly from the OXC AST for each exported
+/// Next.js route handler (`GET`, `POST`, …) (path params, query params, body fields, responses).
 pub fn extract_nextjs_api_schemas(
     route: &str,
     source: &str,
@@ -1393,7 +1393,7 @@ export async function POST(request: Request) {
     fn runtime_warning_rules_are_runtime_scoped_and_toggleable() {
         use crate::runtimes::{resolve_runtime, RuntimeOptions};
 
-        let tmp = std::env::temp_dir().join(format!("ve_rt_warn_test_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("auon_rt_warn_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&tmp);
         std::fs::write(
             tmp.join("package.json"),

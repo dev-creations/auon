@@ -5,8 +5,8 @@ use crate::{driver_runner, DriverSelection, EngineError, RunOptions};
 
 use super::{EngineOutput, EngineRunContext, VerificationEnginePlugin};
 
-/// Modulares Run-Tool für Auon Core:
-/// deterministische `@case` Business-Logik + isolierte `@ui.action` Sandbox-Branch- & Race-Verifikation.
+/// Modular run tool for Auon Core:
+/// deterministic `@case` business logic + isolated `@ui.action` sandbox branch & race verification.
 pub struct AuonCoreEnginePlugin;
 
 impl VerificationEnginePlugin for AuonCoreEnginePlugin {
@@ -82,12 +82,12 @@ impl VerificationEnginePlugin for AuonCoreEnginePlugin {
 
             let r_ui = h_ui.map(|h| {
                 h.join()
-                    .map_err(|_| EngineError::Driver("UI-Verifier Thread abgestürzt".into()))
+                    .map_err(|_| EngineError::Driver("UI verifier thread panicked".into()))
                     .and_then(|r| r)
             });
             let r_logic = h_logic.map(|h| {
                 h.join()
-                    .map_err(|_| EngineError::Driver("Logik-Verifier Thread abgestürzt".into()))
+                    .map_err(|_| EngineError::Driver("Logic verifier thread panicked".into()))
                     .and_then(|r| r)
             });
             (r_ui, r_logic)

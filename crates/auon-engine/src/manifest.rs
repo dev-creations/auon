@@ -11,10 +11,10 @@ pub fn build_manifest(spec: &ProjectSpec) -> BranchManifest {
     build_manifest_for_components(spec, &[])
 }
 
-/// Erzeugt das deterministische `BranchManifest`.
-/// Wenn `component_filter` gesetzt ist oder das Projekt `async` RSC-Pages enthält, werden die
-/// gewählten/annotierten Client-Komponenten direkt mit typ-synthetisierten Props mountbar gemacht,
-/// ohne Server-Only-Code (`prisma`, `next/headers`, `fs`) in den Browser-Bundle zu ziehen.
+/// Builds the deterministic `BranchManifest`.
+/// When `component_filter` is set or the project contains `async` RSC pages, the
+/// selected/annotated client components are made directly mountable with type-synthesized props
+/// without pulling server-only code (`prisma`, `next/headers`, `fs`) into the browser bundle.
 pub fn build_manifest_for_components(
     spec: &ProjectSpec,
     component_filter: &[String],
@@ -530,7 +530,7 @@ fn synthesize_discovered_fetch_outcomes(spec: &ProjectSpec, url: &str) -> Vec<Ef
     let mut outcomes = vec![EffectOutcomeDef {
         name: "ok".into(),
         fields: vec![],
-        symbolic_payload: json!({ "_veHttp": { "status": 200, "body": { "status": "ok", "ok": true } } }),
+        symbolic_payload: json!({ "_auonHttp": { "status": 200, "body": { "status": "ok", "ok": true } } }),
     }];
 
     if let Some(api) = spec.find_api_route(url) {
@@ -545,7 +545,7 @@ fn synthesize_discovered_fetch_outcomes(spec: &ProjectSpec, url: &str) -> Vec<Ef
                 name: code.clone(),
                 fields: vec![],
                 symbolic_payload: json!({
-                    "_veHttp": {
+                    "_auonHttp": {
                         "status": status,
                         "body": { "error": { "code": code, "message": format!("«{code}.message»") } }
                     }
@@ -558,7 +558,7 @@ fn synthesize_discovered_fetch_outcomes(spec: &ProjectSpec, url: &str) -> Vec<Ef
         outcomes.push(EffectOutcomeDef {
             name: "network_error".into(),
             fields: vec![],
-            symbolic_payload: json!({ "_veHttp": { "networkError": true } }),
+            symbolic_payload: json!({ "_auonHttp": { "networkError": true } }),
         });
     }
 
@@ -576,7 +576,7 @@ fn build_symbolic_payload(
 ) -> Value {
     if kind == EffectKind::Fetch {
         if outcome_name == "network_error" {
-            return json!({ "_veHttp": { "networkError": true } });
+            return json!({ "_auonHttp": { "networkError": true } });
         }
         if outcome_name == "ok" {
             let mut body = Map::new();
@@ -590,7 +590,7 @@ fn build_symbolic_payload(
                     symbolic_value: sym,
                 });
             }
-            return json!({ "_veHttp": { "status": 200, "body": body } });
+            return json!({ "_auonHttp": { "status": 200, "body": body } });
         }
         let status = match outcome_name {
             "rate_limited" => 429,
@@ -603,7 +603,7 @@ fn build_symbolic_payload(
         };
         let msg = detail.unwrap_or("«error.message»");
         return json!({
-            "_veHttp": {
+            "_auonHttp": {
                 "status": status,
                 "body": { "error": { "code": outcome_name, "message": msg } }
             }
@@ -661,7 +661,7 @@ fn build_symbolic_payload(
     Value::Object(payload_obj)
 }
 
-/// Synthetisiert typkonforme symbolische Props aus TypeScript-Typen (z. B. `NewsLetterFormLabels`, `LoginFormProps`).
+/// Synthesizes type-conforming symbolic props from TypeScript types (e.g. `NewsLetterFormLabels`, `LoginFormProps`).
 fn synthesize_component_props(spec: &ProjectSpec, fields: &[FieldDef]) -> BTreeMap<String, Value> {
     let mut map = BTreeMap::new();
     for f in fields {

@@ -9,20 +9,20 @@ use auon_model_checker::ModelCheckReport;
 
 use crate::FullCheckResult;
 
-/// Generiert menschenlesbare Markdown-Dokumentation inkl. Mermaid-Flussdiagramm direkt aus Code-Contracts.
+/// Generates human-readable Markdown documentation including Mermaid flowcharts directly from code contracts.
 pub fn generate_markdown(spec: &ProjectSpec, report: &ModelCheckReport) -> String {
     let mut out = String::new();
-    out.push_str(&format!("# {} — Verifizierte Spezifikation\n\n", spec.project_name));
+    out.push_str(&format!("# {} — Verified Specification\n\n", spec.project_name));
     out.push_str(&format!(
-        "- **Spec-Status:** {}\n",
+        "- **Spec Status:** {}\n",
         if report.spec_valid { "VERIFIED" } else { "SPEC_DEFECT" }
     ));
     out.push_str(&format!(
-        "- **Statischer UI-Status:** {}\n",
+        "- **Static UI Status:** {}\n",
         if report.ui_static_valid { "VERIFIED" } else { "UI_STATIC_DEFECT" }
     ));
     out.push_str(&format!(
-        "- **Erfasst:** {} Funktions-Contracts, {} UI-Komponenten, {} Invarianten, {} Routen\n\n",
+        "- **Discovered:** {} function contracts, {} UI components, {} invariants, {} routes\n\n",
         report.checked_functions,
         report.checked_ui_components,
         report.checked_invariants,
@@ -30,19 +30,19 @@ pub fn generate_markdown(spec: &ProjectSpec, report: &ModelCheckReport) -> Strin
     ));
 
     if !spec.states.is_empty() {
-        out.push_str("## System-Zustände & Invarianten\n\n");
+        out.push_str("## System States & Invariants\n\n");
         for st in &spec.states {
             out.push_str(&format!("### `{}` (`{}`)\n\n", st.name, st.location.file));
             if let Some(doc) = &st.doc {
                 out.push_str(&format!("{doc}\n\n"));
             }
-            out.push_str("| Feld | Typ |\n|---|---|\n");
+            out.push_str("| Field | Type |\n|---|---|\n");
             for f in &st.fields {
                 out.push_str(&format!("| `{}` | `{}` |\n", f.name, f.ty));
             }
             out.push('\n');
             if !st.invariants.is_empty() {
-                out.push_str("**Invarianten:**\n");
+                out.push_str("**Invariants:**\n");
                 for inv in &st.invariants {
                     out.push_str(&format!("- `{:?}`: `{}`\n", inv.kind, inv.expression));
                 }
@@ -52,14 +52,14 @@ pub fn generate_markdown(spec: &ProjectSpec, report: &ModelCheckReport) -> Strin
     }
 
     if !spec.functions.is_empty() {
-        out.push_str("## Funktions- & Effekt-Contracts\n\n");
+        out.push_str("## Function & Effect Contracts\n\n");
         for f in &spec.functions {
             out.push_str(&format!("### `{}` (`{}`)\n\n", f.name, f.module_path));
             if let Some(doc) = &f.doc {
                 out.push_str(&format!("{doc}\n\n"));
             }
             if !f.params.is_empty() {
-                out.push_str("**Parameter:**\n");
+                out.push_str("**Parameters:**\n");
                 for p in &f.params {
                     if let Some(c) = &p.constraint {
                         out.push_str(&format!("- `{}` (`{}`): `{}`\n", p.name, p.ts_type, c));
@@ -70,7 +70,7 @@ pub fn generate_markdown(spec: &ProjectSpec, report: &ModelCheckReport) -> Strin
                 out.push('\n');
             }
             if !f.throws.is_empty() {
-                out.push_str("**Synchrone Fehler (`@throws`):**\n");
+                out.push_str("**Synchronous Errors (`@throws`):**\n");
                 for t in &f.throws {
                     out.push_str(&format!("- `{}`\n", t.condition));
                 }
@@ -82,8 +82,8 @@ pub fn generate_markdown(spec: &ProjectSpec, report: &ModelCheckReport) -> Strin
                     .within_ms
                     .map(|ms| format!(" (within {ms}ms)"))
                     .unwrap_or_default();
-                out.push_str(&format!("**Ausgänge ({async_label}{budget}):**\n\n"));
-                out.push_str("| Outcome | Felder |\n|---|---|\n");
+                out.push_str(&format!("**Outcomes ({async_label}{budget}):**\n\n"));
+                out.push_str("| Outcome | Fields |\n|---|---|\n");
                 for o in &ret.outcomes {
                     let fields = if o.fields.is_empty() {
                         "—".to_string()
@@ -98,7 +98,7 @@ pub fn generate_markdown(spec: &ProjectSpec, report: &ModelCheckReport) -> Strin
     }
 
     if !spec.ui_components.is_empty() {
-        out.push_str("## UI-Komponenten & Branch-Flüsse\n\n");
+        out.push_str("## UI Components & Branch Flows\n\n");
         for comp in &spec.ui_components {
             if comp.actions.is_empty() {
                 continue;
@@ -137,7 +137,7 @@ pub fn generate_markdown(spec: &ProjectSpec, report: &ModelCheckReport) -> Strin
             if let Some(doc) = &hc.doc {
                 out.push_str(&format!("{doc}\n\n"));
             }
-            out.push_str("| Case | Status | Erwartete Felder / Body |\n|---|---|---|\n");
+            out.push_str("| Case | Status | Expected Fields / Body |\n|---|---|---|\n");
             for c in &hc.cases {
                 let mut exp = Vec::new();
                 for b in &c.expected_body_contains {
@@ -158,11 +158,11 @@ pub fn generate_markdown(spec: &ProjectSpec, report: &ModelCheckReport) -> Strin
     }
 
     if !spec.types.is_empty() {
-        out.push_str("## Extrahierte TypeScript-Typen\n\n");
+        out.push_str("## Extracted TypeScript Types\n\n");
         for (name, td) in &spec.types {
             if let TypeKind::DiscriminatedUnion { discriminant, variants } = &td.kind {
                 out.push_str(&format!(
-                    "- **`{name}`** (Discriminated Union auf `{discriminant}`): {}\n",
+                    "- **`{name}`** (discriminated union on `{discriminant}`): {}\n",
                     variants
                         .iter()
                         .map(|v| format!("`{}`", v.name))
@@ -194,58 +194,58 @@ fn format_effect(eff: &UiExpectedEffect) -> String {
 
 fn format_story_step(step: &StoryStep) -> String {
     match step {
-        StoryStep::Fill { target, value } => format!("Eingabe `{target}` = `\"{value}\"`"),
-        StoryStep::Click { target } => format!("Klick auf `{target}`"),
+        StoryStep::Fill { target, value } => format!("Fill `{target}` = `\"{value}\"`"),
+        StoryStep::Click { target } => format!("Click `{target}`"),
         StoryStep::Check { target, checked } => {
             if *checked {
-                format!("Checkbox `{target}` aktivieren")
+                format!("Check checkbox `{target}`")
             } else {
-                format!("Checkbox `{target}` deaktivieren")
+                format!("Uncheck checkbox `{target}`")
             }
         }
-        StoryStep::Select { target, value } => format!("Auswahl `{target}` → `\"{value}\"`"),
-        StoryStep::Submit => "Formular absenden (`submit`)".to_string(),
-        StoryStep::Choose { effect, outcome } => format!("Effekt `{effect}` → `{outcome}`"),
-        StoryStep::SetLocale { locale } => format!("Sprache setzen: `{locale}`"),
-        StoryStep::Navigate { route } => format!("Navigieren zu `{route}`"),
-        StoryStep::WaitMs { ms } => format!("Warten `{ms}ms`"),
+        StoryStep::Select { target, value } => format!("Select `{target}` → `\"{value}\"`"),
+        StoryStep::Submit => "Submit form (`submit`)".to_string(),
+        StoryStep::Choose { effect, outcome } => format!("Effect `{effect}` → `{outcome}`"),
+        StoryStep::SetLocale { locale } => format!("Set locale: `{locale}`"),
+        StoryStep::Navigate { route } => format!("Navigate to `{route}`"),
+        StoryStep::WaitMs { ms } => format!("Wait `{ms}ms`"),
         StoryStep::Expect { assertion } => match assertion {
             StoryAssertion::Text { text, negated } => {
                 if *negated {
-                    format!("Erwarte Text NICHT sichtbar: `\"{text}\"`")
+                    format!("Expect text NOT visible: `\"{text}\"`")
                 } else {
-                    format!("Erwarte Text: `\"{text}\"`")
+                    format!("Expect text: `\"{text}\"`")
                 }
             }
             StoryAssertion::Disabled { target, expected } => {
                 format!(
-                    "Erwarte `{target}` {}",
-                    if *expected { "deaktiviert" } else { "aktiviert" }
+                    "Expect `{target}` {}",
+                    if *expected { "disabled" } else { "enabled" }
                 )
             }
             StoryAssertion::Visible { target, expected } => {
                 format!(
-                    "Erwarte `{target}` {}",
-                    if *expected { "sichtbar" } else { "verborgen" }
+                    "Expect `{target}` {}",
+                    if *expected { "visible" } else { "hidden" }
                 )
             }
-            StoryAssertion::Route { path } => format!("Erwarte Route `{path}`"),
-            StoryAssertion::NotFound => "Erwarte 404 / Not-Found-Ansicht".to_string(),
+            StoryAssertion::Route { path } => format!("Expect route `{path}`"),
+            StoryAssertion::NotFound => "Expect 404 / Not Found view".to_string(),
             StoryAssertion::Called { effect, negated } => {
                 if *negated {
-                    format!("Erwarte Effekt `{effect}` NICHT aufgerufen")
+                    format!("Expect effect `{effect}` NOT called")
                 } else {
-                    format!("Erwarte Effekt `{effect}` aufgerufen")
+                    format!("Expect effect `{effect}` called")
                 }
             }
             StoryAssertion::CalledWith { effect, subset_json } => {
-                format!("Erwarte `{effect}` mit Payload `{subset_json}`")
+                format!("Expect `{effect}` with payload `{subset_json}`")
             }
             StoryAssertion::Error { expected } => {
                 if *expected {
-                    "Erwarte Fehlerzustand".to_string()
+                    "Expect error state".to_string()
                 } else {
-                    "Erwarte keinen Fehler".to_string()
+                    "Expect no error".to_string()
                 }
             }
             StoryAssertion::Api {
@@ -256,9 +256,9 @@ fn format_story_step(step: &StoryStep) -> String {
                 save_path,
             } => {
                 if let (Some(v), Some(p)) = (save_var, save_path) {
-                    format!("Erwarte Live-API `{method} {path}` → HTTP `{status}` (speichere `{v} = response.{p}`)")
+                    format!("Expect live API `{method} {path}` → HTTP `{status}` (save `{v} = response.{p}`)")
                 } else {
-                    format!("Erwarte Live-API `{method} {path}` → HTTP `{status}`")
+                    format!("Expect live API `{method} {path}` → HTTP `{status}`")
                 }
             }
         },
@@ -300,7 +300,7 @@ impl LiveStatus {
             LiveStatus::Verified => "✅ VERIFIED",
             LiveStatus::Warn => "⚠️ WARN",
             LiveStatus::Failed => "❌ FAILED",
-            LiveStatus::Unchecked => "○ Ungeprüft",
+            LiveStatus::Unchecked => "○ Unchecked",
         }
     }
 
@@ -318,7 +318,7 @@ impl LiveStatus {
             LiveStatus::Verified => "VERIFIED",
             LiveStatus::Warn => "WARN",
             LiveStatus::Failed => "FAILED",
-            LiveStatus::Unchecked => "UNGEPRÜFT",
+            LiveStatus::Unchecked => "UNCHECKED",
         }
     }
 }
@@ -402,7 +402,7 @@ fn group_stories_by_feature(stories: &[UserStorySpec]) -> BTreeMap<String, Vec<&
     let mut grouped: BTreeMap<String, Vec<&UserStorySpec>> = BTreeMap::new();
     for s in stories {
         let feat = if s.feature.trim().is_empty() {
-            "Allgemein".to_string()
+            "General".to_string()
         } else {
             s.feature.clone()
         };
@@ -488,14 +488,14 @@ fn slugify(s: &str) -> String {
         .to_string()
 }
 
-/// Generiert eine vollständige, lebende Produkt-Dokumentation in Markdown
-/// inklusive Live-Verifikationsstatus, co-located User Stories, API-Referenz,
-/// Business-Logik-Regeln, UI-Verträgen und Coverage.
+/// Generates complete living product documentation in Markdown
+/// including live verification status, co-located user stories, API reference,
+/// business logic rules, UI contracts, and coverage.
 pub fn generate_living_markdown(state: &FullCheckResult) -> String {
     let spec = &state.spec;
     let (passed, total, failed, any_ran) = aggregate_totals(state);
     let overall_badge = if !any_ran {
-        "○ Noch nicht verifiziert"
+        "○ Not yet verified"
     } else if state.overall_passed && failed == 0 {
         "✅ VERIFIED"
     } else {
@@ -505,12 +505,12 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "# {} — Lebende Produkt-Dokumentation\n",
+        "# {} — Living Product Documentation\n",
         spec.project_name
     );
     let _ = writeln!(
         out,
-        "> **Verifikations-Stempel:** {overall_badge} · **{passed}/{total} Checks bestanden**",
+        "> **Verification Stamp:** {overall_badge} · **{passed}/{total} checks passed**",
     );
     if let Some(rt) = &spec.runtime {
         let ver = rt
@@ -523,13 +523,13 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
     if let Some(cov) = &state.coverage {
         let _ = writeln!(
             out,
-            "> **Coverage:** **{}%** ({} Hoch · {} Mittel · {} Niedrig Lücken)",
+            "> **Coverage:** **{}%** ({} high · {} medium · {} low gaps)",
             cov.overall_percent, cov.high_gap_count, cov.medium_gap_count, cov.low_gap_count
         );
     }
     let _ = writeln!(
         out,
-        "> **Inventar:** {} User Stories · {} Pages · {} API-Routen · {} Logik-Regeln (`@case`) · {} UI-Komponenten\n",
+        "> **Inventory:** {} user stories · {} pages · {} API routes · {} logic rules (`@case`) · {} UI components\n",
         spec.stories.len(),
         spec.pages.len(),
         spec.api_routes.len(),
@@ -539,8 +539,8 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
 
     // Coverage Dimensions
     if let Some(cov) = &state.coverage {
-        out.push_str("## Abdeckung nach Dimension\n\n");
-        out.push_str("| Dimension | Quote | Details |\n|---|---:|---|\n");
+        out.push_str("## Coverage by Dimension\n\n");
+        out.push_str("| Dimension | Coverage | Details |\n|---|---:|---|\n");
         for d in &cov.dimensions {
             let _ = writeln!(out, "| {} | **{}%** | {} |", d.label, d.percent, d.detail);
         }
@@ -549,11 +549,11 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
 
     // 1. Co-located User Stories
     out.push_str(&format!(
-        "## Verifizierte User Stories ({})\n\n",
+        "## Verified User Stories ({})\n\n",
         spec.stories.len()
     ));
     if spec.stories.is_empty() {
-        out.push_str("_Noch keine `@story`-Blöcke im Projekt definiert._\n\n");
+        out.push_str("_No `@story` blocks defined in the project yet._\n\n");
     } else {
         let grouped = group_stories_by_feature(&spec.stories);
         for (feature, stories) in grouped {
@@ -578,23 +578,23 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
                 );
                 let _ = writeln!(
                     out,
-                    "- **Route:** `{}` · **Rolle:** `@as {}` · **Quelle:** `{}`",
+                    "- **Route:** `{}` · **Role:** `@as {}` · **Source:** `{}`",
                     story.target, role, src
                 );
                 if let Some(desc) = &story.description {
-                    let _ = writeln!(out, "- **Beschreibung:** {desc}");
+                    let _ = writeln!(out, "- **Description:** {desc}");
                 }
                 if let Some(r) = res {
                     if let Some(shot) = result_screenshot_file(r) {
-                        let _ = writeln!(out, "- **Chromium-Screenshot:** `{shot}`");
+                        let _ = writeln!(out, "- **Chromium Screenshot:** `{shot}`");
                     }
                 }
-                out.push_str("\n**Ausführbare Schritte:**\n\n");
+                out.push_str("\n**Executable Steps:**\n\n");
                 for (idx, step) in story.steps.iter().enumerate() {
                     let _ = writeln!(out, "{}. {}", idx + 1, format_story_step(step));
                 }
                 if !story.cleanup.is_empty() {
-                    out.push_str("\n**Automatisches Cleanup (`finally`):**\n\n");
+                    out.push_str("\n**Automatic Cleanup (`finally`):**\n\n");
                     for (idx, cl) in story.cleanup.iter().enumerate() {
                         let _ = writeln!(out, "{}. {}", idx + 1, format_cleanup_step(cl));
                     }
@@ -602,7 +602,7 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
                 if let Some(r) = res {
                     let failed_checks: Vec<_> = r.checks.iter().filter(|c| !c.passed).collect();
                     if !failed_checks.is_empty() {
-                        out.push_str("\n**Fehlgeschlagene Prüfungen:**\n");
+                        out.push_str("\n**Failed Checks:**\n");
                         for c in failed_checks {
                             let _ = writeln!(out, "- ❌ **{}:** {}", c.label, c.detail);
                         }
@@ -614,9 +614,9 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
     }
 
     // 2. API Reference
-    out.push_str(&format!("## API-Referenz ({})\n\n", spec.api_routes.len()));
+    out.push_str(&format!("## API Reference ({})\n\n", spec.api_routes.len()));
     if !spec.api_routes.is_empty() {
-        out.push_str("| Methoden | Route | Auth | Extrahierte Parameter | Status-Codes | Verifikation |\n|---|---|---|---|---|---|\n");
+        out.push_str("| Methods | Route | Auth | Extracted Parameters | Status Codes | Verification |\n|---|---|---|---|---|---|\n");
         for api in &spec.api_routes {
             let methods = api.methods.join(", ");
             let auth = if api.requires_auth { "🔒 Auth" } else { "Public" };
@@ -648,7 +648,7 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
     // 3. Business Logic (@case)
     if !spec.logic_cases.is_empty() {
         out.push_str(&format!(
-            "## Business-Logik-Regeln (`@case` · {})\n\n",
+            "## Business Logic Rules (`@case` · {})\n\n",
             spec.logic_cases.len()
         ));
         let mut by_mod: BTreeMap<&str, Vec<&auon_ir::LogicCaseSpec>> = BTreeMap::new();
@@ -657,7 +657,7 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
         }
         for (module, cases) in by_mod {
             let _ = writeln!(out, "### `{module}`\n");
-            out.push_str("| Funktion | Regel (`@case`) | Eingabe | Erwartung | Status |\n|---|---|---|---|---|\n");
+            out.push_str("| Function | Rule (`@case`) | Input | Expected | Status |\n|---|---|---|---|---|\n");
             for c in cases {
                 let exp = if let Some(ref th) = c.expected_throws {
                     format!("throws `{th}`")
@@ -693,7 +693,7 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
         .collect();
     if !ui_with_actions.is_empty() {
         out.push_str(&format!(
-            "## UI-Verträge (`@ui.action` · {} Komponenten)\n\n",
+            "## UI Contracts (`@ui.action` · {} components)\n\n",
             ui_with_actions.len()
         ));
         for comp in ui_with_actions {
@@ -722,7 +722,7 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
     }
 
     // 5. CI/CD Integration Hint
-    out.push_str("## CI/CD-Verifikation\n\n");
+    out.push_str("## CI/CD Verification\n\n");
     out.push_str("```bash\n");
     out.push_str("auon verify . --driver all --ci --junit auon-junit.xml --summary auon-summary.md\n");
     out.push_str("auon docs . --format html --out docs/product-spec.html\n");
@@ -731,8 +731,8 @@ pub fn generate_living_markdown(state: &FullCheckResult) -> String {
     out
 }
 
-/// Generiert eine eigenständige, druck- und browserfähige HTML5-Produkt-Dokumentation
-/// mit Live-Verifikationsstatus, Seiten-Inhaltsverzeichnis, Story-Karten, API-Referenz & Business-Logik.
+/// Generates standalone, print- and browser-ready HTML5 product documentation
+/// with live verification status, sidebar table of contents, story cards, API reference & business logic.
 pub fn generate_living_html(state: &FullCheckResult) -> String {
     let spec = &state.spec;
     let (passed, total, failed, any_ran) = aggregate_totals(state);
@@ -744,7 +744,7 @@ pub fn generate_living_html(state: &FullCheckResult) -> String {
         "badge-fail"
     };
     let overall_label = if !any_ran {
-        "UNGEPRÜFT"
+        "UNCHECKED"
     } else if state.overall_passed && failed == 0 {
         "VERIFIED ✓"
     } else {
@@ -767,7 +767,7 @@ pub fn generate_living_html(state: &FullCheckResult) -> String {
     let grouped = group_stories_by_feature(&spec.stories);
 
     let mut toc = String::new();
-    let _ = writeln!(toc, r##"<a href="#overview">Übersicht &amp; Coverage</a>"##);
+    let _ = writeln!(toc, r##"<a href="#overview">Overview &amp; Coverage</a>"##);
     let _ = writeln!(
         toc,
         r##"<a href="#stories">User Stories ({})</a>"##,
@@ -784,15 +784,15 @@ pub fn generate_living_html(state: &FullCheckResult) -> String {
     }
     let _ = writeln!(
         toc,
-        r##"<a href="#apis">API-Referenz ({})</a>"##,
+        r##"<a href="#apis">API Reference ({})</a>"##,
         spec.api_routes.len()
     );
     let _ = writeln!(
         toc,
-        r##"<a href="#logic">Business-Logik ({})</a>"##,
+        r##"<a href="#logic">Business Logic ({})</a>"##,
         spec.logic_cases.len()
     );
-    let _ = writeln!(toc, r##"<a href="#cicd">CI/CD-Integration</a>"##);
+    let _ = writeln!(toc, r##"<a href="#cicd">CI/CD Integration</a>"##);
 
     let mut stories_html = String::new();
     for (feat, list) in &grouped {
@@ -824,7 +824,7 @@ pub fn generate_living_html(state: &FullCheckResult) -> String {
                     let _ = writeln!(cl_li, "<li>{}</li>", html_escape(&format_cleanup_step(cl)));
                 }
                 format!(
-                    r#"<div class="cleanup-box"><div class="cleanup-title">Automatisches Cleanup (finally)</div><ol class="steps">{cl_li}</ol></div>"#
+                    r#"<div class="cleanup-box"><div class="cleanup-title">Automatic Cleanup (finally)</div><ol class="steps">{cl_li}</ol></div>"#
                 )
             };
             let desc_html = s
@@ -937,11 +937,11 @@ pub fn generate_living_html(state: &FullCheckResult) -> String {
 
     format!(
         r#"<!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>{title} — Lebende Produkt-Dokumentation</title>
+<title>{title} — Living Product Documentation</title>
 <style>
   :root {{
     --bg: #0b0f14; --panel: #111821; --card: #151e29; --border: #223041;
@@ -1003,45 +1003,45 @@ pub fn generate_living_html(state: &FullCheckResult) -> String {
     <div class="hero" id="overview">
       <div class="hero-top">
         <div>
-          <h1>{title} — Lebende Produkt-Dokumentation</h1>
-          <div class="muted">Runtime: {runtime} · Automatisch generiert &amp; verifiziert durch Auon</div>
+          <h1>{title} — Living Product Documentation</h1>
+          <div class="muted">Runtime: {runtime} · Automatically generated &amp; verified by Auon</div>
         </div>
         <span class="badge {overall_class}">{overall_label} · {passed}/{total}</span>
       </div>
       <div class="kpis">
         <div class="kpi"><div class="kpi-val">{stories_cnt}</div><div class="kpi-lbl">User Stories (@story)</div></div>
         <div class="kpi"><div class="kpi-val">{pages_cnt}</div><div class="kpi-lbl">Pages</div></div>
-        <div class="kpi"><div class="kpi-val">{apis_cnt}</div><div class="kpi-lbl">API-Routen</div></div>
-        <div class="kpi"><div class="kpi-val">{logic_cnt}</div><div class="kpi-lbl">Logik-Regeln (@case)</div></div>
-        <div class="kpi"><div class="kpi-val">{cov_pct}</div><div class="kpi-lbl">Gesamt-Coverage</div></div>
+        <div class="kpi"><div class="kpi-val">{apis_cnt}</div><div class="kpi-lbl">API Routes</div></div>
+        <div class="kpi"><div class="kpi-val">{logic_cnt}</div><div class="kpi-lbl">Logic Rules (@case)</div></div>
+        <div class="kpi"><div class="kpi-val">{cov_pct}</div><div class="kpi-lbl">Overall Coverage</div></div>
       </div>
     </div>
 
     {cov_section}
 
     <section id="stories">
-      <h2>Verifizierte User Stories ({stories_cnt})</h2>
+      <h2>Verified User Stories ({stories_cnt})</h2>
       {stories_html}
     </section>
 
     <section id="apis">
-      <h2>API-Referenz ({apis_cnt})</h2>
+      <h2>API Reference ({apis_cnt})</h2>
       <table>
-        <thead><tr><th>Methoden</th><th>Route</th><th>Auth</th><th>Parameter</th><th>Status-Codes</th><th>Status</th></tr></thead>
+        <thead><tr><th>Methods</th><th>Route</th><th>Auth</th><th>Parameters</th><th>Status Codes</th><th>Status</th></tr></thead>
         <tbody>{apis_rows}</tbody>
       </table>
     </section>
 
     <section id="logic">
-      <h2>Business-Logik-Regeln ({logic_cnt})</h2>
+      <h2>Business Logic Rules ({logic_cnt})</h2>
       <table>
-        <thead><tr><th>Funktion</th><th>Case</th><th>Eingabe</th><th>Erwartung</th><th>Status</th></tr></thead>
+        <thead><tr><th>Function</th><th>Case</th><th>Input</th><th>Expected</th><th>Status</th></tr></thead>
         <tbody>{logic_rows}</tbody>
       </table>
     </section>
 
     <section id="cicd">
-      <h2>CI/CD-Integration</h2>
+      <h2>CI/CD Integration</h2>
       <pre><code>auon verify . --driver all --ci --junit auon-junit.xml --summary auon-summary.md
 auon docs . --format html --out docs/product-spec.html</code></pre>
     </section>
@@ -1065,7 +1065,7 @@ auon docs . --format html --out docs/product-spec.html</code></pre>
             String::new()
         } else {
             format!(
-                r#"<section><h2>Coverage-Dimensionen</h2><table><thead><tr><th>Dimension</th><th>Abdeckung</th><th>Details</th></tr></thead><tbody>{cov_rows}</tbody></table></section>"#
+                r#"<section><h2>Coverage Dimensions</h2><table><thead><tr><th>Dimension</th><th>Coverage</th><th>Details</th></tr></thead><tbody>{cov_rows}</tbody></table></section>"#
             )
         },
         stories_html = stories_html,
@@ -1096,7 +1096,7 @@ mod tests {
                 id: "story_demo".to_string(),
                 title: "US-001 · Login <Admin>".to_string(),
                 feature: "Auth".to_string(),
-                description: Some("Prüft Login".to_string()),
+                description: Some("Verifies login".to_string()),
                 target_kind: "page".to_string(),
                 target: "/en/login".to_string(),
                 target_file: Some("app/[lang]/login/page.tsx".to_string()),
@@ -1141,7 +1141,7 @@ mod tests {
         };
 
         let md = generate_living_markdown(&state);
-        assert!(md.contains("demo-app — Lebende Produkt-Dokumentation"));
+        assert!(md.contains("demo-app — Living Product Documentation"));
         assert!(md.contains("US-001 · Login <Admin>"));
         assert!(md.contains("@as guest"));
 

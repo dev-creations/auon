@@ -27,7 +27,7 @@ fn playground_dir() -> PathBuf {
 }
 
 fn make_temp_project(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ve_test_{}_{}", name, std::process::id()));
+    let dir = std::env::temp_dir().join(format!("auon_test_{}_{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src/app/register")).unwrap();
     std::fs::create_dir_all(dir.join("src/app/dashboard")).unwrap();
@@ -230,7 +230,7 @@ export function RegisterForm() {
     try {
       const res = await registerUser("ada@example.com", "ValidPass!99");
       if (res.kind === "ok") router.push("/dashboard");
-      else if (res.kind === "weak_password") setError("Allgemeiner Fehler ohne Grund");
+      else if (res.kind === "weak_password") setError("Generic error without reason");
     } finally {}
   }
   return (
@@ -567,20 +567,20 @@ fn verifies_runtime_trace_sdk_jsonl_and_exports_repro() {
         .join("runtimes")
         .join("trace-sdk")
         .join("index.mjs");
-    let trace_file = std::env::temp_dir().join(format!("ve_trace_e2e_{}.jsonl", std::process::id()));
+    let trace_file = std::env::temp_dir().join(format!("auon_trace_e2e_{}.jsonl", std::process::id()));
 
     // Emit real JSONL traces using our Node `runtimes/trace-sdk/index.mjs`!
     let script = format!(
         r#"
 import fs from "node:fs";
 import {{ pathToFileURL }} from "node:url";
-const {{ createVeTracer }} = await import(pathToFileURL({:?}).href);
+const {{ createAuonTracer }} = await import(pathToFileURL({:?}).href);
 const lines = [];
 const sink = (l) => lines.push(l);
 
 // 1. Clean passing flow
 let now = 0;
-const t1 = createVeTracer({{ sink, flowId: "sdk_flow_ok", clock: () => now }});
+const t1 = createAuonTracer({{ sink, flowId: "sdk_flow_ok", clock: () => now }});
 t1.actionStart("submit");
 now = 10; t1.stateSnapshot({{ route: "/register", user: null, submitting: true }});
 await t1.traceEffect("registerUser", async () => {{ now = 120; return {{ kind: "ok" }}; }});
@@ -588,14 +588,14 @@ now = 130; t1.stateSnapshot({{ route: "/dashboard", user: "u_1", submitting: fal
 
 // 2. Environment drift flow (latency > 2000ms budget)
 now = 0;
-const t2 = createVeTracer({{ sink, flowId: "sdk_flow_drift", clock: () => now }});
+const t2 = createAuonTracer({{ sink, flowId: "sdk_flow_drift", clock: () => now }});
 t2.actionStart("submit");
 await t2.traceEffect("registerUser", async () => {{ now = 2600; return {{ kind: "ok" }}; }});
 now = 2610; t2.stateSnapshot({{ route: "/dashboard", user: "u_2", submitting: false }});
 
 // 3. Real runtime bug flow (assumptions held, but navigated to /dashboard with user=null!)
 now = 0;
-const t3 = createVeTracer({{ sink, flowId: "sdk_flow_bug", clock: () => now }});
+const t3 = createAuonTracer({{ sink, flowId: "sdk_flow_bug", clock: () => now }});
 t3.actionStart("submit");
 await t3.traceEffect("registerUser", async () => {{ now = 80; return {{ kind: "email_taken" }}; }});
 now = 90; t3.stateSnapshot({{ route: "/dashboard", user: null, submitting: false }});
