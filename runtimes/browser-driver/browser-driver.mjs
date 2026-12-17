@@ -39,7 +39,7 @@ function loadPlaywright() {
     }
   }
   throw new Error(
-    "Playwright (`playwright-core`) nicht gefunden. Bitte `npm install` in `runtimes/browser-driver` ausführen."
+    "Playwright (`playwright-core`) not found. Please run `npm install` in `runtimes/browser-driver`."
   );
 }
 
@@ -142,14 +142,14 @@ async function handleReset(params) {
 }
 
 async function handlePerform(params) {
-  if (!page) throw new Error("Browser nicht initialisiert — zuerst `driver.reset` aufrufen");
+  if (!page) throw new Error("Browser not initialized — call `driver.reset` first");
   const scenario = params.scenario || {};
   const t0 = Date.now();
   const trace = [];
 
   // Optional deterministic API route interception when scenario specifies a Fetch payload
-  if (scenario.target_effect && scenario.injected_payload && scenario.injected_payload._veHttp) {
-    const httpSpec = scenario.injected_payload._veHttp;
+  if (scenario.target_effect && scenario.injected_payload && scenario.injected_payload._auonHttp) {
+    const httpSpec = scenario.injected_payload._auonHttp;
     const parts = String(scenario.target_effect).split(" ");
     const targetPath = parts.length === 2 ? parts[1] : parts[0];
     if (targetPath.startsWith("/")) {
@@ -178,7 +178,7 @@ async function handlePerform(params) {
         at_ms: Date.now() - t0,
         phase: "sync",
         kind: "input",
-        message: `Eingabe ${name}`,
+        message: `Input ${name}`,
         data: null,
       });
     }
@@ -199,7 +199,7 @@ async function handlePerform(params) {
     at_ms: Date.now() - t0,
     phase: "sync",
     kind: "action",
-    message: `Trigger ${scenario.trigger || "submit"} ausgeführt`,
+    message: `Triggered ${scenario.trigger || "submit"}`,
     data: null,
   });
 
@@ -211,7 +211,7 @@ async function handlePerform(params) {
 }
 
 async function handleObserve() {
-  if (!page) throw new Error("Browser nicht initialisiert");
+  if (!page) throw new Error("Browser not initialized");
   const currentUrl = page.url();
   let pathname = "/";
   try {
@@ -269,7 +269,7 @@ async function dispatch(req) {
     switch (method) {
       case "driver.capabilities":
         result = {
-          protocol_version: "ve-driver-v1",
+          protocol_version: "auon-driver-v1",
           driver_name: "playwright-browser-driver",
           active: true,
           branch_control: true,
@@ -295,7 +295,7 @@ async function dispatch(req) {
         return {
           jsonrpc: "2.0",
           id,
-          error: { code: -32601, message: `Unbekannte Methode: ${method}` },
+          error: { code: -32601, message: `Unknown method: ${method}` },
         };
     }
     return { jsonrpc: "2.0", id, result };

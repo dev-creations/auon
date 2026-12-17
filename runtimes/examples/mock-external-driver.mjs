@@ -1,5 +1,5 @@
-// Referenz-Implementierung eines externen Out-of-Process `ve-driver-v1` Drivers über stdio JSON-RPC 2.0.
-// Zeigt exakt das Protokoll, das z. B. eine Unity C#-Bridge oder ein benutzerdefinierter Driver spricht.
+// Reference implementation of an external out-of-process `auon-driver-v1` driver over stdio JSON-RPC 2.0.
+// Demonstrates the exact protocol spoken by e.g. a Unity C# bridge or a custom external driver.
 import readline from "node:readline";
 
 let currentState = {
@@ -22,7 +22,7 @@ function handle(req) {
         jsonrpc: "2.0",
         id,
         result: {
-          protocol_version: "ve-driver-v1",
+          protocol_version: "auon-driver-v1",
           driver_name: "mock-external-stdio-driver",
           active: true,
           branch_control: true,

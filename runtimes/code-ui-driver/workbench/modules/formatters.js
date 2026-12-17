@@ -89,8 +89,8 @@ export function isCheckWarning(c) {
   return Boolean(
     c.warning ||
       lbl.startsWith("⚠") ||
-      lbl.startsWith("Runtime-Warnung") ||
-      lbl.startsWith("Keine Test-Entität")
+      lbl.startsWith("Runtime warning") ||
+      lbl.startsWith("No test entity")
   );
 }
 

@@ -2,7 +2,7 @@
 import { escapeHtml, formatCleanupStepLabel, formatStoryStepLabel } from "./formatters.js";
 
 /**
- * Renders the Living Verified Product Documentation (`Doku`) view.
+ * Renders the Living Verified Product Documentation (`Docs`) view.
  * Extracted as a typed ES module to keep the main Workbench controller lean.
  *
  * @param {{
@@ -79,13 +79,13 @@ export function renderLivingDocsView(ctx) {
   const rtText = rt ? `${rt.name}${rt.version ? ` v${rt.version}` : ""}` : "Generic TypeScript";
 
   if (elDocsSubtitle) {
-    elDocsSubtitle.textContent = `${engineState.spec.project_name} · ${stories.length} User Stories · ${apiRoutes.length} APIs · ${logicCases.length} Logik-Regeln · ${pages.length} Pages`;
+    elDocsSubtitle.textContent = `${engineState.spec.project_name} · ${stories.length} User Stories · ${apiRoutes.length} APIs · ${logicCases.length} Logic Rules · ${pages.length} Pages`;
   }
 
   /** @type {Map<string, number>} */
   const featureCounts = new Map();
   for (const s of stories) {
-    const f = s.feature || "Allgemein";
+    const f = s.feature || "General";
     featureCounts.set(f, (featureCounts.get(f) || 0) + 1);
   }
   const domains = [...featureCounts.keys()].sort((a, b) => a.localeCompare(b));
@@ -108,7 +108,7 @@ export function renderLivingDocsView(ctx) {
       });
       return btn;
     };
-    elDocsDomainChips.appendChild(makeChip("all", `Alle (${stories.length})`));
+    elDocsDomainChips.appendChild(makeChip("all", `All (${stories.length})`));
     for (const d of domains) {
       elDocsDomainChips.appendChild(makeChip(d, `${d} (${featureCounts.get(d)})`));
     }
@@ -118,7 +118,7 @@ export function renderLivingDocsView(ctx) {
   const matchesQ = (/** @type {string} */ txt) => !q || String(txt || "").toLowerCase().includes(q);
 
   const filteredStories = stories.filter((s) => {
-    const feat = s.feature || "Allgemein";
+    const feat = s.feature || "General";
     if (activeDocsDomain !== "all" && feat !== activeDocsDomain) return false;
     if (!q) return true;
     const stepsBlob = (s.steps || []).map((st) => formatStoryStepLabel(st)).join(" ");
@@ -135,26 +135,26 @@ export function renderLivingDocsView(ctx) {
   const stamp = document.createElement("div");
   stamp.className = `docs-stamp-card ${hasRun ? (allOk ? "pass" : "fail") : ""}`;
   const stampPillCls = !hasRun ? "pill-neutral" : allOk ? "pill-pass" : "pill-fail";
-  const stampPillTxt = !hasRun ? "○ UNGEPRÜFT" : allOk ? "VERIFIED ✓" : `FAILED (${totalFailed})`;
+  const stampPillTxt = !hasRun ? "○ UNVERIFIED" : allOk ? "VERIFIED ✓" : `FAILED (${totalFailed})`;
   stamp.innerHTML = `
     <div class="docs-stamp-main">
       <div class="docs-stamp-title">
         <span class="pill ${stampPillCls}">${stampPillTxt}</span>
-        <span>${escapeHtml(engineState.spec.project_name || "Projekt")} · Lebende Produkt-Spezifikation</span>
+        <span>${escapeHtml(engineState.spec.project_name || "Project")} · Living Product Specification</span>
       </div>
       <div class="docs-stamp-meta">
-        <span><strong>${totalPassed}/${totalChecks}</strong> Live-Checks bestanden</span>
+        <span><strong>${totalPassed}/${totalChecks}</strong> live checks passed</span>
         <span>·</span>
         <span>Coverage: <strong>${cov ? `${cov.overall_percent}%` : "—"}</strong></span>
         <span>·</span>
         <span>Runtime: <strong>${escapeHtml(rtText)}</strong></span>
         <span>·</span>
-        <span><strong>${stories.length}</strong> co-located @story E2E-Flows</span>
+        <span><strong>${stories.length}</strong> co-located @story E2E flows</span>
       </div>
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;">
-      <button type="button" class="btn btn-small" id="docs-btn-open-status">Status &amp; Verlauf →</button>
-      <button type="button" class="btn btn-small btn-primary" id="docs-btn-verify-now">▶ Jetzt neu verifizieren</button>
+      <button type="button" class="btn btn-small" id="docs-btn-open-status">Status &amp; History →</button>
+      <button type="button" class="btn btn-small btn-primary" id="docs-btn-verify-now">▶ Verify now</button>
     </div>
   `;
   stamp.querySelector("#docs-btn-open-status")?.addEventListener("click", () => switchGlobalView("status"));
@@ -166,21 +166,21 @@ export function renderLivingDocsView(ctx) {
   storySec.className = "docs-section";
   storySec.innerHTML = `
     <div class="docs-section-head">
-      <h3>Verifizierte User Stories (@story · ${filteredStories.length}/${stories.length})</h3>
-      <span class="mono-muted">Direkt an den Seiten co-located &amp; in echtem Browser geprüft</span>
+      <h3>Verified User Stories (@story · ${filteredStories.length}/${stories.length})</h3>
+      <span class="mono-muted">Co-located next to pages &amp; verified in a real browser</span>
     </div>
   `;
 
   if (filteredStories.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-hint";
-    empty.textContent = "Keine User Stories für den aktuellen Filter gefunden.";
+    empty.textContent = "No user stories match the current filter.";
     storySec.appendChild(empty);
   } else {
     /** @type {Map<string, import("../types.d.ts").UserStorySpec[]>} */
     const byFeat = new Map();
     for (const s of filteredStories) {
-      const f = s.feature || "Allgemein";
+      const f = s.feature || "General";
       if (!byFeat.has(f)) byFeat.set(f, []);
       byFeat.get(f)?.push(s);
     }
@@ -218,7 +218,7 @@ export function renderLivingDocsView(ctx) {
               ? `⚠ WARN · ${res?.duration_ms || 0}ms`
               : stateCls === "fail"
                 ? `✗ FAIL · ${res?.duration_ms || 0}ms`
-                : "○ Ungeprüft";
+                : "○ Unverified";
 
         const shotUrl =
           traceData?.screenshot_url ||
@@ -257,13 +257,13 @@ export function renderLivingDocsView(ctx) {
             </div>
             ${
               shotUrl
-                ? `<a href="${escapeHtml(shotUrl)}" target="_blank" rel="noopener" title="Browser-Screenshot in voller Größe öffnen"><img class="docs-story-shot" src="${escapeHtml(shotUrl)}" alt="Screenshot ${escapeHtml(s.title)}" loading="lazy" /></a>`
+                ? `<a href="${escapeHtml(shotUrl)}" target="_blank" rel="noopener" title="Open full-size browser screenshot"><img class="docs-story-shot" src="${escapeHtml(shotUrl)}" alt="Screenshot ${escapeHtml(s.title)}" loading="lazy" /></a>`
                 : ""
             }
           </div>
           <div class="docs-story-foot">
-            <span class="mono-muted">${(s.steps || []).length} Schritte${cleanupItems.length > 0 ? ` · ${cleanupItems.length} Cleanup` : ""}${res ? ` · ${res.checks?.filter((c) => c.passed).length || 0}/${res.checks?.length || 0} Checks` : ""}</span>
-            <button type="button" class="btn btn-small docs-open-story-btn">▶ Im Browser öffnen</button>
+            <span class="mono-muted">${(s.steps || []).length} steps${cleanupItems.length > 0 ? ` · ${cleanupItems.length} cleanup` : ""}${res ? ` · ${res.checks?.filter((c) => c.passed).length || 0}/${res.checks?.length || 0} checks` : ""}</span>
+            <button type="button" class="btn btn-small docs-open-story-btn">▶ Open in Browser</button>
           </div>
         `;
         card.querySelector(".docs-open-story-btn")?.addEventListener("click", () => {
@@ -284,15 +284,15 @@ export function renderLivingDocsView(ctx) {
   apiSec.className = "docs-section";
   apiSec.innerHTML = `
     <div class="docs-section-head">
-      <h3>API-Referenz &amp; Extrahierte Schemas (${filteredApis.length}/${apiRoutes.length})</h3>
-      <span class="mono-muted">Automatisch aus Route-Handlern erkannt &amp; gegen Live-Server geprüft</span>
+      <h3>API Reference &amp; Extracted Schemas (${filteredApis.length}/${apiRoutes.length})</h3>
+      <span class="mono-muted">Auto-detected from route handlers &amp; verified against live server</span>
     </div>
   `;
   const apiWrap = document.createElement("div");
   apiWrap.className = "docs-table-wrap";
   const apiTable = document.createElement("table");
   apiTable.className = "docs-table";
-  apiTable.innerHTML = `<thead><tr><th>Methoden</th><th>Route</th><th>Auth</th><th>Parameter</th><th>Status</th><th></th></tr></thead><tbody></tbody>`;
+  apiTable.innerHTML = `<thead><tr><th>Methods</th><th>Route</th><th>Auth</th><th>Parameters</th><th>Status</th><th></th></tr></thead><tbody></tbody>`;
   const apiTbody = apiTable.querySelector("tbody");
 
   for (const api of filteredApis) {
@@ -302,7 +302,7 @@ export function renderLivingDocsView(ctx) {
     const apiPassed = matching.filter((r) => r.passed).length;
     const apiBadge =
       matching.length === 0
-        ? `<span class="pill pill-neutral">○ Ungeprüft</span>`
+        ? `<span class="pill pill-neutral">○ Unverified</span>`
         : apiPassed === matching.length
           ? `<span class="pill pill-pass">✓ ${apiPassed}/${matching.length}</span>`
           : `<span class="pill pill-fail">✗ ${apiPassed}/${matching.length}</span>`;
@@ -345,25 +345,25 @@ export function renderLivingDocsView(ctx) {
   const uiTotal = engineState.driver_report?.total_branches || (engineState.manifest?.scenarios || []).length;
   contractSec.innerHTML = `
     <div class="docs-section-head">
-      <h3>Business-Logik &amp; UI-Verträge</h3>
-      <span class="mono-muted">Deterministisch verifiziert durch Auon Core</span>
+      <h3>Business Logic &amp; UI Contracts</h3>
+      <span class="mono-muted">Deterministically verified by Auon Core</span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;">
       <div class="docs-ci-card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>Business-Logik-Regeln (@case)</strong>
+          <strong>Business Logic Rules (@case)</strong>
           <span class="pill ${engineState.logic_report ? (engineState.logic_report.passed ? "pill-pass" : "pill-fail") : "pill-neutral"}">${logicPassed}/${logicTotal}</span>
         </div>
-        <div class="mono-muted" style="font-size:12px;">${logicCases.length} dokumentierte Domänenregeln direkt an reinen TypeScript-Funktionen.</div>
-        <div><button type="button" class="link-btn" id="docs-goto-logic">Alle Regeln im Status anzeigen →</button></div>
+        <div class="mono-muted" style="font-size:12px;">${logicCases.length} documented domain rules directly on pure TypeScript functions.</div>
+        <div><button type="button" class="link-btn" id="docs-goto-logic">View all rules in Status →</button></div>
       </div>
       <div class="docs-ci-card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>UI-Komponenten-Verträge (@ui.action)</strong>
+          <strong>UI Component Contracts (@ui.action)</strong>
           <span class="pill ${engineState.driver_report ? (engineState.driver_report.passed ? "pill-pass" : "pill-fail") : "pill-neutral"}">${uiPassed}/${uiTotal}</span>
         </div>
-        <div class="mono-muted" style="font-size:12px;">${uiComps.length} Komponenten mit formalisierten Effekt-Branches &amp; Race-Condition-Schutz.</div>
-        <div><button type="button" class="link-btn" id="docs-goto-ui">Alle UI-Verträge im Status anzeigen →</button></div>
+        <div class="mono-muted" style="font-size:12px;">${uiComps.length} components with formalized effect branches &amp; race-condition protection.</div>
+        <div><button type="button" class="link-btn" id="docs-goto-ui">View all UI contracts in Status →</button></div>
       </div>
     </div>
   `;
@@ -378,12 +378,12 @@ export function renderLivingDocsView(ctx) {
   const ciCmd = `auon verify . --driver all --ci --junit auon-junit.xml --summary auon-summary.md\nauon docs . --format html --out docs/product-spec.html`;
   ciSec.innerHTML = `
     <div class="docs-section-head">
-      <h3>CI/CD-Pipeline &amp; KI-Logs (<code>${escapeHtml(logsDir)}</code>)</h3>
-      <button type="button" class="btn btn-small" id="docs-copy-ci">📋 Kopieren</button>
+      <h3>CI/CD Pipeline &amp; AI Logs (<code>${escapeHtml(logsDir)}</code>)</h3>
+      <button type="button" class="btn btn-small" id="docs-copy-ci">📋 Copy</button>
     </div>
     <div class="docs-ci-card">
       <div class="mono-muted" style="font-size:12px;">
-        Schreibt automatisch KI-lesbare Logs (<code>failures.md</code>, <code>last-run.json</code>, <code>events.jsonl</code>) in <code>${escapeHtml(logsDir)}</code> sowie JUnit-XML &amp; <code>$GITHUB_STEP_SUMMARY</code>.
+        Automatically writes AI-readable logs (<code>failures.md</code>, <code>last-run.json</code>, <code>events.jsonl</code>) to <code>${escapeHtml(logsDir)}</code> as well as JUnit XML &amp; <code>$GITHUB_STEP_SUMMARY</code>.
       </div>
       <pre class="docs-ci-code">${escapeHtml(ciCmd)}</pre>
     </div>
@@ -393,9 +393,9 @@ export function renderLivingDocsView(ctx) {
     try {
       await navigator.clipboard.writeText(ciCmd);
       if (btn) {
-        btn.textContent = "✓ Kopiert";
+        btn.textContent = "✓ Copied";
         setTimeout(() => {
-          btn.textContent = "📋 Kopieren";
+          btn.textContent = "📋 Copy";
         }, 1500);
       }
     } catch {}

@@ -1,38 +1,38 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>VE · Deterministische Next.js Sandbox</title>
+  <title>Auon · Deterministic Next.js Sandbox</title>
   <link rel="stylesheet" href="/sandbox/app.css" />
   <style>
-    html, body, #ve-sandbox-root {
+    html, body, #auon-sandbox-root {
       margin: 0;
       padding: 0;
       width: 100%;
       min-height: 100vh;
     }
-    html:not([data-ve-tailwind="1"]),
-    html:not([data-ve-tailwind="1"]) body,
-    html:not([data-ve-tailwind="1"]) #ve-sandbox-root {
+    html:not([data-auon-tailwind="1"]),
+    html:not([data-auon-tailwind="1"]) body,
+    html:not([data-auon-tailwind="1"]) #auon-sandbox-root {
       background: #f3f4f7;
       color: #0f172a;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     /* Zero-specificity fallbacks ONLY when the project does NOT compile Tailwind CSS */
-    html:not([data-ve-tailwind="1"]) :where(form) {
+    html:not([data-auon-tailwind="1"]) :where(form) {
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
-    html:not([data-ve-tailwind="1"]) :where(label) {
+    html:not([data-auon-tailwind="1"]) :where(label) {
       display: block;
       font-size: 13px;
       font-weight: 600;
       color: #334155;
       margin-bottom: 4px;
     }
-    html:not([data-ve-tailwind="1"]) :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+    html:not([data-auon-tailwind="1"]) :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
       display: block;
       width: 100%;
       box-sizing: border-box;
@@ -43,7 +43,7 @@
       color: #0f172a;
       font-size: 14px;
     }
-    html:not([data-ve-tailwind="1"]) :where(button[type="submit"]) {
+    html:not([data-auon-tailwind="1"]) :where(button[type="submit"]) {
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -57,11 +57,11 @@
       font-weight: 600;
       cursor: pointer;
     }
-    html:not([data-ve-tailwind="1"]) :where(button[type="submit"]:disabled) {
+    html:not([data-auon-tailwind="1"]) :where(button[type="submit"]:disabled) {
       opacity: 0.6;
       cursor: wait;
     }
-    html:not([data-ve-tailwind="1"]) :where(button[type="button"]) {
+    html:not([data-auon-tailwind="1"]) :where(button[type="button"]) {
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -74,20 +74,20 @@
       font-size: 12px;
       cursor: pointer;
     }
-    html:not([data-ve-tailwind="1"]) :where(button svg, a svg, [role="alert"] svg) {
+    html:not([data-auon-tailwind="1"]) :where(button svg, a svg, [role="alert"] svg) {
       width: 16px;
       height: 16px;
       max-width: 24px;
       max-height: 24px;
       flex-shrink: 0;
     }
-    html:not([data-ve-tailwind="1"]) :where(button img) {
+    html:not([data-auon-tailwind="1"]) :where(button img) {
       width: 18px;
       height: 18px;
       object-fit: contain;
       flex-shrink: 0;
     }
-    html:not([data-ve-tailwind="1"]) :where([role="alert"], [data-slot="alert"]) {
+    html:not([data-auon-tailwind="1"]) :where([role="alert"], [data-slot="alert"]) {
       margin-top: 8px;
       padding: 10px 12px;
       border-radius: 8px;
@@ -97,14 +97,14 @@
       font-size: 13px;
       line-height: 1.4;
     }
-    html:not([data-ve-tailwind="1"]) :where([data-slot="alert-title"]) {
+    html:not([data-auon-tailwind="1"]) :where([data-slot="alert-title"]) {
       font-weight: 700;
       margin-bottom: 2px;
     }
   </style>
 </head>
 <body>
-  <div id="ve-sandbox-root"></div>
+  <div id="auon-sandbox-root"></div>
   <script src="/sandbox/app.js"></script>
 </body>
 </html>

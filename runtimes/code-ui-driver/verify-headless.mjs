@@ -84,13 +84,13 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
     checks.push({
       label: "no_uncaught_error",
       passed: false,
-      detail: `Unbehandelter Fehler in Komponente: ${observed.uncaught_error}`,
+      detail: `Unhandled error in component: ${observed.uncaught_error}`,
     });
   } else {
     checks.push({
       label: "no_uncaught_error",
       passed: true,
-      detail: "Kein unbehandelter Laufzeitfehler",
+      detail: "No unhandled runtime error",
     });
   }
 
@@ -105,8 +105,8 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
     label: "no_stuck_submitting",
     passed: !stuckSubmitting,
     detail: stuckSubmitting
-      ? "Submit-Button blieb nach Abschluss deaktiviert (stuck loading!)"
-      : "Submit-Zustand sauber zurückgesetzt",
+      ? "Submit button remained disabled after completion (stuck loading!)"
+      : "Submit state cleanly reset",
   });
 
   if (raceCheckResult) {
@@ -120,8 +120,8 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
         label: `route "${eff.path}"`,
         passed: ok,
         detail: ok
-          ? `Route ist "${observed.route}"`
-          : `Erwartet "${eff.path}", beobachtet "${observed.route}"`,
+          ? `Route is "${observed.route}"`
+          : `Expected "${eff.path}", observed "${observed.route}"`,
       });
     } else if (eff.kind === "show_slot") {
       const slotText =
@@ -135,7 +135,7 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
             ? `show ${eff.slot}(${eff.contains_field})`
             : `show ${eff.slot}`,
           passed: false,
-          detail: `UI-Slot "${eff.slot}" wurde nicht gerendert`,
+          detail: `UI slot "${eff.slot}" was not rendered`,
         });
       } else if (eff.contains_field) {
         const expectedVal = scenario.injected_payload?.[eff.contains_field];
@@ -145,14 +145,14 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
           label: `show ${eff.slot}(${eff.contains_field})`,
           passed: ok,
           detail: ok
-            ? `Slot "${eff.slot}" zeigt Code-Artefakt "${expectedStr}" (${slotText})`
-            : `Slot "${eff.slot}" zeigt "${slotText}", enthält aber nicht "${expectedStr}"`,
+            ? `Slot "${eff.slot}" displays code artifact "${expectedStr}" (${slotText})`
+            : `Slot "${eff.slot}" displays "${slotText}", but does not contain "${expectedStr}"`,
         });
       } else {
         checks.push({
           label: `show ${eff.slot}`,
           passed: true,
-          detail: `Slot "${eff.slot}" sichtbar: "${slotText}"`,
+          detail: `Slot "${eff.slot}" visible: "${slotText}"`,
         });
       }
     } else if (eff.kind === "show_text") {
@@ -162,8 +162,8 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
         label: `show text("${eff.text}")`,
         passed: ok,
         detail: ok
-          ? `Text "${eff.text}" im gerenderten DOM gefunden`
-          : `Text "${eff.text}" nicht im DOM gefunden (Ausschnitt: "${body.slice(0, 140)}")`,
+          ? `Text "${eff.text}" found in rendered DOM`
+          : `Text "${eff.text}" not found in DOM (excerpt: "${body.slice(0, 140)}")`,
       });
     } else if (eff.kind === "hide_slot") {
       const present = Boolean(observed.slots[eff.slot]);
@@ -171,8 +171,8 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
         label: `hide ${eff.slot}`,
         passed: !present,
         detail: !present
-          ? `Slot "${eff.slot}" ist verborgen`
-          : `Slot "${eff.slot}" ist unerwartet sichtbar`,
+          ? `Slot "${eff.slot}" is hidden`
+          : `Slot "${eff.slot}" is unexpectedly visible`,
       });
     } else if (eff.kind === "not_called") {
       const called = observed.called_effects.includes(eff.function);
@@ -180,8 +180,8 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
         label: `!${eff.function}`,
         passed: !called,
         detail: !called
-          ? `Effekt "${eff.function}" wurde wie erwartet nicht aufgerufen`
-          : `Effekt "${eff.function}" wurde unerwartet aufgerufen`,
+          ? `Effect "${eff.function}" was not called as expected`
+          : `Effect "${eff.function}" was unexpectedly called`,
       });
     } else if (eff.kind === "called") {
       const called = observed.called_effects.includes(eff.function);
@@ -189,8 +189,8 @@ function evaluateExpectations(scenario, observed, raceCheckResult) {
         label: `call ${eff.function}`,
         passed: called,
         detail: called
-          ? `Effekt "${eff.function}" wurde aufgerufen`
-          : `Effekt "${eff.function}" wurde nicht aufgerufen`,
+          ? `Effect "${eff.function}" was called`
+          : `Effect "${eff.function}" was not called`,
       });
     }
   }
@@ -211,8 +211,8 @@ async function main() {
 
   for (const scenario of manifest.scenarios) {
     const start = Date.now();
-    win.document.body.innerHTML = '<div id="ve-headless-root"></div>';
-    const container = win.document.getElementById("ve-headless-root");
+    win.document.body.innerHTML = '<div id="auon-headless-root"></div>';
+    const container = win.document.getElementById("auon-headless-root");
 
     const { runtime, root, setReactInputValue } = mod.mountSandbox(container);
     runtime.setMode("headless");
@@ -276,8 +276,8 @@ async function main() {
         label: "no_double_submit_race",
         passed: raceSafe,
         detail: raceSafe
-          ? `Doppelklick während Pending blockiert (${invokeCount} Aufruf von ${scenario.target_effect})`
-          : `Race-Condition: Doppelklick während Pending löste ${invokeCount}x ${scenario.target_effect} aus!`,
+          ? `Double-click while pending blocked (${invokeCount} call to ${scenario.target_effect})`
+          : `Race condition: double-click while pending triggered ${invokeCount}x ${scenario.target_effect}!`,
       };
     }
 

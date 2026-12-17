@@ -28,7 +28,7 @@ function parseArgs(argv) {
 function emitProgress(enabled, payload) {
   if (!enabled) return;
   try {
-    process.stderr.write(`VE_PROGRESS:${JSON.stringify(payload)}\n`);
+    process.stderr.write(`AUON_PROGRESS:${JSON.stringify(payload)}\n`);
   } catch {}
 }
 
@@ -211,20 +211,20 @@ function findOutcomePayload(effects, effectName, outcomeName) {
     const out = (eff.outcomes || []).find((o) => o.name === outcomeName);
     if (out) return out.symbolic_payload;
   }
-  if (outcomeName === "network_error") return { _veHttp: { networkError: true } };
+  if (outcomeName === "network_error") return { _auonHttp: { networkError: true } };
   if (outcomeName === "ok") {
     if (String(effectName).includes("/api/decks") && String(effectName).startsWith("GET ")) {
-      return { _veHttp: { status: 200, body: { decks: [{ id: "deck-1", name: "HSK 1 Basics", containsVocable: false }] } } };
+      return { _auonHttp: { status: 200, body: { decks: [{ id: "deck-1", name: "HSK 1 Basics", containsVocable: false }] } } };
     }
     if (String(effectName) === "POST /api/decks") {
-      return { _veHttp: { status: 200, body: { deckId: "deck-new-1" } } };
+      return { _auonHttp: { status: 200, body: { deckId: "deck-new-1" } } };
     }
     if (String(effectName) === "POST /api/subscription") {
-      return { _veHttp: { status: 200, body: { url: "/en/subscription?success=1" } } };
+      return { _auonHttp: { status: 200, body: { url: "/en/subscription?success=1" } } };
     }
-    return { _veHttp: { status: 200, body: { ok: true, status: "ok" } } };
+    return { _auonHttp: { status: 200, body: { ok: true, status: "ok" } } };
   }
-  return { _veHttp: { status: 400, body: { error: { code: outcomeName, message: outcomeName } } } };
+  return { _auonHttp: { status: 400, body: { error: { code: outcomeName, message: outcomeName } } } };
 }
 
 function prepareStoryManifest(story, baseManifest) {
@@ -249,7 +249,7 @@ function prepareStoryManifest(story, baseManifest) {
           passed: false,
           blame: "UI_RUNTIME_DEFECT",
           duration_ms: 0,
-          checks: [{ label: "resolve_page", passed: false, detail: `Page "${story.target}" nicht gefunden` }],
+          checks: [{ label: "resolve_page", passed: false, detail: `Page "${story.target}" not found` }],
           observed: { route: story.target, slots: {}, error_text: null, called_effects: [], navigation_events: [], uncaught_error: null, sync_submitting: false, final_submitting: false },
           trace: [],
         },
@@ -301,7 +301,7 @@ function prepareStoryManifest(story, baseManifest) {
         passed: false,
         blame: "UI_RUNTIME_DEFECT",
         duration_ms: 0,
-        checks: [{ label: "resolve_component", passed: false, detail: `Komponente "${story.target}" nicht gefunden` }],
+        checks: [{ label: "resolve_component", passed: false, detail: `Component "${story.target}" not found` }],
         observed: { route: story.target, slots: {}, error_text: null, called_effects: [], navigation_events: [], uncaught_error: null, sync_submitting: false, final_submitting: false },
         trace: [],
       },
@@ -343,8 +343,8 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
   const start = Date.now();
   const win = new Window({ url: "http://localhost:4173/en" });
   setupGlobals(win);
-  win.document.body.innerHTML = '<div id="ve-story-root"></div>';
-  const container = win.document.getElementById("ve-story-root");
+  win.document.body.innerHTML = '<div id="auon-story-root"></div>';
+  const container = win.document.getElementById("auon-story-root");
 
   delete require.cache[bundlePath];
   const mod = require(bundlePath);
@@ -361,7 +361,7 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
     if (step.kind === "fill") {
       const el = findElementByTarget(win.document, step.target);
       if (!el) {
-        checks.push({ label: `step ${si + 1}: fill ${step.target}`, passed: false, detail: `Feld "${step.target}" nicht im DOM gefunden` });
+        checks.push({ label: `step ${si + 1}: fill ${step.target}`, passed: false, detail: `Field "${step.target}" not found in DOM` });
       } else {
         setReactInputValue(el, step.value);
       }
@@ -369,7 +369,7 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
     } else if (step.kind === "select") {
       const el = findElementByTarget(win.document, step.target);
       if (!el) {
-        checks.push({ label: `step ${si + 1}: select ${step.target}`, passed: false, detail: `Select "${step.target}" nicht im DOM gefunden` });
+        checks.push({ label: `step ${si + 1}: select ${step.target}`, passed: false, detail: `Select "${step.target}" not found in DOM` });
       } else {
         el.value = step.value;
         el.dispatchEvent(new win.Event("change", { bubbles: true }));
@@ -378,7 +378,7 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
     } else if (step.kind === "click") {
       const el = findElementByTarget(win.document, step.target);
       if (!el) {
-        checks.push({ label: `step ${si + 1}: click "${step.target}"`, passed: false, detail: `Element "${step.target}" nicht im DOM gefunden` });
+        checks.push({ label: `step ${si + 1}: click "${step.target}"`, passed: false, detail: `Element "${step.target}" not found in DOM` });
       } else {
         // If clicking a <label>, trigger linked or nested input + pointerdown for happy-dom compatibility
         const htmlFor = el.tagName === "LABEL" ? el.getAttribute("for") : null;
@@ -402,7 +402,7 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
     } else if (step.kind === "check") {
       const el = findElementByTarget(win.document, step.target);
       if (!el) {
-        checks.push({ label: `step ${si + 1}: ${step.checked ? "check" : "uncheck"} ${step.target}`, passed: false, detail: `Checkbox "${step.target}" nicht im DOM gefunden` });
+        checks.push({ label: `step ${si + 1}: ${step.checked ? "check" : "uncheck"} ${step.target}`, passed: false, detail: `Checkbox "${step.target}" not found in DOM` });
       } else {
         setCheckboxState(el, step.checked);
       }
@@ -437,13 +437,13 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
           label: a.negated ? `!text("${a.text}")` : `text("${a.text}")`,
           passed: ok,
           detail: ok
-            ? (a.negated ? `Text "${a.text}" wie erwartet nicht sichtbar` : `Text "${a.text}" im DOM gefunden`)
-            : (a.negated ? `Text "${a.text}" unerwartet sichtbar` : `Text "${a.text}" nicht gefunden (Ausschnitt: "${body.slice(0, 140)}")`),
+            ? (a.negated ? `Text "${a.text}" hidden as expected` : `Text "${a.text}" found in DOM`)
+            : (a.negated ? `Text "${a.text}" unexpectedly visible` : `Text "${a.text}" not found (excerpt: "${body.slice(0, 140)}")`),
         });
       } else if (a.check === "disabled") {
         const el = findElementByTarget(win.document, a.target);
         if (!el) {
-          checks.push({ label: `${a.expected ? "disabled" : "enabled"}("${a.target}")`, passed: false, detail: `Element "${a.target}" nicht im DOM gefunden` });
+          checks.push({ label: `${a.expected ? "disabled" : "enabled"}("${a.target}")`, passed: false, detail: `Element "${a.target}" not found in DOM` });
         } else {
           const isDis = Boolean(el.disabled) || el.getAttribute("aria-disabled") === "true";
           const ok = isDis === a.expected;
@@ -451,8 +451,8 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
             label: `${a.expected ? "disabled" : "enabled"}("${a.target}")`,
             passed: ok,
             detail: ok
-              ? `Element "${a.target}" ist wie erwartet ${isDis ? "disabled" : "enabled"}`
-              : `Element "${a.target}" ist ${isDis ? "disabled" : "enabled"}, erwartet ${a.expected ? "disabled" : "enabled"}`,
+              ? `Element "${a.target}" is ${isDis ? "disabled" : "enabled"} as expected`
+              : `Element "${a.target}" is ${isDis ? "disabled" : "enabled"}, expected ${a.expected ? "disabled" : "enabled"}`,
           });
         }
       } else if (a.check === "visible") {
@@ -463,15 +463,15 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
           label: `${a.expected ? "visible" : "!visible"}("${a.target}")`,
           passed: ok,
           detail: ok
-            ? `Element "${a.target}" ist wie erwartet ${isVis ? "sichtbar" : "nicht vorhanden"}`
-            : `Element "${a.target}" ist ${isVis ? "sichtbar" : "nicht vorhanden"}`,
+            ? `Element "${a.target}" is ${isVis ? "visible" : "absent"} as expected`
+            : `Element "${a.target}" is ${isVis ? "visible" : "absent"}`,
         });
       } else if (a.check === "route") {
         const ok = routesMatch(a.path, snap.route);
         checks.push({
           label: `route "${a.path}"`,
           passed: ok,
-          detail: ok ? `Route ist "${snap.route}"` : `Erwartet "${a.path}", beobachtet "${snap.route}"`,
+          detail: ok ? `Route is "${snap.route}"` : `Expected "${a.path}", observed "${snap.route}"`,
         });
       } else if (a.check === "not_found") {
         const body = snap.dom.bodyText || "";
@@ -479,7 +479,7 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
         checks.push({
           label: "not_found (404)",
           passed: ok,
-          detail: ok ? "Deterministische 404 / notFound()-Guard-Seite aktiv" : `Kein notFound() beobachtet (DOM: "${body.slice(0, 120)}")`,
+          detail: ok ? "Deterministic 404 / notFound() guard page active" : `No notFound() observed (DOM: "${body.slice(0, 120)}")`,
         });
       } else if (a.check === "called") {
         const wasCalled = (snap.calledEffects || []).includes(a.effect);
@@ -488,8 +488,8 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
           label: a.negated ? `!called ${a.effect}` : `called ${a.effect}`,
           passed: ok,
           detail: ok
-            ? (a.negated ? `Effekt "${a.effect}" wurde wie erwartet nicht aufgerufen` : `Effekt "${a.effect}" wurde aufgerufen`)
-            : (a.negated ? `Effekt "${a.effect}" wurde unerwartet aufgerufen` : `Effekt "${a.effect}" wurde nicht aufgerufen (aufgerufen: ${JSON.stringify(snap.calledEffects)})`),
+            ? (a.negated ? `Effect "${a.effect}" was not called as expected` : `Effect "${a.effect}" was called`)
+            : (a.negated ? `Effect "${a.effect}" was unexpectedly called` : `Effect "${a.effect}" was not called (called: ${JSON.stringify(snap.calledEffects)})`),
         });
       } else if (a.check === "called_with") {
         let wantedSubset = {};
@@ -502,8 +502,8 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
           label: `called_with ${a.effect} ${a.subset_json}`,
           passed: matched,
           detail: matched
-            ? `Effekt "${a.effect}" mit erwartetem Payload aufgerufen`
-            : `Payload-Mismatch für "${a.effect}" (beobachtet: ${JSON.stringify(calls.map((c) => c.args)).slice(0, 180)})`,
+            ? `Effect "${a.effect}" called with expected payload`
+            : `Payload mismatch for "${a.effect}" (observed: ${JSON.stringify(calls.map((c) => c.args)).slice(0, 180)})`,
         });
       } else if (a.check === "error") {
         const hasErr = Boolean(snap.dom.errorText);
@@ -512,8 +512,8 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
           label: a.expected ? "error visible" : "no error",
           passed: ok,
           detail: ok
-            ? (hasErr ? `Fehler sichtbar: "${snap.dom.errorText}"` : "Kein Fehler sichtbar")
-            : (hasErr ? `Unerwarteter Fehler: "${snap.dom.errorText}"` : "Erwartete Fehlermeldung wurde nicht angezeigt"),
+            ? (hasErr ? `Error visible: "${snap.dom.errorText}"` : "No error visible")
+            : (hasErr ? `Unexpected error: "${snap.dom.errorText}"` : "Expected error message was not displayed"),
         });
       }
     }
@@ -521,9 +521,9 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
 
   const finalSnap = runtime.getSnapshot();
   if (finalSnap.uncaughtError) {
-    checks.unshift({ label: "no_uncaught_error", passed: false, detail: `Unbehandelter Fehler: ${finalSnap.uncaughtError}` });
+    checks.unshift({ label: "no_uncaught_error", passed: false, detail: `Unhandled error: ${finalSnap.uncaughtError}` });
   } else {
-    checks.unshift({ label: "no_uncaught_error", passed: true, detail: "Kein unbehandelter Laufzeitfehler" });
+    checks.unshift({ label: "no_uncaught_error", passed: true, detail: "No unhandled runtime error" });
   }
 
   const passed = checks.every((c) => c.passed);
@@ -533,7 +533,7 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
   return {
     scenario_id: story.id,
     component: story.title,
-    outcome: `${story.feature} (${story.steps.length} Schritte)`,
+    outcome: `${story.feature} (${story.steps.length} steps)`,
     passed,
     blame: passed ? null : "UI_RUNTIME_DEFECT",
     duration_ms: Date.now() - start,
@@ -670,7 +670,7 @@ async function main() {
         passed: false,
         blame: "UI_RUNTIME_DEFECT",
         duration_ms: 0,
-        checks: [{ label: "bundle_story", passed: false, detail: `Bundle-Build fehlgeschlagen: ${msg}` }],
+        checks: [{ label: "bundle_story", passed: false, detail: `Bundle build failed: ${msg}` }],
         observed: { route: task.story.target, slots: {}, error_text: msg, called_effects: [], navigation_events: [], uncaught_error: msg, sync_submitting: false, final_submitting: false },
         trace: [],
       };

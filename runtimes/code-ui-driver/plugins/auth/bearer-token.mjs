@@ -1,13 +1,13 @@
 export const bearerTokenPlugin = {
   id: "bearer-token",
   name: "Bearer Token / API-Key",
-  description: "Sendet `Authorization: Bearer <token>` (oder benutzerdefinierten Header) aus `.env` oder manueller Eingabe",
+  description: "Sends `Authorization: Bearer <token>` (or a custom header) from `.env` or manual input",
   credentialMode: "token",
 
   async login({ authConfig, credentials }) {
     const token = String(credentials?.token || credentials?.password || "").trim();
     if (!token) {
-      return { ok: false, error: "Token fehlt (setze `token_env` in ve.config.json oder gib ein Token ein)." };
+      return { ok: false, error: "Token missing (set `token_env` in auon.config.json or enter a token)." };
     }
     const headerName = String(authConfig?.header_name || "authorization").toLowerCase();
     const headerValue = headerName === "authorization" && !/^Bearer\s+/i.test(token) ? `Bearer ${token}` : token;

@@ -14,9 +14,9 @@ export default function HomePage() {
   return (
     <main className="reg-shell">
       <section className="reg-card">
-        <p className="reg-subtitle">Weiterleitung zur Registrierung…</p>
+        <p className="reg-subtitle">Redirecting to registration…</p>
         <Link href="/register" className="reg-link">
-          Jetzt zu /register wechseln
+          Go to /register now
         </Link>
       </section>
     </main>

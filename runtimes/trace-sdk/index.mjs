@@ -1,18 +1,18 @@
 import crypto from "node:crypto";
 
 /**
- * Erzeugt eine eindeutige Correlation-ID (`flow_id`) pro Benutzeraktion / Request-Kette.
+ * Generates a unique correlation ID (`flow_id`) per user action / request chain.
  */
 export function createFlowId(prefix = "flow") {
   return `${prefix}_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
 }
 
 /**
- * Leichtgewichtiger Tracer für Next.js Route-Handler, Server Actions & Client-Flows.
- * Schreibt standardisierte `ve-driver-v1` JSONL-Events, die direkt über `ve trace`
- * gegen `@always`, `@eventually` und `@assumes` verifiziert werden können.
+ * Lightweight tracer for Next.js Route Handlers, Server Actions & client flows.
+ * Writes standardized `auon-driver-v1` JSONL events that can be verified directly
+ * via `auon trace` against `@always`, `@eventually`, and `@assumes`.
  */
-export function createVeTracer({ sink, flowId = createFlowId(), clock = () => Date.now() } = {}) {
+export function createAuonTracer({ sink, flowId = createFlowId(), clock = () => Date.now() } = {}) {
   const t0 = clock();
   const events = [];
 
@@ -79,12 +79,12 @@ export function createVeTracer({ sink, flowId = createFlowId(), clock = () => Da
 }
 
 /**
- * Next.js Route-Handler-Wrapper: propagiert `x-ve-flow-id` und zeichnet Antwortzeit & Status auf.
+ * Next.js Route Handler wrapper: propagates `x-auon-flow-id` and records response time & status.
  */
-export function withVeTrace(routeName, handler, sink) {
+export function withAuonTrace(routeName, handler, sink) {
   return async function tracedHandler(request, context) {
-    const flowId = request?.headers?.get?.("x-ve-flow-id") || createFlowId("http");
-    const tracer = createVeTracer({ sink, flowId });
+    const flowId = request?.headers?.get?.("x-auon-flow-id") || createFlowId("http");
+    const tracer = createAuonTracer({ sink, flowId });
     tracer.actionStart(routeName);
     const started = Date.now();
     try {
@@ -111,3 +111,5 @@ export function withVeTrace(routeName, handler, sink) {
     }
   };
 }
+
+// Backwards-compatible aliases

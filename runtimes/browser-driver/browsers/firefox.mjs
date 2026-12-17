@@ -32,7 +32,7 @@ export const firefoxAdapter = {
     const exe = findExactFirefoxExe(pw);
     if (!exe) {
       throw new Error(
-        `Kompatibles Playwright Firefox-Binary nicht installiert (erwartet: ${pw.firefox.executablePath()}). Installiere es mit: ${this.installHint}`
+        `Compatible Playwright Firefox binary not installed (expected: ${pw.firefox.executablePath()}). Install it with: ${this.installHint}`
       );
     }
     const browser = await pw.firefox.launch({

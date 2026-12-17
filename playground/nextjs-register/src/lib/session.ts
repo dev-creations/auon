@@ -1,5 +1,5 @@
 /**
- * Globaler Sitzungszustand der Beispiel-Anwendung.
+ * Global session state of the example application.
  *
  * @state Session
  * @always route == "/dashboard" => user != null

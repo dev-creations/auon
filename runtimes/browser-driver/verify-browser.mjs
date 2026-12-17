@@ -33,14 +33,14 @@ function parseArgs(argv) {
 function emitProgress(enabled, payload) {
   if (!enabled) return;
   try {
-    process.stderr.write(`VE_PROGRESS:${JSON.stringify(payload)}\n`);
+    process.stderr.write(`AUON_PROGRESS:${JSON.stringify(payload)}\n`);
   } catch {}
 }
 
 function emitLive(enabled, payload) {
   if (!enabled) return;
   try {
-    process.stderr.write(`VE_BROWSER_LIVE:${JSON.stringify(payload)}\n`);
+    process.stderr.write(`AUON_BROWSER_LIVE:${JSON.stringify(payload)}\n`);
   } catch {}
 }
 
@@ -519,10 +519,10 @@ function buildRuntimeWarningChecks(bucketMap, runtimeName) {
   const out = [];
   for (const entry of bucketMap.values()) {
     const r = entry.rule;
-    const extra = entry.messages.length > 1 ? ` (+${entry.messages.length - 1} weitere)` : "";
+    const extra = entry.messages.length > 1 ? ` (+${entry.messages.length - 1} more)` : "";
     const ref = r.reference ? ` [${r.reference}]` : "";
     out.push({
-      label: `Runtime-Warnung (${rtTag}${r.label})`,
+      label: `Runtime warning (${rtTag}${r.label})`,
       passed: true,
       warning: true,
       warning_kind: "runtime",
@@ -561,7 +561,7 @@ async function runPageCheckInBrowser(browser, {
 
   const consoleLogs = [];
   const pageErrors = [];
-  let currentPhase = `Lade ${concretePath}…`;
+  let currentPhase = `Loading ${concretePath}…`;
   let lastLiveFrame = null;
   let lastFrameSeq = 0;
   let lastEmitAt = 0;
@@ -624,14 +624,14 @@ async function runPageCheckInBrowser(browser, {
     // 1. Wait for full `load` (HTML stream + Suspense chunks + JS/CSS/images)
     const resp = await page.goto(fullUrl, { waitUntil: "load", timeout: 30000 });
     navStatus = resp ? resp.status() : 200;
-    currentPhase = `Warte auf Netzwerk & Skeletons (${tracker.pendingRequests.size} offen)…`;
+    currentPhase = `Waiting for network & skeletons (${tracker.pendingRequests.size} pending)…`;
     await screencast.captureNow?.();
     pushLiveSnapshot(true);
 
     // 2. Wait until ALL in-flight network requests complete, network stays quiet (>=650ms),
     //    AND visible viewport loading skeletons / unresolved Next.js Suspense boundaries are gone!
     loadState = await waitForPageFullyLoaded(page, tracker, { quietMs: 650, maxWaitMs: 15000 });
-    currentPhase = "Prüfe DOM, Layout & erstelle Final-Screenshot…";
+    currentPhase = "Checking DOM, layout & capturing final screenshot…";
     await screencast.captureNow?.();
     pushLiveSnapshot(true);
 
@@ -721,86 +721,86 @@ async function runPageCheckInBrowser(browser, {
       label: "navigation",
       passed: false,
       detail: unreachable
-        ? `App unter ${cleanBase} nicht erreichbar (${navError}). Starte deinen Dev-Server oder prüfe Base-URL.`
-        : `Navigation fehlgeschlagen: ${navError}`,
+        ? `App at ${cleanBase} is unreachable (${navError}). Start your dev server or check the base URL.`
+        : `Navigation failed: ${navError}`,
     });
   } else {
     const isEmptyListFallback404 = Boolean(layout.isSoft404 && usedFallbackPlaceholder);
     const statusOk = navStatus > 0 && navStatus < 400 && (!layout.isSoft404 || isEmptyListFallback404);
     checks.push({
       label: isEmptyListFallback404
-        ? `Keine Test-Entität (Eltern-Liste leer)`
+        ? `No test entity (parent list empty)`
         : layout.isSoft404
-          ? `Soft-404 (HTTP ${navStatus})`
+          ? `Soft 404 (HTTP ${navStatus})`
           : `HTTP ${navStatus}`,
       passed: statusOk,
       warning: isEmptyListFallback404,
       warning_kind: isEmptyListFallback404 ? "empty_list" : undefined,
       detail: isEmptyListFallback404
-        ? `Eltern-Liste enthält aktuell keine Einträge — Fallback „${concretePath}“ lieferte erwartungsgemäß 404 („${layout.heading || "Not Found"}“). Optional feste ID über route_params in auon.config.json hinterlegbar.`
+        ? `Parent list currently has no entries — fallback "${concretePath}" returned 404 as expected ("${layout.heading || "Not Found"}"). Optionally configure a fixed ID via route_params in auon.config.json.`
         : statusOk
-          ? `${browserLabel} lud ${finalUrl} mit HTTP ${navStatus} (${durationMs}ms)`
+          ? `${browserLabel} loaded ${finalUrl} with HTTP ${navStatus} (${durationMs}ms)`
           : layout.isSoft404
-            ? `404-Seite gerendert für ${finalUrl} („${layout.heading || "Not Found"}“)`
-            : `Unerwarteter HTTP-Status ${navStatus} für ${fullUrl}`,
+            ? `404 page rendered for ${finalUrl} ("${layout.heading || "Not Found"}")`
+            : `Unexpected HTTP status ${navStatus} for ${fullUrl}`,
     });
     const networkFullySettled = loadState.pendingCount === 0 && loadState.activeLoadingIndicators === 0;
     checks.push({
-      label: "Vollständig geladen (Netzwerk & Skeletons)",
+      label: "Fully loaded (network & skeletons)",
       passed: networkFullySettled,
       detail: networkFullySettled
-        ? `Alle ${loadState.totalTrackedRequests} Netzwerk-Requests abgeschlossen, 0 offene Requests, 0 aktive Lade-Skeletons`
+        ? `All ${loadState.totalTrackedRequests} network requests completed, 0 pending requests, 0 active loading skeletons`
         : [
-            loadState.pendingCount > 0 ? `${loadState.pendingCount} offene Requests (${loadState.pendingUrls.join(", ")})` : null,
+            loadState.pendingCount > 0 ? `${loadState.pendingCount} pending requests (${loadState.pendingUrls.join(", ")})` : null,
             loadState.activeLoadingIndicators > 0
               ? loadState.stalled
-                ? `${loadState.activeLoadingIndicators} Lade-Skeletons/Spinner stecken fest (Netzwerk & DOM unverändert seit 2.4s)`
-                : `${loadState.activeLoadingIndicators} Lade-Skeletons/Spinner noch aktiv nach ${loadState.waitMs}ms`
+                ? `${loadState.activeLoadingIndicators} loading skeletons/spinners stalled (network & DOM unchanged for 2.4s)`
+                : `${loadState.activeLoadingIndicators} loading skeletons/spinners still active after ${loadState.waitMs}ms`
               : null,
           ]
             .filter(Boolean)
             .join(" · "),
     });
     checks.push({
-      label: "Keine Uncaught JS-Errors",
+      label: "No uncaught JS errors",
       passed: hardPageErrors.length === 0,
-      detail: hardPageErrors.length === 0 ? "0 Uncaught Exceptions im Browser" : hardPageErrors.join(" | "),
+      detail: hardPageErrors.length === 0 ? "0 uncaught exceptions in browser" : hardPageErrors.join(" | "),
     });
     checks.push({
-      label: "Keine Konsolen-Fehler",
+      label: "No console errors",
       passed: hardConsoleErrors.length === 0,
       detail:
         hardConsoleErrors.length === 0
-          ? "0 console.error Meldungen"
-          : `${hardConsoleErrors.length} Fehler: ${hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ")}`,
+          ? "0 console.error messages"
+          : `${hardConsoleErrors.length} errors: ${hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ")}`,
     });
     for (const rw of runtimeWarningChecks) {
       checks.push(rw);
     }
     checks.push({
-      label: "Keine 5xx Server-Antworten",
+      label: "No 5xx server responses",
       passed: serverErrors.length === 0,
       detail:
         serverErrors.length === 0
-          ? `${networkRequests.length} Requests geprüft, 0 Serverfehler`
+          ? `${networkRequests.length} requests checked, 0 server errors`
           : `${serverErrors.length}x 5xx: ${serverErrors.map((s) => `${s.method} ${s.path} (${s.status})`).join(", ")}`,
     });
     checks.push({
-      label: "DOM & Layout-Check",
+      label: "DOM & layout check",
       passed: layout.bodyTextLen > 0 && !layout.hasHorizontalOverflow,
       detail:
         layout.bodyTextLen === 0
-          ? "Leerer Seiteninhalt gerendert"
+          ? "Empty page content rendered"
           : layout.hasHorizontalOverflow
-            ? `Horizontaler Overflow erkannt (${layout.scrollWidth}px > ${layout.clientWidth}px)`
-            : `${viewport.width}×${viewport.height} · kein Overflow · ${layout.bodyTextLen} Zeichen${layout.heading ? ` · „${layout.heading}“` : ""}`,
+            ? `Horizontal overflow detected (${layout.scrollWidth}px > ${layout.clientWidth}px)`
+            : `${viewport.width}×${viewport.height} · no overflow · ${layout.bodyTextLen} chars${layout.heading ? ` · "${layout.heading}"` : ""}`,
     });
   }
 
   const hasWarning = checks.some((c) => c.warning);
   const warningReasons = [
-    checks.some((c) => c.warning_kind === "empty_list") ? "Liste leer" : null,
-    runtimeWarningChecks.length > 0 ? `${runtimeName || "Runtime"}-Warnung` : null,
+    checks.some((c) => c.warning_kind === "empty_list") ? "List empty" : null,
+    runtimeWarningChecks.length > 0 ? `${runtimeName || "Runtime"} warning` : null,
   ].filter(Boolean);
   const passed = checks.length > 0 && checks.every((c) => c.passed);
   const screenshotUrl = screenshotFile ? `/api/browser-screenshot/${screenshotFile}` : null;
@@ -848,7 +848,7 @@ async function resolvePlaywrightLocator(page, target) {
   const byTestId = page.getByTestId(raw).first();
   if ((await byTestId.count().catch(() => 0)) > 0) return byTestId;
   if (/^[a-zA-Z0-9_-]+$/.test(raw)) {
-    const byId = page.locator(`#${raw}, [data-slot="${raw}"], [data-ve-slot="${raw}"]`).first();
+    const byId = page.locator(`#${raw}, [data-slot="${raw}"], [data-auon-slot="${raw}"]`).first();
     if ((await byId.count().catch(() => 0)) > 0) return byId;
   }
 
@@ -899,7 +899,7 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
     const navResp = await page.goto(`${cleanBase}${target}`, { waitUntil: "load", timeout: 20000 });
     navState.status = navResp ? navResp.status() : 200;
     await waitForPageFullyLoaded(page, tracker, { quietMs: 500, maxWaitMs: 10000 });
-    detail = `Navigiert zu ${target} (HTTP ${navState.status})`;
+    detail = `Navigated to ${target} (HTTP ${navState.status})`;
   } else if (step.kind === "set_locale") {
     const curPath = new URL(page.url()).pathname.replace(/^\/(en|de)(\/|$)/, `/${step.locale}$2`);
     await page.goto(`${cleanBase}${curPath}`, { waitUntil: "load", timeout: 20000 });
@@ -933,7 +933,7 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
     await page.locator('button[type="submit"]').first().click({ timeout: 6000 });
     await page.waitForTimeout(350);
     await waitForPageFullyLoaded(page, tracker, { quietMs: 500, maxWaitMs: 12000 });
-    detail = "Formular abgesendet";
+    detail = "Form submitted";
   } else if (step.kind === "wait_ms") {
     await page.waitForTimeout(Math.min(step.ms || 200, 3000));
     detail = `wait ${step.ms}ms`;
@@ -949,9 +949,9 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
       ok = res.ok;
       detail = ok
         ? a.negated
-          ? `Text „${a.text}“ wie erwartet nicht vorhanden`
-          : `Text „${a.text}“ gefunden`
-        : `Text „${a.text}“ ${a.negated ? "unerwartet gefunden" : "nicht gefunden"}`;
+          ? `Text "${a.text}" absent as expected`
+          : `Text "${a.text}" found`
+        : `Text "${a.text}" ${a.negated ? "unexpectedly found" : "not found"}`;
     } else if (a.check === "visible") {
       const res = await waitUntilCondition(async () => {
         const loc = await resolvePlaywrightLocator(page, a.target);
@@ -960,7 +960,7 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
       }, 4500);
       ok = res.ok;
       if (ok) {
-        detail = `Element „${a.target}“ ist ${res.vis ? "sichtbar" : "unsichtbar"}`;
+        detail = `Element "${a.target}" is ${res.vis ? "visible" : "hidden"}`;
       } else if (Boolean(a.expected) && !res.vis) {
         const domCount = await res.loc.count().catch(() => 0);
         const isHiddenAttr =
@@ -970,18 +970,18 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
                 .catch(() => false)
             : false;
         detail = isHiddenAttr
-          ? `Erwartet sichtbar für „${a.target}“, Element existiert im DOM ist aber versteckt (hidden / display:none)`
+          ? `Expected "${a.target}" to be visible, element exists in DOM but is hidden (hidden / display:none)`
           : domCount > 0
-            ? `Erwartet sichtbar für „${a.target}“, Element ist im DOM aber hat Größe 0×0 / unsichtbar`
-            : `Erwartet sichtbar für „${a.target}“, Element nicht im DOM gefunden`;
+            ? `Expected "${a.target}" to be visible, element is in DOM but has size 0×0 / invisible`
+            : `Expected "${a.target}" to be visible, element not found in DOM`;
       } else {
-        detail = `Erwartet unsichtbar für „${a.target}“, beobachtet: sichtbar`;
+        detail = `Expected "${a.target}" to be hidden, observed: visible`;
       }
     } else if (a.check === "disabled") {
       const loc = await resolvePlaywrightLocator(page, a.target);
       const dis = await loc.isDisabled().catch(() => false);
       ok = Boolean(a.expected) === dis;
-      detail = `Element „${a.target}“ ist ${dis ? "deaktiviert" : "aktiv"}`;
+      detail = `Element "${a.target}" is ${dis ? "disabled" : "enabled"}`;
     } else if (a.check === "route") {
       const res = await waitUntilCondition(async () => {
         const pNow = new URL(page.url()).pathname;
@@ -993,14 +993,14 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
       for (const [k, v] of capEntries) {
         vars[k] = v;
       }
-      const capSuffix = capEntries.length > 0 ? ` (gespeichert: ${capEntries.map(([k, v]) => `${k}=${v}`).join(", ")})` : "";
+      const capSuffix = capEntries.length > 0 ? ` (saved: ${capEntries.map(([k, v]) => `${k}=${v}`).join(", ")})` : "";
       detail = ok
         ? `Route: ${res.pNow}${capSuffix}`
-        : `Erwartet Route „${a.path}“, beobachtet: ${res.pNow}`;
+        : `Expected route "${a.path}", observed: ${res.pNow}`;
     } else if (a.check === "not_found") {
       const txt = await page.evaluate(() => document.body?.innerText || "");
       ok = navState.status === 404 || /\b404\b|not found/i.test(txt);
-      detail = ok ? `404 Not Found bestätigt` : `Erwartet 404, erhalten HTTP ${navState.status}`;
+      detail = ok ? `404 Not Found confirmed` : `Expected 404, received HTTP ${navState.status}`;
     } else if (a.check === "api") {
       const expMethod = String(a.method || "GET").toUpperCase();
       const expPath = String(a.path || "");
@@ -1018,28 +1018,28 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
         ok = false;
         detail =
           res.matching.length > 0
-            ? `API ${expMethod} ${expPath} lieferte HTTP ${res.matching.map((m) => m.status).join(", ")} statt ${expStatus}`
-            : `Kein Browser-Request ${expMethod} ${expPath} beobachtet`;
+            ? `API ${expMethod} ${expPath} returned HTTP ${res.matching.map((m) => m.status).join(", ")} instead of ${expStatus}`
+            : `No browser request ${expMethod} ${expPath} observed`;
       } else if (a.save_var && a.save_path) {
         const body = tracker.getJsonBody(res.exact.id);
         const extracted = getJsonByDotPath(body, a.save_path);
         if (extracted === undefined || extracted === null || extracted === "") {
           ok = false;
-          detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status}, aber Feld „${a.save_path}“ für Variable „${a.save_var}“ nicht in JSON-Response gefunden`;
+          detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status}, but field "${a.save_path}" for variable "${a.save_var}" not found in JSON response`;
         } else {
           vars[a.save_var] = String(extracted);
           ok = true;
-          detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status} (gespeichert: ${a.save_var}=${vars[a.save_var]})`;
+          detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status} (saved: ${a.save_var}=${vars[a.save_var]})`;
         }
       } else {
         ok = true;
         detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status} (${res.exact.duration_ms || 0}ms)`;
       }
     } else {
-      detail = `Check ${a.check} (Sandbox-spezifisch übersprungen)`;
+      detail = `Check ${a.check} (sandbox-specific skipped)`;
     }
   } else {
-    detail = `${step.kind} (Sandbox-spezifisch übersprungen)`;
+    detail = `${step.kind} (sandbox-specific skipped)`;
   }
 
   return { ok, detail };
@@ -1175,7 +1175,7 @@ async function runStoryInBrowser(browser, {
   } catch (err) {
     navError = String(err?.message || err).replace(/\x1b\[[0-9;]*m/g, "");
   } finally {
-    // Garantiertes @cleanup im finally-Block (läuft auch bei fehlgeschlagenen Steps!)
+    // Guaranteed @cleanup in finally block (also runs when steps fail!)
     const cleanupList = Array.isArray(story.cleanup) ? story.cleanup : [];
     for (let ci = 0; ci < cleanupList.length; ci++) {
       const cl = cleanupList[ci];
@@ -1192,7 +1192,7 @@ async function runStoryInBrowser(browser, {
           cleanupResults.push({
             label: `Cleanup ${ci + 1} (API)`,
             passed: true,
-            detail: `Übersprungen — Variable(n) ${unresolved.join(", ")} wurden im Story-Lauf nicht erzeugt`,
+            detail: `Skipped — variable(s) ${unresolved.join(", ")} were not produced during the story run`,
           });
           continue;
         }
@@ -1215,13 +1215,13 @@ async function runStoryInBrowser(browser, {
           cleanupResults.push({
             label: `Cleanup ${ci + 1} (API)`,
             passed: ok,
-            detail: `${method} ${resolvedPath} -> HTTP ${st} (${Date.now() - t0}ms)${!ok && expStatus ? ` · erwartet ${expStatus}` : ""}`,
+            detail: `${method} ${resolvedPath} -> HTTP ${st} (${Date.now() - t0}ms)${!ok && expStatus ? ` · expected ${expStatus}` : ""}`,
           });
         } catch (e) {
           cleanupResults.push({
             label: `Cleanup ${ci + 1} (API)`,
             passed: false,
-            detail: `Cleanup fehlgeschlagen: ${String(e?.message || e).split("\n")[0]}`,
+            detail: `Cleanup failed: ${String(e?.message || e).split("\n")[0]}`,
           });
         }
       } else if (cl.kind === "ui" && cl.step) {
@@ -1231,7 +1231,7 @@ async function runStoryInBrowser(browser, {
           cleanupResults.push({
             label: `Cleanup ${ci + 1} (${cl.step.kind})`,
             passed: true,
-            detail: `Übersprungen — Variable(n) ${unresolved.join(", ")} nicht vorhanden`,
+            detail: `Skipped — variable(s) ${unresolved.join(", ")} not available`,
           });
           continue;
         }
@@ -1273,12 +1273,12 @@ async function runStoryInBrowser(browser, {
         { label: `HTTP ${navStatus}`, passed: navStatus > 0 && navStatus < 400, detail: `Status ${navStatus} (${durationMs}ms)` },
         ...stepResults,
         ...cleanupResults,
-        { label: "Keine Uncaught JS-Errors", passed: hardPageErrors.length === 0, detail: hardPageErrors.length === 0 ? "0 Fehler" : hardPageErrors.join(" | ") },
-        { label: "Keine Konsolen-Fehler", passed: hardConsoleErrors.length === 0, detail: hardConsoleErrors.length === 0 ? "0 console.error" : hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ") },
+        { label: "No uncaught JS errors", passed: hardPageErrors.length === 0, detail: hardPageErrors.length === 0 ? "0 errors" : hardPageErrors.join(" | ") },
+        { label: "No console errors", passed: hardConsoleErrors.length === 0, detail: hardConsoleErrors.length === 0 ? "0 console.error" : hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ") },
         ...runtimeWarningChecks,
       ];
   const hasWarning = checks.some((c) => c.warning);
-  const warningReasons = runtimeWarningChecks.length > 0 ? [`${runtimeName || "Runtime"}-Warnung`] : [];
+  const warningReasons = runtimeWarningChecks.length > 0 ? [`${runtimeName || "Runtime"} warning`] : [];
   const passed = checks.length > 0 && checks.every((c) => c.passed);
 
   return {
@@ -1465,7 +1465,7 @@ async function main() {
       let out;
       if (req.story_id) {
         const story = (manifest.stories || []).find((s) => s.id === req.story_id);
-        if (!story) throw new Error(`User Story "${req.story_id}" nicht gefunden`);
+        if (!story) throw new Error(`User story "${req.story_id}" not found`);
         const cachedDiscovered = loadDiscoveredRoutes(args.cache);
         const resolvedRoute =
           req.route ||
@@ -1595,7 +1595,7 @@ async function main() {
 
       const warnLabel = (r.warning_reasons && r.warning_reasons.length > 0)
         ? r.warning_reasons.join(", ")
-        : "Warnung";
+        : "Warning";
       const branchRes = {
         scenario_id:
           t.kind === "story"
@@ -1610,7 +1610,7 @@ async function main() {
             : r.warning
               ? `${browserShort} (${r.account_id} · ⚠ ${warnLabel})`
               : t.resolvedFromDiscovery
-                ? `${browserShort} (${r.account_id} · echte ID)`
+                ? `${browserShort} (${r.account_id} · real ID)`
                 : `${browserShort} (${r.account_id})`,
         passed: r.passed,
         blame: r.passed ? null : "BROWSER_DEFECT",

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Auon Playwright/CDP E2E Browser Driver speaking ve-driver-v1 JSON-RPC 2.0 over stdio",
+  "description": "Auon Playwright/CDP E2E Browser Driver speaking auon-driver-v1 JSON-RPC 2.0 over stdio",
   "dependencies": {
     "playwright-core": "^1.50.0"
   }

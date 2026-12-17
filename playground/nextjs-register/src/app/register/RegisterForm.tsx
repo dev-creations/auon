@@ -9,7 +9,7 @@ function isValidEmail(value: string): boolean {
 }
 
 /**
- * Registrierungsformular für neue Benutzer.
+ * Registration form for new users.
  *
  * @ui.action submit -> registerUser
  *   ok:            route "/dashboard"
@@ -30,12 +30,12 @@ export function RegisterForm() {
     if (submitting) return;
 
     if (!isValidEmail(email)) {
-      setError("Bitte eine gültige E-Mail-Adresse eingeben.");
+      setError("Please enter a valid email address.");
       return;
     }
 
     if (password.length < 8) {
-      setError("Das Passwort muss mindestens 8 Zeichen lang sein.");
+      setError("Password must be at least 8 characters long.");
       return;
     }
 
@@ -50,18 +50,18 @@ export function RegisterForm() {
           router.push(`/dashboard?user=${encodeURIComponent(result.userId)}`);
           break;
         case "weak_password":
-          setError(`Passwort zu schwach: ${result.reason}`);
+          setError(`Password too weak: ${result.reason}`);
           break;
         case "email_taken":
-          setError("Diese E-Mail-Adresse ist bereits registriert.");
+          setError("This email address is already registered.");
           break;
         case "network_error":
-          setError("Verbindung zum Server fehlgeschlagen. Bitte erneut versuchen.");
+          setError("Connection to server failed. Please try again.");
           break;
       }
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : "Unbekannter Fehler bei der Registrierung.";
+        err instanceof Error ? err.message : "Unknown error during registration.";
       setError(message);
     } finally {
       setSubmitting(false);
@@ -72,16 +72,16 @@ export function RegisterForm() {
     <section className="reg-card" aria-labelledby="register-heading">
       <div className="reg-eyebrow">ACME WORKSPACE · ACCOUNT</div>
       <h1 id="register-heading" className="reg-title">
-        Konto erstellen
+        Create account
       </h1>
       <p className="reg-subtitle">
-        Gib deine E-Mail und ein sicheres Passwort ein, um fortzufahren.
+        Enter your email and a secure password to continue.
       </p>
 
       <form onSubmit={handleSubmit} className="reg-form" noValidate>
         <div className="reg-field">
           <label htmlFor="email" className="reg-label">
-            E-Mail-Adresse
+            Email address
           </label>
           <input
             id="email"
@@ -99,7 +99,7 @@ export function RegisterForm() {
 
         <div className="reg-field">
           <label htmlFor="password" className="reg-label">
-            Passwort
+            Password
           </label>
           <input
             id="password"
@@ -108,7 +108,7 @@ export function RegisterForm() {
             autoComplete="new-password"
             required
             minLength={8}
-            placeholder="Mindestens 8 Zeichen"
+            placeholder="At least 8 characters"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             aria-invalid={error !== null && password.length < 8}
@@ -127,7 +127,7 @@ export function RegisterForm() {
           disabled={submitting}
           className="reg-submit"
         >
-          {submitting ? "Wird registriert…" : "Registrieren"}
+          {submitting ? "Registering…" : "Register"}
         </button>
       </form>
     </section>

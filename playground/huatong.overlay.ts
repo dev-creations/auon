@@ -1,8 +1,8 @@
-// Nicht-invasive Verification-Engine Contract-Overlay-Datei für Huatong (F:\chinese-learning-app)
-// Beispiel-Overlay für reale Next.js-Projekte ohne Änderung am Ziel-Repository.
+// Non-invasive Auon contract overlay file for Huatong (F:\chinese-learning-app)
+// Example overlay for real Next.js projects without modifying the target repository.
 
 /**
- * Newsletter-API-Effekt (fetch boundary).
+ * Newsletter API effect (fetch boundary).
  *
  * @effect POST /api/newsletter
  * @param email valid email
@@ -17,7 +17,7 @@
  */
 
 /**
- * Newsletter-Anmeldeformular (Huatong Homepage).
+ * Newsletter signup form (Huatong homepage).
  *
  * @ui.component NewsLetterForm
  * @ui.action submit -> POST /api/newsletter
@@ -31,7 +31,7 @@
  */
 
 /**
- * Better-Auth Email-Login-Effekt (Client-Proxy boundary).
+ * Better-Auth email login effect (client proxy boundary).
  *
  * @effect authClient.signIn.email
  * @param email valid email
@@ -44,7 +44,7 @@
  */
 
 /**
- * Huatong Login-Formular (react-hook-form + zod + better-auth + next/navigation).
+ * Huatong login form (react-hook-form + zod + better-auth + next/navigation).
  *
  * @ui.component LoginForm
  * @ui.action submit -> authClient.signIn.email
@@ -55,14 +55,14 @@
  */
 
 /**
- * Liveness-Probe.
+ * Liveness probe.
  *
  * @http GET /api/healthz within 500ms
  *   ok: status 200, body "ok"
  */
 
 /**
- * Newsletter HTTP-Endpoint (Validierungs-Case).
+ * Newsletter HTTP endpoint (validation case).
  *
  * @http POST /api/newsletter within 2s
  *   invalid_email: status 400, form { email: "", locale: "en" }, contains "invalid_email"

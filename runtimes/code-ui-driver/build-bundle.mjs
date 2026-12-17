@@ -147,7 +147,7 @@ async function compileTailwindStylesheets(projectRoot, stylesheets) {
     h.update(s.rel);
     h.update(s.raw);
   }
-  const cacheDir = path.join(os.tmpdir(), "ve-cache", "tailwind-css");
+  const cacheDir = path.join(os.tmpdir(), "auon-cache", "tailwind-css");
   fs.mkdirSync(cacheDir, { recursive: true });
   const cacheFile = path.join(cacheDir, `${h.digest("hex").slice(0, 16)}.css`);
   if (fs.existsSync(cacheFile)) {
@@ -160,7 +160,7 @@ async function compileTailwindStylesheets(projectRoot, stylesheets) {
       const result = await postcss([tailwindPostcss({ base: projectRoot })]).process(s.raw, {
         from: s.abs,
       });
-      combined += `\n/* VE Tailwind v4 compiled: ${s.rel} */\n` + result.css + "\n";
+      combined += `\n/* Auon Tailwind v4 compiled: ${s.rel} */\n` + result.css + "\n";
     } catch {
       return null;
     }
@@ -246,7 +246,7 @@ function createNextShimSource() {
 import React from "react";
 
 function rt() {
-  return globalThis.__VE_RUNTIME__;
+  return globalThis.__AUON_RUNTIME__;
 }
 
 export function useRouter() {
@@ -285,8 +285,8 @@ export const RedirectType = { push: "push", replace: "replace" };
 export function redirect(href) {
   rt().navigate(href, "redirect");
   const err = new Error("NEXT_REDIRECT: " + String(href));
-  err.digest = "VE_REDIRECT";
-  err.veHref = String(href);
+  err.digest = "AUON_REDIRECT";
+  err.auonHref = String(href);
   throw err;
 }
 
@@ -295,23 +295,23 @@ export function permanentRedirect(href) {
 }
 
 export function notFound() {
-  rt().emitTrace("sync", "router", "notFound() ausgelöst");
+  rt().emitTrace("sync", "router", "notFound() triggered");
   const err = new Error("NEXT_NOT_FOUND");
-  err.digest = "VE_NOT_FOUND";
+  err.digest = "AUON_NOT_FOUND";
   throw err;
 }
 
 export function forbidden() {
-  rt().emitTrace("sync", "router", "forbidden() ausgelöst");
+  rt().emitTrace("sync", "router", "forbidden() triggered");
   const err = new Error("NEXT_FORBIDDEN");
-  err.digest = "VE_NOT_FOUND";
+  err.digest = "AUON_NOT_FOUND";
   throw err;
 }
 
 export function unauthorized() {
-  rt().emitTrace("sync", "router", "unauthorized() ausgelöst");
+  rt().emitTrace("sync", "router", "unauthorized() triggered");
   const err = new Error("NEXT_UNAUTHORIZED");
-  err.digest = "VE_NOT_FOUND";
+  err.digest = "AUON_NOT_FOUND";
   throw err;
 }
 
@@ -434,7 +434,7 @@ export default function Script() { return null; }
 function createReactI18nextShimSource(catalogs) {
   return `
 import React from "react";
-const VE_I18N_CATALOGS = ${JSON.stringify(catalogs || {})};
+const AUON_I18N_CATALOGS = ${JSON.stringify(catalogs || {})};
 
 function lookupInCatalog(tree, key) {
   if (!tree || typeof tree !== "object") return undefined;
@@ -459,7 +459,7 @@ function interpolate(str, opts) {
 }
 
 function translateKey(lang, key, opts) {
-  const cat = VE_I18N_CATALOGS[lang] || VE_I18N_CATALOGS.en || Object.values(VE_I18N_CATALOGS)[0];
+  const cat = AUON_I18N_CATALOGS[lang] || AUON_I18N_CATALOGS.en || Object.values(AUON_I18N_CATALOGS)[0];
   let val;
   if (cat) {
     if (opts && typeof opts === "object" && typeof opts.count === "number") {
@@ -486,7 +486,7 @@ function translateKey(lang, key, opts) {
 }
 
 export function useTranslation() {
-  const rt = globalThis.__VE_RUNTIME__;
+  const rt = globalThis.__AUON_RUNTIME__;
   // Subscribe so locale changes re-render immediately
   if (rt && rt.useRouteState) {
     try { rt.useRouteState(); } catch {}
@@ -499,7 +499,7 @@ export function useTranslation() {
       resolvedLanguage: lang,
       changeLanguage: async (next) => { if (rt?.setLocale) rt.setLocale(next); },
       exists: (k) => {
-        const cat = VE_I18N_CATALOGS[lang] || VE_I18N_CATALOGS.en;
+        const cat = AUON_I18N_CATALOGS[lang] || AUON_I18N_CATALOGS.en;
         return Boolean(cat && lookupInCatalog(cat, k) !== undefined);
       },
     },
@@ -528,9 +528,9 @@ function isAsyncFn(fn) {
 
 function wrap(origFn) {
   if (typeof origFn !== "function") return origFn;
-  return function veJsx(type, props, ...rest) {
-    if (isAsyncFn(type) && globalThis.__VE_ASYNC_RSC_WRAPPER__) {
-      return origFn(globalThis.__VE_ASYNC_RSC_WRAPPER__, { __veFn: type, __veProps: props || {} }, ...rest);
+  return function auonJsx(type, props, ...rest) {
+    if (isAsyncFn(type) && globalThis.__AUON_ASYNC_RSC_WRAPPER__) {
+      return origFn(globalThis.__AUON_ASYNC_RSC_WRAPPER__, { __auonFn: type, __auonProps: props || {} }, ...rest);
     }
     return origFn(type, props, ...rest);
   };
@@ -623,7 +623,7 @@ function makeModelProxy(modelName) {
       if (method === "aggregate") return async () => ({ _count: { _all: sample.length }, _sum: {}, _avg: {}, _min: {}, _max: {} });
       if (method === "groupBy") return async () => [];
       if (method === "createMany" || method === "updateMany" || method === "deleteMany") return async () => ({ count: 0 });
-      return async (args) => (sample[0] ? structuredClone(sample[0]) : { id: "ve_1", ...(args?.data || {}) });
+      return async (args) => (sample[0] ? structuredClone(sample[0]) : { id: "auon_1", ...(args?.data || {}) });
     },
   });
 }
@@ -692,7 +692,7 @@ function createPrismaGeneratedStubSource(originalPath) {
 function createServerAuthStubSource() {
   return `
 function demoSession() {
-  if (globalThis.process?.env?.VE_AUTH_STATE === "guest") return null;
+  if (globalThis.process?.env?.AUON_AUTH_STATE === "guest") return null;
   return {
     user: {
       id: "user_demo",
@@ -723,9 +723,9 @@ function createGenericServerModuleStub(originalPath) {
     ? extractExportedNames(fs.readFileSync(originalPath, "utf8"))
     : new Set();
   const lines = [
-    `// Deterministischer Server-Modul-Stub für Browser-RSC-Sandbox`,
+    `// Deterministic server module stub for browser RSC sandbox`,
     `function demoSession() {`,
-    `  if (globalThis.process?.env?.VE_AUTH_STATE === "guest") return null;`,
+    `  if (globalThis.process?.env?.AUON_AUTH_STATE === "guest") return null;`,
     `  return { user: { id: "user_demo", name: "Ada Learner", email: "ada@example.com", appRole: "ADMIN", image: null }, session: { id: "sess_demo" } };`,
     `}`,
     `function makeStub(name) {`,
@@ -819,8 +819,8 @@ function createServerActionModuleShim(originalPath) {
   const src = fs.readFileSync(originalPath, "utf8");
   const exported = extractExportedNames(src);
   const lines = [
-    `// Deterministischer "use server" Action-Boundary-Shim (verhindert Prisma/Node-Leaks im Browser)`,
-    `function rt() { return globalThis.__VE_RUNTIME__; }`,
+    `// Deterministic "use server" action boundary shim (prevents Prisma/Node leaks in the browser)`,
+    `function rt() { return globalThis.__AUON_RUNTIME__; }`,
   ];
   for (const fn of exported) {
     lines.push(`
@@ -837,8 +837,8 @@ function createEffectModuleShim(effectsForFile, originalPath) {
     return createServerActionModuleShim(originalPath);
   }
   const lines = [
-    `// Deterministischer Effect-Boundary-Shim (generiert durch Verification Engine)`,
-    `function rt() { return globalThis.__VE_RUNTIME__; }`,
+    `// Deterministic effect boundary shim (generated by Auon)`,
+    `function rt() { return globalThis.__AUON_RUNTIME__; }`,
     `function createInterceptProxy(prefix) {`,
     `  const target = async (...args) => rt().invokeEffect(prefix, args);`,
     `  return new Proxy(target, {`,
@@ -878,7 +878,7 @@ function createEffectModuleShim(effectsForFile, originalPath) {
     const untouched = [...exported].filter((n) => !fnNames.has(n) && !proxyRoots.has(n));
     if (untouched.length > 0) {
       lines.unshift(
-        `export { ${untouched.join(", ")} } from ${JSON.stringify(originalPath + "?ve-orig")};`
+        `export { ${untouched.join(", ")} } from ${JSON.stringify(originalPath + "?auon-orig")};`
       );
     }
   }
@@ -922,7 +922,7 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
       fs.existsSync(headerPath) &&
       fs.existsSync(footerPath)
     ) {
-      layoutChromeImports = `import VeLayoutHeader from ${JSON.stringify(headerPath)};\nimport VeLayoutFooter from ${JSON.stringify(footerPath)};`;
+      layoutChromeImports = `import AuonLayoutHeader from ${JSON.stringify(headerPath)};\nimport AuonLayoutFooter from ${JSON.stringify(footerPath)};`;
       wrapWithAppChrome = true;
     }
     routeMapEntries = `  ${JSON.stringify(selectedPage.route)}: { Component: SelectedPageComp, name: ${JSON.stringify(selectedPage.component_name || selectedPage.route)}, filePath: ${JSON.stringify(selectedPage.file_path)}, dynamicParams: ${JSON.stringify(selectedPage.dynamic_params || [])}, isPageMount: true, isComponentMount: false, wrapWithAppChrome: ${JSON.stringify(wrapWithAppChrome)} }`;
@@ -941,8 +941,8 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
             if (provFile && provFile !== absFile) {
               const provSrc = fs.readFileSync(provFile, "utf8");
               if (/export\s+default\s+function\b/.test(provSrc)) {
-                providerImports.push(`import VeCompProvider_${i} from ${JSON.stringify(provFile)};`);
-                compWrappers[i] = `VeCompProvider_${i}`;
+                providerImports.push(`import AuonCompProvider_${i} from ${JSON.stringify(provFile)};`);
+                compWrappers[i] = `AuonCompProvider_${i}`;
               }
             }
           }
@@ -1001,7 +1001,7 @@ ${routeImports}
 
 const HAS_COMPILED_TAILWIND = ${JSON.stringify(Boolean(hasCompiledTailwind))};
 if (HAS_COMPILED_TAILWIND && typeof document !== "undefined" && document.documentElement) {
-  document.documentElement.dataset.veTailwind = "1";
+  document.documentElement.dataset.auonTailwind = "1";
 }
 
 const MANIFEST = ${JSON.stringify(manifest)};
@@ -1017,8 +1017,8 @@ function NotFoundCard({ route }) {
     "main",
     { className: "mx-auto max-w-xl my-12 p-8 rounded-xl border border-border bg-card text-card-foreground shadow-sm" },
     React.createElement("div", { style: { fontSize: "11px", fontFamily: "monospace", textTransform: "uppercase", letterSpacing: "0.08em", color: "#d97706", fontWeight: 700, marginBottom: "8px" } }, "HTTP 404 · next/navigation notFound()"),
-    React.createElement("h2", { style: { margin: "0 0 8px", fontSize: "20px", fontWeight: 700 } }, "Seite durch Route-Guard / Feature-Flag ausgeblendet"),
-    React.createElement("p", { style: { margin: "0 0 12px", fontSize: "14px", opacity: 0.8 } }, \`Die Page \${route} hat notFound() aufgerufen (z. B. wegen deaktiviertem Feature-Flag in .env).\`),
+    React.createElement("h2", { style: { margin: "0 0 8px", fontSize: "20px", fontWeight: 700 } }, "Page hidden by route guard / feature flag"),
+    React.createElement("p", { style: { margin: "0 0 12px", fontSize: "14px", opacity: 0.8 } }, \`The page \${route} called notFound() (e.g. due to a disabled feature flag in .env).\`),
     flags.length > 0
       ? React.createElement(
           "div",
@@ -1029,12 +1029,12 @@ function NotFoundCard({ route }) {
   );
 }
 
-function VeAsyncRsc({ __veFn, __veProps }) {
+function AuonAsyncRsc({ __auonFn, __auonProps }) {
   const [state, setState] = useState({ status: "loading", node: null, error: null });
   const propsKey = (() => {
     try {
-      const lang = globalThis.__VE_RUNTIME__?.routeParams?.lang || "en";
-      const epoch = globalThis.__VE_RUNTIME__?.resetEpoch || 0;
+      const lang = globalThis.__AUON_RUNTIME__?.routeParams?.lang || "en";
+      const epoch = globalThis.__AUON_RUNTIME__?.resetEpoch || 0;
       return \`\${lang}_\${epoch}\`;
     } catch { return "0"; }
   })();
@@ -1043,13 +1043,13 @@ function VeAsyncRsc({ __veFn, __veProps }) {
     let alive = true;
     (async () => {
       try {
-        const res = await __veFn(__veProps || {});
+        const res = await __auonFn(__auonProps || {});
         if (alive) setState({ status: "ok", node: res, error: null });
       } catch (err) {
         if (!alive) return;
-        if (err && err.digest === "VE_NOT_FOUND") {
+        if (err && err.digest === "AUON_NOT_FOUND") {
           setState({ status: "not_found", node: null, error: null });
-        } else if (err && err.digest === "VE_REDIRECT") {
+        } else if (err && err.digest === "AUON_REDIRECT") {
           setState({ status: "redirect", node: null, error: null });
         } else {
           setState({ status: "error", node: null, error: err });
@@ -1057,13 +1057,13 @@ function VeAsyncRsc({ __veFn, __veProps }) {
       }
     })();
     return () => { alive = false; };
-  }, [__veFn, propsKey]);
+  }, [__auonFn, propsKey]);
 
   if (state.status === "loading") {
-    return React.createElement("div", { style: { padding: "24px", fontFamily: "monospace", fontSize: "12px", opacity: 0.6 } }, "Lade deterministische Server-Komponente…");
+    return React.createElement("div", { style: { padding: "24px", fontFamily: "monospace", fontSize: "12px", opacity: 0.6 } }, "Loading deterministic server component…");
   }
   if (state.status === "not_found") {
-    return React.createElement(NotFoundCard, { route: globalThis.__VE_RUNTIME__?.getSnapshot?.().route || "/" });
+    return React.createElement(NotFoundCard, { route: globalThis.__AUON_RUNTIME__?.getSnapshot?.().route || "/" });
   }
   if (state.status === "redirect") {
     return null;
@@ -1074,7 +1074,7 @@ function VeAsyncRsc({ __veFn, __veProps }) {
   return state.node || null;
 }
 
-globalThis.__VE_ASYNC_RSC_WRAPPER__ = VeAsyncRsc;
+globalThis.__AUON_ASYNC_RSC_WRAPPER__ = AuonAsyncRsc;
 
 function parseHref(href) {
   const raw = String(href || "/");
@@ -1150,11 +1150,11 @@ class DeterministicRuntime {
       }
       const reqArg = parsedBody !== undefined ? { method, url: rawUrl, body: parsedBody } : { method, url: rawUrl };
       const result = await rt.invokeEffect(key, [reqArg], { isFetch: true });
-      if (result && result._veHttp) {
-        if (result._veHttp.networkError) {
+      if (result && result._auonHttp) {
+        if (result._auonHttp.networkError) {
           throw new TypeError("Failed to fetch (simulated network_error)");
         }
-        return createFakeResponse(result._veHttp);
+        return createFakeResponse(result._auonHttp);
       }
       return createFakeResponse({ status: 200, body: result });
     };
@@ -1227,10 +1227,10 @@ class DeterministicRuntime {
     }
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
       try {
-        window.parent.postMessage({ source: "ve-sandbox", type: "state", snapshot: snap }, "*");
+        window.parent.postMessage({ source: "auon-sandbox", type: "state", snapshot: snap }, "*");
       } catch {
         try {
-          window.parent.postMessage({ source: "ve-sandbox", type: "state", snapshot: JSON.parse(JSON.stringify(snap)) }, "*");
+          window.parent.postMessage({ source: "auon-sandbox", type: "state", snapshot: JSON.parse(JSON.stringify(snap)) }, "*");
         } catch {}
       }
     }
@@ -1301,7 +1301,7 @@ class DeterministicRuntime {
   setComponentProps(compName, props) {
     this.componentProps[compName] = props;
     this.resetEpoch += 1;
-    this.emitTrace("sync", "props", \`Props aktualisiert für \${compName}\`, props);
+    this.emitTrace("sync", "props", \`Props updated for \${compName}\`, props);
   }
 
   setLocale(lang) {
@@ -1314,7 +1314,7 @@ class DeterministicRuntime {
       }
     }
     this.resetEpoch += 1;
-    this.emitTrace("sync", "locale", \`Locale gewechselt auf "\${clean}"\`, { lang: clean });
+    this.emitTrace("sync", "locale", \`Locale switched to "\${clean}"\`, { lang: clean });
   }
 
   reset(route = MANIFEST.default_route || "/") {
@@ -1330,7 +1330,7 @@ class DeterministicRuntime {
     this.navigationEvents = [];
     this.uncaughtError = null;
     this.t0 = Date.now();
-    this.emitTrace("sync", "reset", \`Zustand zurückgesetzt auf \${route}\`);
+    this.emitTrace("sync", "reset", \`State reset to \${route}\`);
   }
 
   maskArgs(effectName, args) {
@@ -1354,7 +1354,7 @@ class DeterministicRuntime {
     if (!this.calledEffectArgs) this.calledEffectArgs = [];
     this.calledEffectArgs.push({ effectName, args: cloneSafeArgs });
     const safeArgs = this.maskArgs(effectName, args);
-    this.emitTrace("sync", "effect", \`Aufruf \${effectName}(\${safeArgs.join(", ")})\`, { effectName, args: cloneSafeArgs });
+    this.emitTrace("sync", "effect", \`Call \${effectName}(\${safeArgs.join(", ")})\`, { effectName, args: cloneSafeArgs });
 
     const effDef = this.findEffectDef(effectName);
     const oneShotSel = this.oneShot[effectName];
@@ -1374,7 +1374,7 @@ class DeterministicRuntime {
             if (effDef?.outcomes?.[0]) {
               sel = { outcome: effDef.outcomes[0].name, payload: effDef.outcomes[0].symbolic_payload };
             } else if (opts.isFetch) {
-              sel = { outcome: "ok", payload: { _veHttp: { status: 200, body: { ok: true } } } };
+              sel = { outcome: "ok", payload: { _auonHttp: { status: 200, body: { ok: true } } } };
             } else if (effectName.includes("getSession")) {
               sel = { outcome: "ok", payload: { data: { user: { id: "«session.userId»", appRole: "USER" } }, error: null } };
             } else if (effectName.includes(".")) {
@@ -1385,11 +1385,11 @@ class DeterministicRuntime {
           }
 
           if (sel.throwError) {
-            this.emitTrace("async", "branch", \`Branch injiziert: throw Error("\${sel.throwError}")\`, sel);
+            this.emitTrace("async", "branch", \`Branch injected: throw Error("\${sel.throwError}")\`, sel);
             reject(new Error(sel.throwError));
             return;
           }
-          this.emitTrace("async", "branch", \`Branch injiziert: \${effectName} -> \${sel.outcome}\`, sel.payload);
+          this.emitTrace("async", "branch", \`Branch injected: \${effectName} -> \${sel.outcome}\`, sel.payload);
           resolve(structuredClone(sel.payload));
         }, this.mode === "headless" ? 12 : 40);
       });
@@ -1399,9 +1399,9 @@ class DeterministicRuntime {
       ? effDef.outcomes
       : opts.isFetch
         ? [
-            { name: "ok", fields: [], symbolic_payload: { _veHttp: { status: 200, body: { status: "ok", ok: true } } } },
-            { name: "error", fields: [], symbolic_payload: { _veHttp: { status: 400, body: { error: { code: "error", message: "«error.message»" } } } } },
-            { name: "network_error", fields: [], symbolic_payload: { _veHttp: { networkError: true } } },
+            { name: "ok", fields: [], symbolic_payload: { _auonHttp: { status: 200, body: { status: "ok", ok: true } } } },
+            { name: "error", fields: [], symbolic_payload: { _auonHttp: { status: 400, body: { error: { code: "error", message: "«error.message»" } } } } },
+            { name: "network_error", fields: [], symbolic_payload: { _auonHttp: { networkError: true } } },
           ]
         : [
             { name: "ok", fields: [], symbolic_payload: { data: { user: { id: "«ok.userId»", appRole: "USER" } }, error: null } },
@@ -1417,16 +1417,16 @@ class DeterministicRuntime {
         outcomes: fallbackOutcomes,
         resolve: (outcomeName, payload) => {
           this.pendingIntercept = null;
-          this.emitTrace("async", "branch", \`Branch gewählt: \${effectName} -> \${outcomeName}\`, payload);
+          this.emitTrace("async", "branch", \`Branch selected: \${effectName} -> \${outcomeName}\`, payload);
           resolve(structuredClone(payload));
         },
         reject: (message) => {
           this.pendingIntercept = null;
-          this.emitTrace("async", "branch", \`Exception gewählt: throw Error("\${message}")\`, { error: message });
+          this.emitTrace("async", "branch", \`Exception selected: throw Error("\${message}")\`, { error: message });
           reject(new Error(message));
         },
       };
-      this.emitTrace("sync", "intercept", \`Pausiert an Effect-Grenze \${effectName} — warte auf Branch-Auswahl\`);
+      this.emitTrace("sync", "intercept", \`Paused at effect boundary \${effectName} — waiting for branch selection\`);
       this.notify();
     });
   }
@@ -1517,17 +1517,17 @@ class SandboxErrorBoundary extends React.Component {
     return { error };
   }
   componentDidCatch(error) {
-    if (error && (error.digest === "VE_NOT_FOUND" || error.digest === "VE_REDIRECT")) return;
+    if (error && (error.digest === "AUON_NOT_FOUND" || error.digest === "AUON_REDIRECT")) return;
     const msg = error?.message || String(error);
-    globalThis.__VE_RUNTIME__.uncaughtError = msg;
-    globalThis.__VE_RUNTIME__.emitTrace("async", "error", \`Uncaught React Error: \${msg}\`);
+    globalThis.__AUON_RUNTIME__.uncaughtError = msg;
+    globalThis.__AUON_RUNTIME__.emitTrace("async", "error", \`Uncaught React Error: \${msg}\`);
   }
   render() {
     if (this.state.error) {
-      if (this.state.error.digest === "VE_NOT_FOUND") {
-        return React.createElement(NotFoundCard, { route: globalThis.__VE_RUNTIME__?.getSnapshot?.().route || "/" });
+      if (this.state.error.digest === "AUON_NOT_FOUND") {
+        return React.createElement(NotFoundCard, { route: globalThis.__AUON_RUNTIME__?.getSnapshot?.().route || "/" });
       }
-      if (this.state.error.digest === "VE_REDIRECT") {
+      if (this.state.error.digest === "AUON_REDIRECT") {
         return null;
       }
       return React.createElement(
@@ -1562,7 +1562,7 @@ function buildPageProps(entry, rt) {
 }
 
 function DeterministicAppShell() {
-  const rt = globalThis.__VE_RUNTIME__;
+  const rt = globalThis.__AUON_RUNTIME__;
   const [snap, setSnap] = useState(() => rt.getSnapshot());
 
   useEffect(() => {
@@ -1575,7 +1575,7 @@ function DeterministicAppShell() {
     const obs = new MutationObserver(() => {
       if (typeof window !== "undefined" && window.parent && window.parent !== window) {
         try {
-          window.parent.postMessage({ source: "ve-sandbox", type: "state", snapshot: rt.getSnapshot() }, "*");
+          window.parent.postMessage({ source: "auon-sandbox", type: "state", snapshot: rt.getSnapshot() }, "*");
         } catch {}
       }
     });
@@ -1591,9 +1591,9 @@ function DeterministicAppShell() {
       React.createElement(
         "main",
         { style: { padding: "40px", fontFamily: "system-ui, sans-serif", maxWidth: "560px", margin: "40px auto", background: "var(--card, #fff)", color: "var(--card-foreground, #0f172a)", borderRadius: "12px", border: "1px solid var(--border, #e2e8f0)" } },
-        React.createElement("div", { style: { fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#059669", fontWeight: 700, marginBottom: "8px" } }, "Deterministische Ziel-Route"),
+        React.createElement("div", { style: { fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em", color: "#059669", fontWeight: 700, marginBottom: "8px" } }, "Deterministic target route"),
         React.createElement("h2", { style: { margin: "0 0 8px", fontSize: "20px", fontWeight: 700 } }, snap.route + (snap.search || "")),
-        React.createElement("p", { style: { margin: "0 0 16px", opacity: 0.75, fontSize: "14px" } }, "Weiterleitung erfolgreich deterministisch abgefangen und verifiziert."),
+        React.createElement("p", { style: { margin: "0 0 16px", opacity: 0.75, fontSize: "14px" } }, "Navigation deterministically intercepted and verified."),
         React.createElement(
           "button",
           {
@@ -1601,11 +1601,11 @@ function DeterministicAppShell() {
             style: { padding: "8px 14px", borderRadius: "8px", border: "1px solid var(--border, #cbd5e1)", background: "var(--primary, #0f172a)", color: "var(--primary-foreground, #fff)", fontSize: "13px", fontWeight: 600, cursor: "pointer" },
             onClick: () => {
               if (typeof window !== "undefined" && window.parent && window.parent !== window) {
-                window.parent.postMessage({ source: "ve-sandbox", type: "open_page_route", route: snap.route }, "*");
+                window.parent.postMessage({ source: "auon-sandbox", type: "open_page_route", route: snap.route }, "*");
               }
             },
           },
-          "Ziel-Page vollständig öffnen →"
+          "Open full target page →"
         )
       )
     );
@@ -1616,15 +1616,15 @@ function DeterministicAppShell() {
     const lang = rt.routeParams?.lang || "en";
     const isAsync = typeof entry.Component === "function" && entry.Component.constructor?.name === "AsyncFunction";
     const pageBody = isAsync
-      ? React.createElement(VeAsyncRsc, { __veFn: entry.Component, __veProps: pageProps })
+      ? React.createElement(AuonAsyncRsc, { __auonFn: entry.Component, __auonProps: pageProps })
       : React.createElement(entry.Component, pageProps);
     const wrapped = entry.wrapWithAppChrome
       ? React.createElement(
           "div",
           { className: "min-h-screen flex flex-col bg-background text-foreground" },
-          React.createElement(VeAsyncRsc, { __veFn: VeLayoutHeader, __veProps: { locale: lang } }),
+          React.createElement(AuonAsyncRsc, { __auonFn: AuonLayoutHeader, __auonProps: { locale: lang } }),
           React.createElement("div", { className: "flex-1 flex flex-col" }, pageBody),
-          React.createElement(VeAsyncRsc, { __veFn: VeLayoutFooter, __veProps: { locale: lang } })
+          React.createElement(AuonAsyncRsc, { __auonFn: AuonLayoutFooter, __auonProps: { locale: lang } })
         )
       : pageBody;
     return React.createElement(
@@ -1676,7 +1676,7 @@ function DeterministicAppShell() {
     if (props.post && typeof props.post === "object") props.post = reviveDateProps(props.post);
     const isAsync = typeof entry.Component === "function" && entry.Component.constructor?.name === "AsyncFunction";
     const compEl = isAsync
-      ? React.createElement(VeAsyncRsc, { __veFn: entry.Component, __veProps: props })
+      ? React.createElement(AuonAsyncRsc, { __auonFn: entry.Component, __auonProps: props })
       : React.createElement(entry.Component, props);
     return React.createElement(
       SandboxErrorBoundary,
@@ -1742,27 +1742,27 @@ function findStoryElement(doc, target) {
 }
 
 function defaultStoryOutcomePayload(effectName, outcomeName) {
-  if (outcomeName === "network_error") return { _veHttp: { networkError: true } };
+  if (outcomeName === "network_error") return { _auonHttp: { networkError: true } };
   if (outcomeName === "ok") {
     if (String(effectName).includes("/api/decks") && String(effectName).startsWith("GET ")) {
-      return { _veHttp: { status: 200, body: { decks: [{ id: "deck-1", name: "HSK 1 Basics", containsVocable: false }] } } };
+      return { _auonHttp: { status: 200, body: { decks: [{ id: "deck-1", name: "HSK 1 Basics", containsVocable: false }] } } };
     }
     if (String(effectName) === "POST /api/decks") {
-      return { _veHttp: { status: 200, body: { deckId: "deck-new-1" } } };
+      return { _auonHttp: { status: 200, body: { deckId: "deck-new-1" } } };
     }
     if (String(effectName) === "POST /api/subscription") {
-      return { _veHttp: { status: 200, body: { url: "/en/subscription?success=1" } } };
+      return { _auonHttp: { status: 200, body: { url: "/en/subscription?success=1" } } };
     }
-    return { _veHttp: { status: 200, body: { ok: true, status: "ok" } } };
+    return { _auonHttp: { status: 200, body: { ok: true, status: "ok" } } };
   }
-  return { _veHttp: { status: 400, body: { error: { code: outcomeName, message: outcomeName } } } };
+  return { _auonHttp: { status: 400, body: { error: { code: outcomeName, message: outcomeName } } } };
 }
 
 async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const post = (payload) => {
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
-      try { window.parent.postMessage({ source: "ve-sandbox", ...payload }, "*"); } catch {}
+      try { window.parent.postMessage({ source: "auon-sandbox", ...payload }, "*"); } catch {}
     }
   };
   const prevMode = runtime.mode;
@@ -1780,12 +1780,12 @@ async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
 
     if (step.kind === "fill") {
       const el = findStoryElement(document, step.target);
-      if (el) { setReactInputValue(el, step.value); detail = \`Eingabe "\${step.value}"\`; }
-      else { stepOk = false; detail = \`Feld "\${step.target}" nicht gefunden\`; }
+      if (el) { setReactInputValue(el, step.value); detail = \`Input "\${step.value}"\`; }
+      else { stepOk = false; detail = \`Field "\${step.target}" not found\`; }
     } else if (step.kind === "select") {
       const el = findStoryElement(document, step.target);
-      if (el) { el.value = step.value; el.dispatchEvent(new Event("change", { bubbles: true })); detail = \`Gewählt: \${step.value}\`; }
-      else { stepOk = false; detail = \`Select "\${step.target}" nicht gefunden\`; }
+      if (el) { el.value = step.value; el.dispatchEvent(new Event("change", { bubbles: true })); detail = \`Selected: \${step.value}\`; }
+      else { stepOk = false; detail = \`Select "\${step.target}" not found\`; }
     } else if (step.kind === "click") {
       const el = findStoryElement(document, step.target);
       if (el) {
@@ -1798,21 +1798,21 @@ async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
           }
         } catch {}
         targetEl.click();
-        detail = \`Klick auf "\${step.target}"\`;
-      } else { stepOk = false; detail = \`Element "\${step.target}" nicht gefunden\`; }
+        detail = \`Clicked "\${step.target}"\`;
+      } else { stepOk = false; detail = \`Element "\${step.target}" not found\`; }
     } else if (step.kind === "check") {
       const el = findStoryElement(document, step.target);
       if (el) {
         if (el.tagName === "INPUT") { if (Boolean(el.checked) !== Boolean(step.checked)) el.click(); }
         else { el.click(); }
-        detail = step.checked ? "Aktiviert" : "Deaktiviert";
-      } else { stepOk = false; detail = \`Checkbox "\${step.target}" nicht gefunden\`; }
+        detail = step.checked ? "Checked" : "Unchecked";
+      } else { stepOk = false; detail = \`Checkbox "\${step.target}" not found\`; }
     } else if (step.kind === "submit") {
       const btn = document.querySelector('button[type="submit"]');
       const form = document.querySelector("form");
       if (btn && !btn.disabled) btn.click();
       else if (form) form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-      detail = "Formular abgesendet";
+      detail = "Form submitted";
     } else if (step.kind === "choose") {
       const eff = (MANIFEST.effects || []).find((e) => e.function_name === step.effect || e.member_path === step.effect);
       const out = eff?.outcomes?.find((o) => o.name === step.outcome);
@@ -1821,13 +1821,13 @@ async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
       detail = \`\${step.effect} -> \${step.outcome}\`;
     } else if (step.kind === "set_locale") {
       runtime.setLocale(step.locale);
-      detail = \`Sprache: \${step.locale.toUpperCase()}\`;
+      detail = \`Language: \${step.locale.toUpperCase()}\`;
     } else if (step.kind === "navigate") {
       runtime.navigate(step.route, "story");
       detail = \`Route: \${step.route}\`;
     } else if (step.kind === "wait_ms") {
       await sleep(Math.min(step.ms || 150, 1500));
-      detail = \`\${step.ms}ms gewartet\`;
+      detail = \`Waited \${step.ms}ms\`;
     } else if (step.kind === "expect") {
       await sleep(100);
       const snap = runtime.getSnapshot();
@@ -1835,19 +1835,19 @@ async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
       if (a.check === "text") {
         const has = (snap.dom.bodyText || "").includes(a.text);
         stepOk = a.negated ? !has : has;
-        detail = stepOk ? "OK" : \`Text "\${a.text}" \${a.negated ? "unerwartet gefunden" : "nicht gefunden"}\`;
+        detail = stepOk ? "OK" : \`Text "\${a.text}" \${a.negated ? "unexpectedly found" : "not found"}\`;
       } else if (a.check === "disabled") {
         const el = findStoryElement(document, a.target);
         const isDis = el ? (Boolean(el.disabled) || el.getAttribute("aria-disabled") === "true") : false;
         stepOk = Boolean(el) && isDis === a.expected;
-        detail = el ? (isDis ? "disabled" : "enabled") : \`"\${a.target}" fehlt\`;
+        detail = el ? (isDis ? "disabled" : "enabled") : \`"\${a.target}" missing\`;
       } else if (a.check === "visible") {
         const el = findStoryElement(document, a.target);
         stepOk = Boolean(el) === a.expected;
-        detail = el ? "sichtbar" : "nicht sichtbar";
+        detail = el ? "visible" : "hidden";
       } else if (a.check === "not_found") {
         stepOk = (snap.dom.bodyText || "").includes("HTTP 404") || (snap.dom.bodyText || "").includes("notFound()");
-        detail = stepOk ? "404 aktiv" : "Kein 404";
+        detail = stepOk ? "404 active" : "No 404";
       } else if (a.check === "route") {
         const es = String(a.path || "/").split("?")[0].split("/").filter(Boolean);
         const os = String(snap.route || "/").split("?")[0].split("/").filter(Boolean);
@@ -1856,15 +1856,15 @@ async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
       } else if (a.check === "called") {
         const has = (snap.calledEffects || []).includes(a.effect);
         stepOk = a.negated ? !has : has;
-        detail = has ? "aufgerufen" : "nicht aufgerufen";
+        detail = has ? "called" : "not called";
       } else if (a.check === "called_with") {
         const calls = (runtime.calledEffectArgs || []).filter((c) => c.effectName === a.effect);
         stepOk = calls.length > 0;
-        detail = stepOk ? "Payload geprüft" : \`\${a.effect} nicht aufgerufen\`;
+        detail = stepOk ? "Payload verified" : \`\${a.effect} not called\`;
       } else if (a.check === "error") {
         const has = Boolean(snap.dom.errorText);
         stepOk = has === a.expected;
-        detail = has ? snap.dom.errorText.slice(0, 60) : "kein Fehler";
+        detail = has ? snap.dom.errorText.slice(0, 60) : "no error";
       }
     }
 
@@ -1879,14 +1879,14 @@ async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
 
 export function mountSandbox(container) {
   const runtime = new DeterministicRuntime();
-  globalThis.__VE_RUNTIME__ = runtime;
+  globalThis.__AUON_RUNTIME__ = runtime;
   const root = createRoot(container);
   root.render(React.createElement(DeterministicAppShell));
 
   if (typeof window !== "undefined") {
     window.addEventListener("message", (event) => {
       const msg = event.data;
-      if (!msg || msg.target !== "ve-sandbox") return;
+      if (!msg || msg.target !== "auon-sandbox") return;
       if (msg.cmd === "set_mode") runtime.setMode(msg.mode);
       else if (msg.cmd === "set_preselect") runtime.setPreselect(msg.effectName, msg.selection);
       else if (msg.cmd === "set_oneshot") runtime.setOneShot(msg.effectName, msg.selection);
@@ -1921,7 +1921,7 @@ export function mountSandbox(container) {
 }
 
 if (typeof document !== "undefined" && typeof module === "undefined") {
-  const mountEl = document.getElementById("ve-sandbox-root");
+  const mountEl = document.getElementById("auon-sandbox-root");
   if (mountEl) {
     const { runtime } = mountSandbox(mountEl);
     setTimeout(() => runtime.notify(), 50);
@@ -1976,7 +1976,7 @@ function writeBundleMeta(outDir, sig, metafile, headlessOnly, browserOnly) {
   const metaFile = path.join(outDir, headlessOnly ? "headless.meta.json" : browserOnly ? "browser.meta.json" : "bundle.meta.json");
   const tracked = [];
   for (const inputKey of Object.keys(metafile?.inputs || {})) {
-    if (inputKey.includes(":") || inputKey.endsWith("_ve_entry.jsx")) continue;
+    if (inputKey.includes(":") || inputKey.endsWith("_auon_entry.jsx")) continue;
     const abs = path.resolve(process.cwd(), inputKey);
     if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       const st = fs.statSync(abs);
@@ -2034,22 +2034,22 @@ export async function buildBundle({ manifest, outDir, headlessOnly = false, brow
   }
 
   const entrySource = createDeterministicRuntimeSource(manifest, hasCompiledTailwind);
-  const virtualEntryPath = path.join(resolvedOutDir, "_ve_entry.jsx");
+  const virtualEntryPath = path.join(resolvedOutDir, "_auon_entry.jsx");
   fs.writeFileSync(virtualEntryPath, entrySource, "utf8");
 
   const NODE_AND_SERVER_PKG_RE = /^(?:node:|fs$|fs\/|path$|crypto$|os$|stream$|http$|https$|net$|tls$|zlib$|child_process$|async_hooks$|worker_threads$|perf_hooks$|dns$|url$|util$|buffer$|events$|pg$|pg-pool$|stripe$|better-auth(\/.*)?$|resend$|@sentry\/node$|sharp$|@prisma\/client$|@prisma\/adapter-pg$|ioredis$|bcryptjs$|nodemailer$|@aws-sdk\/.*$|openai$|@google\/.*$|jose$|argon2$|pino$)/;
 
-  const vePlugin = {
-    name: "ve-deterministic-nextjs",
+  const auonPlugin = {
+    name: "auon-deterministic-nextjs",
     setup(build) {
       // 0. Unify React / React-DOM to a single physical package copy (+ Async RSC bridge for page mode!)
       build.onResolve({ filter: /^(react|react-dom)(\/.*)?$/ }, (a) => {
         const sub = a.path;
-        if (a.namespace === "ve-jsx-bridge") {
+        if (a.namespace === "auon-jsx-bridge") {
           return { path: path.join(reactBaseModules, "react", sub === "react/jsx-dev-runtime" ? "jsx-dev-runtime.js" : "jsx-runtime.js") };
         }
         if (hasServerComponents && (sub === "react/jsx-runtime" || sub === "react/jsx-dev-runtime")) {
-          return { path: sub, namespace: "ve-jsx-bridge" };
+          return { path: sub, namespace: "auon-jsx-bridge" };
         }
         let resolved = null;
         if (sub === "react") resolved = path.join(reactBaseModules, "react", "index.js");
@@ -2063,7 +2063,7 @@ export async function buildBundle({ manifest, outDir, headlessOnly = false, brow
         return null;
       });
 
-      build.onLoad({ filter: /.*/, namespace: "ve-jsx-bridge" }, (a) => {
+      build.onLoad({ filter: /.*/, namespace: "auon-jsx-bridge" }, (a) => {
         const realPath = path.join(
           reactBaseModules,
           "react",
@@ -2079,71 +2079,71 @@ export async function buildBundle({ manifest, outDir, headlessOnly = false, brow
       // 1. Virtualize Next.js built-ins & server-only imports
       build.onResolve({ filter: /^next\/(navigation|link|router)$/ }, (a) => ({
         path: a.path,
-        namespace: "ve-next-shim",
+        namespace: "auon-next-shim",
       }));
       build.onResolve({ filter: /^next\/image$/ }, (a) => ({
         path: a.path,
-        namespace: "ve-next-image",
+        namespace: "auon-next-image",
       }));
       build.onResolve({ filter: /^next\/dynamic$/ }, (a) => ({
         path: a.path,
-        namespace: "ve-next-dynamic",
+        namespace: "auon-next-dynamic",
       }));
       build.onResolve({ filter: /^next\/font(\/.*)?$/ }, (a) => ({
         path: a.path,
-        namespace: "ve-next-font",
+        namespace: "auon-next-font",
       }));
       build.onResolve({ filter: /^(next\/(headers|cache|script|server)|server-only)$/ }, (a) => ({
         path: a.path,
-        namespace: "ve-next-server",
+        namespace: "auon-next-server",
       }));
       build.onResolve({ filter: /^react-i18next$/ }, (a) => ({
         path: a.path,
-        namespace: "ve-i18next",
+        namespace: "auon-i18next",
       }));
       build.onResolve({ filter: /^better-auth\/react$/ }, (a) => ({
         path: a.path,
-        namespace: "ve-better-auth-react",
+        namespace: "auon-better-auth-react",
       }));
       build.onResolve({ filter: NODE_AND_SERVER_PKG_RE }, (a) => ({
         path: a.path,
-        namespace: "ve-node-stub",
+        namespace: "auon-node-stub",
       }));
 
-      build.onLoad({ filter: /.*/, namespace: "ve-next-shim" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-next-shim" }, () => ({
         contents: createNextShimSource(),
         loader: "jsx",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-next-image" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-next-image" }, () => ({
         contents: createNextImageShimSource(),
         loader: "jsx",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-next-dynamic" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-next-dynamic" }, () => ({
         contents: createNextDynamicShimSource(),
         loader: "jsx",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-next-font" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-next-font" }, () => ({
         contents: createNextFontShimSource(),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-next-server" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-next-server" }, () => ({
         contents: createNextServerStubSource(),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-i18next" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-i18next" }, () => ({
         contents: createReactI18nextShimSource(i18nCatalogs),
         loader: "jsx",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-better-auth-react" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-better-auth-react" }, () => ({
         contents: `
 function makeProxy(prefix) {
-  const fn = async (...args) => globalThis.__VE_RUNTIME__?.invokeEffect?.(prefix, args) ?? { data: { user: { id: "user_demo", appRole: "USER" } }, error: null };
+  const fn = async (...args) => globalThis.__AUON_RUNTIME__?.invokeEffect?.(prefix, args) ?? { data: { user: { id: "user_demo", appRole: "USER" } }, error: null };
   return new Proxy(fn, {
     get(_t, prop) {
       if (typeof prop === "symbol" || prop === "then" || prop === "$$typeof") return undefined;
@@ -2161,7 +2161,7 @@ export default { createAuthClient };
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-node-stub" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-node-stub" }, () => ({
         contents: `
 const p = new Proxy(function(){ return null; }, { get: (_t, k) => (typeof k === "symbol" || k === "then" ? undefined : p) });
 export function createHash() {
@@ -2213,9 +2213,9 @@ export default p;
         resolveDir: projectRoot,
       }));
 
-      // 2. Bypass query for partial module interception (`?ve-orig`)
-      build.onResolve({ filter: /\?ve-orig$/ }, (a) => ({
-        path: a.path.replace(/\?ve-orig$/, ""),
+      // 2. Bypass query for partial module interception (`?auon-orig`)
+      build.onResolve({ filter: /\?auon-orig$/ }, (a) => ({
+        path: a.path.replace(/\?auon-orig$/, ""),
       }));
 
       // 3. CSS handling (already compiled by Tailwind v4 or sanitized for esbuild)
@@ -2233,7 +2233,7 @@ export default p;
 
       // 4. Resolve tsconfig path aliases AND intercept effect/server boundaries!
       build.onResolve({ filter: /.*/ }, (a) => {
-        if (a.path.endsWith("?ve-orig")) return null;
+        if (a.path.endsWith("?auon-orig")) return null;
 
         let resolvedAbs = resolveTsAlias(a.path, projectRoot, tsconfigPaths);
         const matchedAlias = Boolean(resolvedAbs);
@@ -2248,29 +2248,29 @@ export default p;
 
           // Always intercept Prisma DB & generated Prisma client cleanly
           if (norm.endsWith("/prisma/db.ts") || norm.endsWith("/prisma/db.js") || a.path === "@/prisma/db") {
-            return { path: resolvedAbs, namespace: "ve-prisma-db" };
+            return { path: resolvedAbs, namespace: "auon-prisma-db" };
           }
           if (norm.includes("/generated/prisma")) {
-            return { path: resolvedAbs, namespace: "ve-prisma-generated" };
+            return { path: resolvedAbs, namespace: "auon-prisma-generated" };
           }
 
           if (effectsByModule.has(key)) {
             return {
               path: key,
-              namespace: "ve-effect-boundary",
+              namespace: "auon-effect-boundary",
             };
           }
           if (/\.(ts|tsx|js|mjs)$/.test(resolvedAbs) && isUseServerModule(resolvedAbs)) {
             return {
               path: resolvedAbs,
-              namespace: "ve-server-action",
+              namespace: "auon-server-action",
             };
           }
           // For full-page & Server-Component mounts, intercept ONLY infra boundaries (auth/DB/Node packages),
-          // NOT business/domain services — let real `services/*.ts` run against `ve-prisma-db` so returned shapes are 100% real!
+          // NOT business/domain services — let real `services/*.ts` run against `auon-prisma-db` so returned shapes are 100% real!
           if (hasServerComponents) {
             if (norm.endsWith("/services/auth/index.ts") || a.path === "@/services/auth") {
-              return { path: resolvedAbs, namespace: "ve-server-auth" };
+              return { path: resolvedAbs, namespace: "auon-server-auth" };
             }
           }
           if (matchedAlias) {
@@ -2281,32 +2281,32 @@ export default p;
         return null;
       });
 
-      build.onLoad({ filter: /.*/, namespace: "ve-prisma-db" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-prisma-db" }, () => ({
         contents: createPrismaDbStubSource(),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-prisma-generated" }, (a) => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-prisma-generated" }, (a) => ({
         contents: createPrismaGeneratedStubSource(a.path),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-server-auth" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-server-auth" }, () => ({
         contents: createServerAuthStubSource(),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-server-module" }, (a) => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-server-module" }, (a) => ({
         contents: createGenericServerModuleStub(a.path),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-server-action" }, (a) => ({
+      build.onLoad({ filter: /.*/, namespace: "auon-server-action" }, (a) => ({
         contents: createServerActionModuleShim(a.path),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "ve-effect-boundary" }, (a) => {
+      build.onLoad({ filter: /.*/, namespace: "auon-effect-boundary" }, (a) => {
         const effs = effectsByModule.get(a.path) || [];
         const orig = originalPathByKey.get(a.path) || null;
         return {
@@ -2336,7 +2336,7 @@ export default p;
     bundle: true,
     jsx: "automatic",
     nodePaths: [path.join(projectRoot, "node_modules"), path.join(__dirname, "node_modules")],
-    plugins: [vePlugin],
+    plugins: [auonPlugin],
     define: defineMap,
     logLevel: "silent",
   };

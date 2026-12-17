@@ -10,7 +10,7 @@ export interface RuntimeTraceEvent {
   assumption_violated: string | null;
 }
 
-export interface VeTracer {
+export interface AuonTracer {
   flowId: string;
   events: RuntimeTraceEvent[];
   actionStart(name: string, state?: Record<string, unknown>): RuntimeTraceEvent;
@@ -24,14 +24,15 @@ export interface VeTracer {
   toJsonl(): string;
 }
 
+
 export function createFlowId(prefix?: string): string;
-export function createVeTracer(options?: {
+export function createAuonTracer(options?: {
   sink?: (line: string) => void;
   flowId?: string;
   clock?: () => number;
-}): VeTracer;
-export function withVeTrace<TReq, TCtx, TRes>(
+}): AuonTracer;
+export function withAuonTrace<TReq, TCtx, TRes>(
   routeName: string,
-  handler: (req: TReq, ctx: TCtx, tracer: VeTracer) => Promise<TRes>,
+  handler: (req: TReq, ctx: TCtx, tracer: AuonTracer) => Promise<TRes>,
   sink?: (line: string) => void
 ): (req: TReq, ctx: TCtx) => Promise<TRes>;

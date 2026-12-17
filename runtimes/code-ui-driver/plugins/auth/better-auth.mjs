@@ -17,7 +17,7 @@ function extractCookieHeader(headers) {
 export const betterAuthPlugin = {
   id: "better-auth",
   name: "Better Auth",
-  description: "E-Mail/Passwort-Login über Better Auth (`/api/auth/sign-in/email`) mit echten Session-Cookies & `/api/auth/get-session`",
+  description: "Email/password login via Better Auth (`/api/auth/sign-in/email`) with real session cookies & `/api/auth/get-session`",
   credentialMode: "email_password",
 
   async login({ baseUrl, authConfig, credentials }) {
@@ -29,7 +29,7 @@ export const betterAuthPlugin = {
     const email = String(credentials?.email || "").trim();
     const password = String(credentials?.password || "");
     if (!email || !password) {
-      return { ok: false, error: "E-Mail und Passwort sind für Better Auth erforderlich." };
+      return { ok: false, error: "Email and password are required for Better Auth." };
     }
 
     try {
@@ -48,12 +48,12 @@ export const betterAuthPlugin = {
         return {
           ok: false,
           status: res.status,
-          error: json?.message || json?.error || `Better Auth Login fehlgeschlagen (HTTP ${res.status}): ${text.slice(0, 140)}`,
+          error: json?.message || json?.error || `Better Auth login failed (HTTP ${res.status}): ${text.slice(0, 140)}`,
         };
       }
       const cookie = extractCookieHeader(res.headers);
       if (!cookie) {
-        return { ok: false, error: "Better Auth Login-Antwort enthielt keinen Set-Cookie-Header." };
+        return { ok: false, error: "Better Auth login response did not contain a Set-Cookie header." };
       }
 
       let user = {
@@ -87,7 +87,7 @@ export const betterAuthPlugin = {
       return {
         ok: false,
         unreachable: true,
-        error: `Backend auf ${cleanBase} nicht erreichbar (${err?.cause?.code || err?.message || String(err)}).`,
+        error: `Backend at ${cleanBase} is unreachable (${err?.cause?.code || err?.message || String(err)}).`,
       };
     }
   },

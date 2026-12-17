@@ -28,7 +28,7 @@ export function loadPlaywright() {
     } catch {}
   }
   throw new Error(
-    "playwright-core nicht gefunden. Bitte `npm install` in `runtimes/browser-driver` ausführen."
+    "playwright-core not found. Please run `npm install` in `runtimes/browser-driver`."
   );
 }
 

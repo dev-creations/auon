@@ -99,7 +99,7 @@ async function main() {
   }
 
   const aliasPlugin = {
-    name: "ve-logic-alias",
+    name: "auon-logic-alias",
     setup(build) {
       build.onResolve({ filter: /.*/ }, (a) => {
         for (const [pat, targets] of Object.entries(tsconfigPaths)) {
@@ -150,7 +150,7 @@ async function main() {
             {
               label: "bundle_module",
               passed: false,
-              detail: `Modul ${relMod} konnte nicht kompiliert werden: ${buildErr.message}`,
+              detail: `Module ${relMod} failed to compile: ${buildErr.message}`,
             },
           ],
           observed: {
@@ -180,14 +180,14 @@ async function main() {
       let errText = null;
 
       if (typeof fn !== "function") {
-        errText = `Funktion "${lc.function_name}" nicht in ${relMod} exportiert`;
+        errText = `Function "${lc.function_name}" is not exported from ${relMod}`;
         checks.push({ label: "export_exists", passed: false, detail: errText });
       } else {
         let parsedArgs = [];
         try {
           parsedArgs = JSON.parse(lc.args_json);
         } catch (e) {
-          errText = `Ungültige @case-Argumente (${lc.args_json}): ${e.message}`;
+          errText = `Invalid @case arguments (${lc.args_json}): ${e.message}`;
           checks.push({ label: "parse_args", passed: false, detail: errText });
         }
 
@@ -195,7 +195,7 @@ async function main() {
           if (lc.expected_throws !== null && lc.expected_throws !== undefined) {
             try {
               const res = await fn(...parsedArgs);
-              errText = `Erwartete Exception "${lc.expected_throws}", erhielt aber ${JSON.stringify(res)}`;
+              errText = `Expected exception "${lc.expected_throws}", but got ${JSON.stringify(res)}`;
               checks.push({ label: `throws "${lc.expected_throws}"`, passed: false, detail: errText });
             } catch (thrown) {
               const msg = thrown?.message || String(thrown);
@@ -204,7 +204,7 @@ async function main() {
               checks.push({
                 label: `throws "${lc.expected_throws}"`,
                 passed: ok,
-                detail: ok ? `Exception korrekt geworfen: "${msg}"` : `Unerwartete Exception: "${msg}"`,
+                detail: ok ? `Exception thrown as expected: "${msg}"` : `Unexpected exception: "${msg}"`,
               });
               if (!ok) errText = msg;
             }
@@ -213,7 +213,7 @@ async function main() {
             try {
               expectedVal = JSON.parse(lc.expected_json);
             } catch (e) {
-              errText = `Ungültiger @case-Erwartungswert (${lc.expected_json}): ${e.message}`;
+              errText = `Invalid @case expected value (${lc.expected_json}): ${e.message}`;
               checks.push({ label: "parse_expected", passed: false, detail: errText });
             }
             if (!errText) {
@@ -225,8 +225,8 @@ async function main() {
                   label: `${lc.function_name}(${lc.args_json.slice(1, -1)}) === ${lc.expected_json}`,
                   passed: ok,
                   detail: ok
-                    ? `Ergebnis exakt korrekt: ${JSON.stringify(actualVal)}`
-                    : `Erwartet ${JSON.stringify(expectedVal)}, erhalten ${JSON.stringify(actualVal)}`,
+                    ? `Exact match: ${JSON.stringify(actualVal)}`
+                    : `Expected ${JSON.stringify(expectedVal)}, got ${JSON.stringify(actualVal)}`,
                 });
                 if (!ok) errText = `Expected ${JSON.stringify(expectedVal)}, got ${JSON.stringify(actualVal)}`;
               } catch (thrown) {
@@ -234,7 +234,7 @@ async function main() {
                 checks.push({
                   label: "no_uncaught_error",
                   passed: false,
-                  detail: `Unerwartete Exception: ${errText}`,
+                  detail: `Unexpected exception: ${errText}`,
                 });
               }
             }

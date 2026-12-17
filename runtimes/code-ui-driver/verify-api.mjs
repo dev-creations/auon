@@ -68,14 +68,14 @@ function getEffectiveConfig(manifest) {
   };
   const accounts = Array.isArray(cfg.accounts) && cfg.accounts.length > 0
     ? cfg.accounts
-    : [{ id: "guest", label: "Guest (Anonym)", role: "guest", auth: "none", enabled: true }];
+    : [{ id: "guest", label: "Guest (Anonymous)", role: "guest", auth: "none", enabled: true }];
   return { httpEngine, authConfig, accounts };
 }
 
 function emitProgress(enabled, payload) {
   if (!enabled) return;
   try {
-    process.stderr.write(`VE_PROGRESS:${JSON.stringify(payload)}\n`);
+    process.stderr.write(`AUON_PROGRESS:${JSON.stringify(payload)}\n`);
   } catch {}
 }
 
@@ -222,17 +222,17 @@ export function after(fn) {
     try { Promise.resolve(fn()).catch(() => {}); } catch {}
   }
 }
-export function userAgent() { return { ua: "ve-api-verifier", isBot: false }; }
+export function userAgent() { return { ua: "auon-api-verifier", isBot: false }; }
 `;
 }
 
 function createNextHeadersShim() {
   return `
 export async function headers() {
-  return new Headers(globalThis.__VE_API_CTX__?.headers || {});
+  return new Headers(globalThis.__AUON_API_CTX__?.headers || {});
 }
 export async function cookies() {
-  const store = new Map(Object.entries(globalThis.__VE_API_CTX__?.cookies || {}));
+  const store = new Map(Object.entries(globalThis.__AUON_API_CTX__?.cookies || {}));
   return {
     get(name) { return store.has(name) ? { name, value: store.get(name) } : undefined; },
     getAll() { return Array.from(store.entries()).map(([name, value]) => ({ name, value })); },
@@ -260,7 +260,7 @@ export function unstable_noStore() {}
 function createAuthStub() {
   return `
 function getCtxSession() {
-  const ctx = globalThis.__VE_API_CTX__ || {};
+  const ctx = globalThis.__AUON_API_CTX__ || {};
   return ctx.session ?? null;
 }
 
@@ -400,14 +400,14 @@ function createPrismaGeneratedStub(originalPath) {
 
 function createExternalInfraStub(pkgName) {
   return `
-const noopProxy = new Proxy(function VeStub() { return noopProxy; }, {
+const noopProxy = new Proxy(function AuonStub() { return noopProxy; }, {
   get(_t, prop) {
     if (prop === "then") return undefined;
     if (prop === "__esModule") return true;
     if (prop === "default") return noopProxy;
     return noopProxy;
   },
-  apply() { return Promise.resolve({ ok: true, id: "ve_stub_1", url: "/en/subscription?success=1", data: null, error: null }); },
+  apply() { return Promise.resolve({ ok: true, id: "auon_stub_1", url: "/en/subscription?success=1", data: null, error: null }); },
   construct() { return noopProxy; },
 });
 export default noopProxy;
@@ -451,16 +451,16 @@ async function bundleApiRoute(projectRoot, tsconfigPaths, relPath, cacheDir) {
   }
 
   const plugin = {
-    name: "ve-api-runtime",
+    name: "auon-api-runtime",
     setup(build) {
-      build.onResolve({ filter: /^next\/server$/ }, () => ({ path: "next/server", namespace: "ve-next-server" }));
-      build.onResolve({ filter: /^next\/headers$/ }, () => ({ path: "next/headers", namespace: "ve-next-headers" }));
-      build.onResolve({ filter: /^next\/cache$/ }, () => ({ path: "next/cache", namespace: "ve-next-cache" }));
-      build.onResolve({ filter: /^server-only$/ }, () => ({ path: "server-only", namespace: "ve-empty" }));
-      build.onResolve({ filter: /^better-auth\/next-js$/ }, () => ({ path: "better-auth/next-js", namespace: "ve-better-auth-next" }));
+      build.onResolve({ filter: /^next\/server$/ }, () => ({ path: "next/server", namespace: "auon-next-server" }));
+      build.onResolve({ filter: /^next\/headers$/ }, () => ({ path: "next/headers", namespace: "auon-next-headers" }));
+      build.onResolve({ filter: /^next\/cache$/ }, () => ({ path: "next/cache", namespace: "auon-next-cache" }));
+      build.onResolve({ filter: /^server-only$/ }, () => ({ path: "server-only", namespace: "auon-empty" }));
+      build.onResolve({ filter: /^better-auth\/next-js$/ }, () => ({ path: "better-auth/next-js", namespace: "auon-better-auth-next" }));
       build.onResolve({ filter: /^(?:stripe|resend|@sentry\/nextjs|@prisma\/adapter-pg|pg|ioredis|better-auth(?:\/.*)?)$/ }, (a) => ({
         path: a.path,
-        namespace: "ve-infra-stub",
+        namespace: "auon-infra-stub",
       }));
 
       build.onResolve({ filter: /.*/ }, (a) => {
@@ -489,28 +489,28 @@ async function bundleApiRoute(projectRoot, tsconfigPaths, relPath, cacheDir) {
         if (resolvedAbs) {
           const norm = normalizePosix(resolvedAbs);
           if (norm.endsWith("/prisma/db.ts") || norm.endsWith("/prisma/db.js") || a.path === "@/prisma/db") {
-            return { path: resolvedAbs, namespace: "ve-prisma-db" };
+            return { path: resolvedAbs, namespace: "auon-prisma-db" };
           }
           if (norm.includes("/generated/prisma")) {
-            return { path: resolvedAbs, namespace: "ve-prisma-generated" };
+            return { path: resolvedAbs, namespace: "auon-prisma-generated" };
           }
           if (norm.endsWith("/services/auth/index.ts") || norm.endsWith("/services/auth.ts") || a.path === "@/services/auth") {
-            return { path: resolvedAbs, namespace: "ve-auth-stub" };
+            return { path: resolvedAbs, namespace: "auon-auth-stub" };
           }
           return { path: resolvedAbs };
         }
         return null;
       });
 
-      build.onLoad({ filter: /.*/, namespace: "ve-next-server" }, () => ({ contents: createNextServerShim(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "ve-next-headers" }, () => ({ contents: createNextHeadersShim(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "ve-next-cache" }, () => ({ contents: createNextCacheShim(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "ve-empty" }, () => ({ contents: "export {};", loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "ve-better-auth-next" }, () => ({ contents: createBetterAuthNextStub(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "ve-auth-stub" }, () => ({ contents: createAuthStub(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "ve-prisma-db" }, () => ({ contents: createPrismaDbStub(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "ve-prisma-generated" }, (a) => ({ contents: createPrismaGeneratedStub(a.path), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "ve-infra-stub" }, (a) => ({ contents: createExternalInfraStub(a.path), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-next-server" }, () => ({ contents: createNextServerShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-next-headers" }, () => ({ contents: createNextHeadersShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-next-cache" }, () => ({ contents: createNextCacheShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-empty" }, () => ({ contents: "export {};", loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-better-auth-next" }, () => ({ contents: createBetterAuthNextStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-auth-stub" }, () => ({ contents: createAuthStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-prisma-db" }, () => ({ contents: createPrismaDbStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-prisma-generated" }, (a) => ({ contents: createPrismaGeneratedStub(a.path), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "auon-infra-stub" }, (a) => ({ contents: createExternalInfraStub(a.path), loader: "js" }));
     },
   };
 
@@ -547,18 +547,18 @@ async function bundleApiRoute(projectRoot, tsconfigPaths, relPath, cacheDir) {
 async function invokeHandler(mod, method, url, reqInit, params, sessionMode) {
   const fn = mod[method];
   if (typeof fn !== "function") {
-    throw new Error(`HTTP-Handler \`${method}\` ist nicht exportiert`);
+    throw new Error(`HTTP handler \`${method}\` is not exported`);
   }
 
   const session =
     sessionMode === "admin"
-      ? { user: { id: "ve-admin-1", email: "admin@example.com", name: "Admin", role: "admin" }, session: { id: "ve-sess-admin", userId: "ve-admin-1" } }
+      ? { user: { id: "auon-admin-1", email: "admin@example.com", name: "Admin", role: "admin" }, session: { id: "auon-sess-admin", userId: "auon-admin-1" } }
       : sessionMode === "user"
-        ? { user: { id: "ve-user-1", email: "ada@example.com", name: "Ada", role: "user" }, session: { id: "ve-sess-1", userId: "ve-user-1" } }
+        ? { user: { id: "auon-user-1", email: "ada@example.com", name: "Ada", role: "user" }, session: { id: "auon-sess-1", userId: "auon-user-1" } }
         : null;
 
   const headersObj = { "x-forwarded-for": `10.0.${Math.floor(Math.random() * 200)}.${Math.floor(Math.random() * 200)}`, ...(reqInit?.headers || {}) };
-  globalThis.__VE_API_CTX__ = { session, headers: headersObj, cookies: {} };
+  globalThis.__AUON_API_CTX__ = { session, headers: headersObj, cookies: {} };
 
   const req = new Request(url, { method, ...reqInit, headers: headersObj });
   // Attach nextUrl compatibility for handlers reading NextRequest.nextUrl
@@ -586,7 +586,7 @@ async function invokeHandler(mod, method, url, reqInit, params, sessionMode) {
   const durationMs = Date.now() - started;
 
   if (!res || typeof res.status !== "number") {
-    throw new Error(`Handler \`${method}\` lieferte kein gültiges Response-Objekt`);
+    throw new Error(`Handler \`${method}\` did not return a valid Response object`);
   }
   const text = await res.text();
   let json = null;
@@ -647,7 +647,7 @@ async function main() {
     if (process.env[k] === undefined) process.env[k] = String(v);
   }
 
-  // Inspect .env readiness for ALL configured accounts in ve.config.json (booleans & missing keys only, NEVER values!)
+  // Inspect .env readiness for ALL configured accounts in auon.config.json (booleans & missing keys only, NEVER values!)
   if (args.checkEnvAuth) {
     const accountStatuses = accounts.map((acc) => {
       const res = resolveAccountEnvCredentials(projectRoot, acc);
@@ -680,7 +680,7 @@ async function main() {
     const pluginId = String(spec.plugin || authConfig.plugin || "better-auth");
     const plugin = getAuthPlugin(pluginId);
     if (!plugin) {
-      console.log(JSON.stringify({ ok: false, error: `Auth-Plugin "${pluginId}" nicht gefunden.` }));
+      console.log(JSON.stringify({ ok: false, error: `Auth plugin "${pluginId}" not found.` }));
       return;
     }
 
@@ -693,12 +693,12 @@ async function main() {
     if (spec.use_env || (!credentials.email && !credentials.password && !credentials.token)) {
       const resolved = resolveAccountEnvCredentials(projectRoot, accCfg);
       if (!resolved.configured || !resolved.credentials) {
-        const missingList = resolved.missingEnvs.length > 0 ? resolved.missingEnvs.join(", ") : "Zugangsdaten";
+        const missingList = resolved.missingEnvs.length > 0 ? resolved.missingEnvs.join(", ") : "credentials";
         console.log(JSON.stringify({
           ok: false,
           account_id: accountId,
           missing_envs: resolved.missingEnvs,
-          error: `Account „${accCfg?.label || accountId}“ hat fehlende .env-Variablen: ${missingList} (konfiguriert in ve.config.json).`,
+          error: `Account "${accCfg?.label || accountId}" is missing .env variables: ${missingList} (configured in auon.config.json).`,
         }));
         return;
       }
@@ -773,7 +773,7 @@ async function main() {
           unreachable: true,
           url: targetUrl,
           curl_cmd: curlCmd,
-          error: `Backend auf ${baseUrl} nicht erreichbar (${err?.cause?.code || err?.message || String(err)}). Starte dein Backend oder schalte die HTTP/API-Engine in Plugins & Accounts auf „In-Process“.`,
+          error: `Backend at ${baseUrl} is unreachable (${err?.cause?.code || err?.message || String(err)}). Start your backend or switch the HTTP/API engine to "In-Process" in Plugins & Accounts.`,
         }));
       }
       return;
@@ -786,7 +786,7 @@ async function main() {
         (spec.route && r.route.toLowerCase() === String(spec.route).toLowerCase())
     );
     if (!matched) {
-      console.log(JSON.stringify({ ok: false, mode: "in_process", error: `API-Route nicht gefunden: ${spec.route || spec.file_path}` }));
+      console.log(JSON.stringify({ ok: false, mode: "in_process", error: `API route not found: ${spec.route || spec.file_path}` }));
       return;
     }
     try {
@@ -882,12 +882,12 @@ async function main() {
         liveAuthByAccount.set(acc.id, {
           ok: false,
           missingEnvs: envRes.missingEnvs,
-          error: `Account „${acc.label}“ (${acc.id}) hat fehlende .env-Variablen: ${envRes.missingEnvs.join(", ")} (konfiguriert in ve.config.json)`,
+          error: `Account "${acc.label}" (${acc.id}) is missing .env variables: ${envRes.missingEnvs.join(", ")} (configured in auon.config.json)`,
         });
         continue;
       }
       if (!authPlugin) {
-        liveAuthByAccount.set(acc.id, { ok: false, error: `Auth-Plugin "${authConfig.plugin}" nicht gefunden` });
+        liveAuthByAccount.set(acc.id, { ok: false, error: `Auth plugin "${authConfig.plugin}" not found` });
         continue;
       }
       const loginRes = await authPlugin.login({
@@ -898,7 +898,7 @@ async function main() {
       if (loginRes.ok) {
         liveAuthByAccount.set(acc.id, { ok: true, headers: loginRes.headers || (loginRes.cookie ? { cookie: loginRes.cookie } : {}), source: authPlugin.id });
       } else {
-        liveAuthByAccount.set(acc.id, { ok: false, error: loginRes.error || "Login fehlgeschlagen" });
+        liveAuthByAccount.set(acc.id, { ok: false, error: loginRes.error || "Login failed" });
       }
     }
   }
@@ -936,7 +936,7 @@ async function main() {
       if (accountId && accountId !== "guest") {
         const sess = liveAuthByAccount.get(accountId);
         if (!sess || !sess.ok) {
-          return { ok: false, curlCmd, error: sess?.error || `Keine Live-Session für Account "${accountId}"` };
+          return { ok: false, curlCmd, error: sess?.error || `No live session for account "${accountId}"` };
         }
         Object.assign(headers, sess.headers || {});
       }
@@ -970,7 +970,7 @@ async function main() {
         return {
           ok: false,
           curlCmd,
-          error: `Live-HTTP-Fehler (${liveBaseUrl}): ${err?.cause?.code || err?.message || String(err)}`,
+          error: `Live HTTP error (${liveBaseUrl}): ${err?.cause?.code || err?.message || String(err)}`,
         };
       }
     }
@@ -978,7 +978,7 @@ async function main() {
     // in_process transport
     const loaded = await loadRouteModule(routeSpec);
     if (!loaded.ok) {
-      return { ok: false, curlCmd, error: `Route ${routeSpec.file_path} nicht ladbar: ${loaded.error}` };
+      return { ok: false, curlCmd, error: `Failed to load route ${routeSpec.file_path}: ${loaded.error}` };
     }
     try {
       const resp = await invokeHandler(loaded.mod, method, fullUrl, reqInit, params, roleName || accountId);
@@ -1000,7 +1000,7 @@ async function main() {
         },
       };
     } catch (err) {
-      return { ok: false, curlCmd, error: `Unbehandelter Fehler im API-Handler: ${err?.message || String(err)}` };
+      return { ok: false, curlCmd, error: `Unhandled error in API handler: ${err?.message || String(err)}` };
     }
   }
 
@@ -1013,7 +1013,7 @@ async function main() {
         if (!hasExplicit) {
           autoTasks.push({ kind: "auth_guard", route: r, method: m, account: { id: "guest", label: "Guest", role: "guest" } });
         }
-        // Test EVERY configured authenticated account (from ve.config.json) on GET routes — never silently ignore!
+        // Test EVERY configured authenticated account (from auon.config.json) on GET routes — never silently ignore!
         if (m.toUpperCase() === "GET") {
           for (const acc of authAccounts) {
             autoTasks.push({ kind: "account_auth", route: r, method: m, account: acc });
@@ -1043,7 +1043,7 @@ async function main() {
       let exchange = null;
 
       if (!matchedRoute && transportMode === "in_process") {
-        checks.push({ label: "route_exists", passed: false, detail: `Keine Next.js route.ts für ${hc.path} gefunden` });
+        checks.push({ label: "route_exists", passed: false, detail: `No Next.js route.ts found for ${hc.path}` });
       } else {
         if (matchedRoute) coveredByHttpContract.add(`${matchedRoute.route}::${hc.method.toUpperCase()}`);
         const reqInit = buildRequestInitForHttpCase(hc.method.toUpperCase(), c);
@@ -1072,8 +1072,8 @@ async function main() {
             label: `HTTP ${c.expected_status}`,
             passed: statusOk,
             detail: statusOk
-              ? `${transportMode === "live_http" ? "Live-Server" : "Realer Handler"} lieferte HTTP ${resp.status} (${resp.durationMs}ms)`
-              : `Erwartet HTTP ${c.expected_status}, erhalten HTTP ${resp.status} (Body: ${resp.text.slice(0, 140)})`,
+              ? `${transportMode === "live_http" ? "Live server" : "Real handler"} returned HTTP ${resp.status} (${resp.durationMs}ms)`
+              : `Expected HTTP ${c.expected_status}, received HTTP ${resp.status} (body: ${resp.text.slice(0, 140)})`,
           });
 
           if (hc.within_ms && hc.within_ms > 0) {
@@ -1090,7 +1090,7 @@ async function main() {
             checks.push({
               label: `body contains "${needle}"`,
               passed: found,
-              detail: found ? `"${needle}" in Response gefunden` : `"${needle}" fehlt in "${resp.text.slice(0, 140)}"`,
+              detail: found ? `"${needle}" found in response` : `"${needle}" missing in "${resp.text.slice(0, 140)}"`,
             });
           }
 
@@ -1100,8 +1100,8 @@ async function main() {
               label: `json.${field}`,
               passed: hasField,
               detail: hasField
-                ? `JSON-Feld "${field}" vorhanden`
-                : `JSON-Feld "${field}" fehlt (Keys: ${resp.json && typeof resp.json === "object" ? Object.keys(resp.json).join(", ") : "kein JSON"})`,
+                ? `JSON field "${field}" present`
+                : `JSON field "${field}" missing (keys: ${resp.json && typeof resp.json === "object" ? Object.keys(resp.json).join(", ") : "not JSON"})`,
             });
           }
         }
@@ -1177,8 +1177,8 @@ async function main() {
           label: "auth_guard (guest rejected)",
           passed: ok,
           detail: ok
-            ? `Unauthentifizierter Zugriff blockiert mit HTTP ${resp.status} (${resp.durationMs}ms)`
-            : `Sicherheitsrisiko: Route ${method} ${r.route} lieferte HTTP ${resp.status} ohne Session!`,
+            ? `Unauthenticated access blocked with HTTP ${resp.status} (${resp.durationMs}ms)`
+            : `Security risk: route ${method} ${r.route} returned HTTP ${resp.status} without a session!`,
         });
       }
     } else if (kind === "account_auth") {
@@ -1206,14 +1206,14 @@ async function main() {
         const ok = resp.status !== 401 && resp.status < 500;
         const envHint =
           transportMode === "in_process" && !envCheck.configured
-            ? ` · Hinweis: für Live-HTTP fehlen in .env: ${envCheck.missingEnvs.join(", ")}`
+            ? ` · Note: missing .env vars for Live HTTP: ${envCheck.missingEnvs.join(", ")}`
             : "";
         checks.push({
           label: `account "${account.label}" (${account.role})`,
           passed: ok,
           detail: ok
-            ? `Authentifiziert als „${account.label}“ → HTTP ${resp.status} (${resp.durationMs}ms, kein 401/500)${envHint}`
-            : `Unerwarteter Status HTTP ${resp.status} für Account „${account.label}“ (${resp.text.slice(0, 120)})`,
+            ? `Authenticated as "${account.label}" → HTTP ${resp.status} (${resp.durationMs}ms, no 401/500)${envHint}`
+            : `Unexpected status HTTP ${resp.status} for account "${account.label}" (${resp.text.slice(0, 120)})`,
         });
       }
     } else if (kind === "smoke_get") {
@@ -1238,8 +1238,8 @@ async function main() {
           label: "public_handler_smoke",
           passed: ok,
           detail: ok
-            ? `${transportMode === "live_http" ? "Live-Server" : "Realer Handler"} antwortet deterministisch mit HTTP ${resp.status} (${resp.durationMs}ms)`
-            : `Handler stürzte mit HTTP ${resp.status} ab (${resp.text.slice(0, 140)})`,
+            ? `${transportMode === "live_http" ? "Live server" : "Real handler"} responded deterministically with HTTP ${resp.status} (${resp.durationMs}ms)`
+            : `Handler crashed with HTTP ${resp.status} (${resp.text.slice(0, 140)})`,
         });
       }
     } else {
@@ -1263,8 +1263,8 @@ async function main() {
           label: "malformed_input_guard",
           passed: ok,
           detail: ok
-            ? `Ungültige Nutzlast sauber abgefangen mit HTTP ${resp.status} (${resp.durationMs}ms)`
-            : `Handler lieferte HTTP ${resp.status} bei kaputtem JSON (${resp.text.slice(0, 140)})`,
+            ? `Malformed payload cleanly rejected with HTTP ${resp.status} (${resp.durationMs}ms)`
+            : `Handler returned HTTP ${resp.status} on malformed JSON (${resp.text.slice(0, 140)})`,
         });
       }
     }
@@ -1272,12 +1272,12 @@ async function main() {
     const passed = checks.length > 0 && checks.every((ch) => ch.passed);
     const outcomeLabel =
       kind === "auth_guard"
-        ? "Auth-Guard (Guest → 401/403)"
+        ? "Auth Guard (Guest → 401/403)"
         : kind === "account_auth"
           ? `Account: ${account.label} (${account.role})`
           : kind === "smoke_get"
-            ? "Public Smoke-Check"
-            : "Input-Validierung";
+            ? "Public Smoke Check"
+            : "Input Validation";
 
     const resObj = {
       scenario_id: scenarioId,

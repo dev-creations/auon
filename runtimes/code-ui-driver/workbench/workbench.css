@@ -3869,7 +3869,7 @@ select:focus-visible {
 }
 
 /* ============================================================
-   RUN HISTORY (SQLITE .ve/history.sqlite)
+   RUN HISTORY (SQLITE .auon/history.sqlite)
    ============================================================ */
 .hist-meta-bar {
   display: flex;
@@ -3939,7 +3939,7 @@ select:focus-visible {
 }
 
 /* ============================================================
-   LIVING VERIFIED PRODUCT DOCUMENTATION (DOKU VIEW)
+   LIVING VERIFIED PRODUCT DOCUMENTATION (DOCS VIEW)
    ============================================================ */
 .btn-warn-outline {
   border-color: rgba(248, 113, 113, 0.45);

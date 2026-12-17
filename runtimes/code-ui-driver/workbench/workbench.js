@@ -19,7 +19,7 @@ const elBadgeVerify = document.getElementById("badge-verify");
 const elBadgeDocsCount = document.getElementById("badge-docs-count");
 const elSettingsAttentionBadge = document.getElementById("settings-attention-badge");
 
-const elSubnavVeCore = document.getElementById("subnav-ve-core");
+const elSubnavAuonCore = document.getElementById("subnav-auon-core");
 const elSubnavHttpApi = document.getElementById("subnav-http-api");
 const elSubnavBrowser = document.getElementById("subnav-browser");
 const elExplorerQuickRow = document.getElementById("explorer-quick-row");
@@ -168,7 +168,7 @@ let currentMode = "pause";
 let activeGlobalView = "workbench"; // "workbench" | "status" | "docs" | "settings"
 let activeDocsDomain = "all";
 let activeSettingsTab = "runtime"; // "runtime" | "engines" | "auth" | "env" | "snapshot"
-let activeEngineTab = "ve-core"; // "ve-core" | "http-api" | "browser"
+let activeEngineTab = "auon-core"; // "auon-core" | "http-api" | "browser"
 let activeBrowserSubTab = "pages"; // "pages" | "stories"
 let activeExplorerFilter = "pages"; // "pages" | "components"
 let activeComponentSubFilter = "all"; // "all" | "verified" | "interactive"
@@ -246,13 +246,13 @@ function buildPermalinkForItem(it) {
     return buildPermalinkFromParams({ engine: "http-api", route: it.raw?.route || it.name });
   }
   if (it.kind === "story") {
-    return buildPermalinkFromParams({ engine: "ve-core", story: it.raw?.id || it.id });
+    return buildPermalinkFromParams({ engine: "auon-core", story: it.raw?.id || it.id });
   }
   if (it.kind === "page") {
-    return buildPermalinkFromParams({ engine: "ve-core", page: it.raw?.route || it.name });
+    return buildPermalinkFromParams({ engine: "auon-core", page: it.raw?.route || it.name });
   }
   if (it.kind === "component") {
-    return buildPermalinkFromParams({ engine: "ve-core", component: it.name, file: it.path });
+    return buildPermalinkFromParams({ engine: "auon-core", component: it.name, file: it.path });
   }
   return "/";
 }
@@ -267,13 +267,13 @@ function computeCurrentPermalink() {
   if (activeGlobalView === "docs") {
     return {
       url: buildPermalinkFromParams({ view: "docs" }),
-      title: `Doku · Auon`,
+      title: `Docs · Auon`,
     };
   }
   if (activeGlobalView === "settings") {
     return {
       url: buildPermalinkFromParams({ view: "settings", tab: activeSettingsTab || "runtime" }),
-      title: `Einstellungen (${activeSettingsTab}) · Auon`,
+      title: `Settings (${activeSettingsTab}) · Auon`,
     };
   }
   if (activeBrowserTarget) {
@@ -296,14 +296,14 @@ function computeCurrentPermalink() {
   }
   if (activeStory) {
     return {
-      url: buildPermalinkFromParams({ engine: "ve-core", story: activeStory.id }),
+      url: buildPermalinkFromParams({ engine: "auon-core", story: activeStory.id }),
       title: `Story: ${activeStory.title} · Auon`,
     };
   }
   const selPage = pendingNav?.kind === "page" ? pendingNav : engineState?.manifest?.selected_page;
   if (selPage?.route) {
     return {
-      url: buildPermalinkFromParams({ engine: "ve-core", page: selPage.route }),
+      url: buildPermalinkFromParams({ engine: "auon-core", page: selPage.route }),
       title: `Page: ${selPage.route} · Auon`,
     };
   }
@@ -311,7 +311,7 @@ function computeCurrentPermalink() {
   const compFile = pendingNav?.kind === "component" ? pendingNav.filePath : getActiveComponentEntry()?.file_path;
   if (compName) {
     return {
-      url: buildPermalinkFromParams({ engine: "ve-core", component: compName, file: compFile || "" }),
+      url: buildPermalinkFromParams({ engine: "auon-core", component: compName, file: compFile || "" }),
       title: `<${compName} /> · Auon`,
     };
   }
@@ -407,7 +407,7 @@ async function restoreStateFromPermalink() {
       setEngineTab("http-api", true);
       return true;
     }
-    // Legacy VE Core story permalink -> open directly in Chromium E2E Story runner
+    // Legacy Auon Core story permalink -> open directly in Chromium E2E Story runner
     if (storyParam) {
       const st = (engineState.spec.stories || []).find((s) => s.id === storyParam);
       if (st) {
@@ -439,7 +439,7 @@ async function restoreStateFromPermalink() {
 
 function sendSandbox(payload) {
   if (!iframe.contentWindow) return;
-  iframe.contentWindow.postMessage({ target: "ve-sandbox", ...payload }, "*");
+  iframe.contentWindow.postMessage({ target: "auon-sandbox", ...payload }, "*");
 }
 
 function setPill(el, text, kind) {
@@ -450,14 +450,14 @@ function setPill(el, text, kind) {
 }
 
 function syncLayoutChrome() {
-  // Synchronize Global Topbar tabs (Workbench / Status / Einstellungen)
+  // Synchronize Global Topbar tabs (Workbench / Status / Docs / Settings)
   for (const tab of document.querySelectorAll(".global-nav-tab")) {
     const isAct = tab.dataset.view === activeGlobalView;
     tab.classList.toggle("active", isAct);
     tab.setAttribute("aria-selected", String(isAct));
   }
 
-  // Right UI-Component Inspector & Sandbox Stage Bar belong ONLY to VE Core Sandbox mode!
+  // Right UI-Component Inspector & Sandbox Stage Bar belong ONLY to Auon Core Sandbox mode!
   const isFullWidthStage = activeGlobalView !== "workbench" || Boolean(activeApiRoute) || Boolean(activeBrowserTarget);
   if (elBenchLayout) {
     elBenchLayout.classList.toggle("stage-full-width", isFullWidthStage);
@@ -538,17 +538,17 @@ function setEngineTab(engineId, autoSelectItem = false) {
     btn.classList.toggle("active", isAct);
     btn.setAttribute("aria-selected", String(isAct));
   }
-  if (elSubnavVeCore) elSubnavVeCore.classList.toggle("hidden", engineId !== "ve-core");
+  if (elSubnavAuonCore) elSubnavAuonCore.classList.toggle("hidden", engineId !== "auon-core");
   if (elSubnavHttpApi) elSubnavHttpApi.classList.toggle("hidden", engineId !== "http-api");
   if (elSubnavBrowser) elSubnavBrowser.classList.toggle("hidden", engineId !== "browser");
-  if (elExplorerQuickRow) elExplorerQuickRow.classList.toggle("hidden", engineId !== "ve-core");
+  if (elExplorerQuickRow) elExplorerQuickRow.classList.toggle("hidden", engineId !== "auon-core");
   if (elExplorerSearch) {
     elExplorerSearch.placeholder =
       engineId === "http-api"
-        ? "API-Route suchen (z. B. /api/levels)…"
+        ? "Search API route (e.g. /api/levels)…"
         : engineId === "browser"
-          ? "Browser-Route suchen (z. B. /admin, /dashboard)…"
-          : "Stories, Pages, Komponenten suchen…";
+          ? "Search browser route (e.g. /admin, /dashboard)…"
+          : "Search stories, pages, components…";
   }
 
   if (autoSelectItem) {
@@ -659,7 +659,7 @@ function deriveDomain(pathOrRoute) {
   if (p.startsWith("components/ui/")) return "UI Primitives";
   if (p.startsWith("components/")) return "Shared Components";
   if (p.startsWith("app/api/")) return "API Routes";
-  return "App / Sonstige";
+  return "App / Other";
 }
 
 function isInteractiveComponent(c) {
@@ -705,7 +705,7 @@ function updateEnvIndicators() {
   const totalVars = (engineState?.spec?.env_vars || []).length + customEnvKeys.length;
   if (elSettingsEnvCount) elSettingsEnvCount.textContent = String(totalVars);
   if (elEnvDirtyHint) {
-    elEnvDirtyHint.textContent = envDirty ? "Ungespeicherte Änderungen" : ov > 0 ? `${ov} aktiv überschrieben` : "Standardwerte aktiv";
+    elEnvDirtyHint.textContent = envDirty ? "Unsaved changes" : ov > 0 ? `${ov} active overrides` : "Default values active";
   }
   if (btnEnvApply) btnEnvApply.disabled = !envDirty;
   updatePluginBadges();
@@ -744,7 +744,7 @@ function renderHeaderAndDiagnostics() {
   if (elCountCompVerified) elCountCompVerified.textContent = String(verified.length);
   if (elCountCompInteractive) elCountCompInteractive.textContent = String(interactive.length);
 
-  // VE Core explorer only contains Pages and Components (User Stories live exclusively in Chromium)
+  // Auon Core explorer only contains Pages and Components (User Stories live exclusively in Browser)
   if (activeExplorerFilter !== "pages" && activeExplorerFilter !== "components") {
     setExplorerFilter("pages");
   }
@@ -763,7 +763,7 @@ function renderHeaderAndDiagnostics() {
   const snapDiff = engineState.snapshot_diff;
   if (!snapDiff) {
     setPill(elBadgeSnap, "SNAP · UNLOCKED", "warn");
-    if (elSettingsSnapDot) elSettingsSnapDot.textContent = "Offen";
+    if (elSettingsSnapDot) elSettingsSnapDot.textContent = "Open";
   } else if (snapDiff.identical) {
     setPill(elBadgeSnap, "SNAP · LOCKED", "pass");
     if (elSettingsSnapDot) elSettingsSnapDot.textContent = "✓";
@@ -799,15 +799,15 @@ function renderHeaderAndDiagnostics() {
       (engineState.spec.logic_cases || []).length +
       apiReadyCount +
       browserEst;
-    setPill(elBadgeVerify, `${readyTotal} bereit`, "neutral");
+    setPill(elBadgeVerify, `${readyTotal} ready`, "neutral");
     elTabCountOracles.textContent = String(readyTotal);
   }
 
-  // Diagnostics (sync both right Inspector Oracles tab and Settings → Snapshot & Diagnose)
+  // Diagnostics (sync both right Inspector Oracles tab and Settings → Snapshot & Diagnostics)
   const diags = engineState.model_report.diagnostics || [];
   const diagHtml =
     diags.length === 0
-      ? `<div class="diag-ok">✓ Keine Spec-, Static-UI- oder Contract-Drift-Fehler im Projekt erkannt.</div>`
+      ? `<div class="diag-ok">✓ No Spec, Static UI, or Contract Drift errors detected in the project.</div>`
       : diags
           .map(
             (d) =>
@@ -823,7 +823,7 @@ function setExplorerFilter(tabName, compSubFilter = null) {
   if (compSubFilter !== null) {
     activeComponentSubFilter = compSubFilter;
   }
-  for (const t of document.querySelectorAll("#subnav-ve-core .subnav-tab")) {
+  for (const t of document.querySelectorAll("#subnav-auon-core .subnav-tab")) {
     const isAct = t.dataset.filter === tabName;
     t.classList.toggle("active", isAct);
     t.setAttribute("aria-selected", String(isAct));
@@ -841,7 +841,7 @@ function renderExplorer() {
   if (elCompSubfilters) {
     elCompSubfilters.classList.toggle(
       "hidden",
-      activeEngineTab !== "ve-core" || activeExplorerFilter !== "components"
+      activeEngineTab !== "auon-core" || activeExplorerFilter !== "components"
     );
   }
 
@@ -918,7 +918,7 @@ function renderExplorer() {
       kind: "story",
       id: st.id,
       name: st.title,
-      path: `${st.target_kind === "page" ? "Page " : "<"}${st.target}${st.target_kind === "page" ? "" : " />"} · ${st.steps.length} Schritte`,
+      path: `${st.target_kind === "page" ? "Page " : "<"}${st.target}${st.target_kind === "page" ? "" : " />"} · ${st.steps.length} steps`,
       domain: st.feature || "User Stories",
       stepCount: st.steps.length,
       envCount: Object.keys(st.env_overrides || {}).length,
@@ -988,7 +988,7 @@ function renderExplorer() {
   const prevScrollTop = elExplorerList.scrollTop;
   elExplorerList.innerHTML = "";
   if (items.length === 0) {
-    elExplorerList.innerHTML = `<div class="empty-hint">Keine Einträge für „${escapeHtml(query || listMode)}“ gefunden.</div>`;
+    elExplorerList.innerHTML = `<div class="empty-hint">No entries found for "${escapeHtml(query || listMode)}".</div>`;
     return;
   }
 
@@ -1005,7 +1005,7 @@ function renderExplorer() {
     const groupKey = `${listMode}:${dom}`;
     const details = document.createElement("details");
     details.className = "domain-group";
-    // Consistent across ALL tabs (Stories, Pages, Komponenten, APIs): expanded by default, collapse optional & remembered!
+    // Consistent across ALL tabs (Stories, Pages, Components, APIs): expanded by default, collapse optional & remembered!
     details.open = query.length > 0 || !collapsedGroups.has(groupKey);
     details.addEventListener("toggle", () => {
       if (query.length > 0) return;
@@ -1065,8 +1065,8 @@ function renderExplorer() {
         const uiResList = suiteUiByComp.get(it.name) || [];
         const uiStatusPill = uiResList.length
           ? uiResList.every((r) => r.passed)
-            ? `<span class="micro-tag verified" title="Verifiziert">✓</span>`
-            : `<span class="micro-tag http-del" title="Fehler">✗</span>`
+            ? `<span class="micro-tag verified" title="Verified">✓</span>`
+            : `<span class="micro-tag http-del" title="Failed">✗</span>`
           : "";
         const badgeHtml = it.verified
           ? `<span class="micro-tag verified">★ ${it.branchCount}</span>`
@@ -1098,10 +1098,10 @@ function renderExplorer() {
         const pgWarn = Boolean(suitePg?.passed && String(suitePg?.outcome || "").includes("⚠"));
         const pgPill = suitePg
           ? !suitePg.passed
-            ? `<span class="micro-tag http-del" title="Chromium Fehler">✗</span>`
+            ? `<span class="micro-tag http-del" title="Browser error">✗</span>`
             : pgWarn
-              ? `<span class="micro-tag http-post" title="Chromium Warnung">⚠</span>`
-              : `<span class="micro-tag verified" title="Chromium bestanden">✓</span>`
+              ? `<span class="micro-tag http-post" title="Browser warning">⚠</span>`
+              : `<span class="micro-tag verified" title="Browser passed">✓</span>`
           : "";
         btn.innerHTML = `
           <div class="entry-item-top">
@@ -1133,7 +1133,7 @@ function renderExplorer() {
               ? `<span class="micro-tag http-post">⚠ WARN</span>`
               : `<span class="micro-tag verified">✓ PASS</span>`;
         }
-        const authIcon = it.isAuthed ? `<span class="micro-tag" title="Auth-geschützt">🔒</span>` : "";
+        const authIcon = it.isAuthed ? `<span class="micro-tag" title="Auth-protected">🔒</span>` : "";
         btn.innerHTML = `
           <div class="entry-item-top">
             <span class="entry-name">▶ ${escapeHtml(it.name)}</span>
@@ -1166,7 +1166,7 @@ function renderExplorer() {
               ? `<span class="micro-tag http-post">⚠ ${stCode}</span>`
               : `<span class="micro-tag verified">✓ ${stCode}</span>`;
         }
-        const authIcon = it.isAuthed ? `<span class="micro-tag" title="Auth-geschützt">🔒</span>` : "";
+        const authIcon = it.isAuthed ? `<span class="micro-tag" title="Auth-protected">🔒</span>` : "";
         btn.innerHTML = `
           <div class="entry-item-top">
             <span class="entry-name">${escapeHtml(it.name)}</span>
@@ -1183,8 +1183,8 @@ function renderExplorer() {
         const apiSuiteList = suiteApiByFile.get(it.path) || [];
         const apiStatusTag = apiSuiteList.length
           ? apiSuiteList.every((r) => r.passed)
-            ? `<span class="micro-tag verified" title="API-Suite bestanden">✓</span>`
-            : `<span class="micro-tag http-del" title="API-Fehler">✗</span>`
+            ? `<span class="micro-tag verified" title="API suite passed">✓</span>`
+            : `<span class="micro-tag http-del" title="API failure">✗</span>`
           : "";
         const methodTags = it.methods
           .map((m) => {
@@ -1192,7 +1192,7 @@ function renderExplorer() {
             return `<span class="micro-tag ${cls}">${escapeHtml(m)}</span>`;
           })
           .join("");
-        const authIcon = it.requiresAuth ? `<span class="micro-tag" title="Auth-geschützt">🔒</span>` : "";
+        const authIcon = it.requiresAuth ? `<span class="micro-tag" title="Auth-protected">🔒</span>` : "";
         btn.innerHTML = `
           <div class="entry-item-top">
             <span class="entry-name">${escapeHtml(it.name)}</span>
@@ -1230,7 +1230,7 @@ function findMountableChildForPage(page) {
   );
 }
 
-function showStageLoader(title, subtitle = "Deterministisches Bundle wird vorbereitet…") {
+function showStageLoader(title, subtitle = "Preparing deterministic bundle…") {
   if (!elStageLoader) return;
   if (elStageLoaderTitle) elStageLoaderTitle.textContent = title;
   if (elStageLoaderSub) elStageLoaderSub.textContent = subtitle;
@@ -1239,7 +1239,7 @@ function showStageLoader(title, subtitle = "Deterministisches Bundle wird vorber
 
 function hideStageLoader() {
   if (elStageLoader) elStageLoader.classList.add("hidden");
-  elSyncDot.textContent = "BEREIT";
+  elSyncDot.textContent = "READY";
   elSyncDot.classList.remove("paused");
 }
 
@@ -1249,8 +1249,8 @@ function beginOptimisticNavigation(meta, loaderTitle, loaderSub) {
   activeGlobalView = "workbench";
   statusViewOpen = false;
   settingsViewOpen = false;
-  if (activeEngineTab !== "ve-core") {
-    setEngineTab("ve-core", false);
+  if (activeEngineTab !== "auon-core") {
+    setEngineTab("auon-core", false);
   }
   syncLayoutChrome();
   if (activeNavAbort) {
@@ -1262,7 +1262,7 @@ function beginOptimisticNavigation(meta, loaderTitle, loaderSub) {
 
   if (meta.badge) elActiveEntryBadge.textContent = meta.badge;
   if (meta.route) elCurrentRoute.textContent = meta.route;
-  elSyncDot.textContent = "LÄDT…";
+  elSyncDot.textContent = "LOADING…";
   elSyncDot.classList.add("paused");
   elGate.classList.add("hidden");
   hideStageBanner();
@@ -1283,7 +1283,7 @@ async function handlePageClick(page) {
       route: page.route,
       badge: `PAGE · ${page.component_name || page.route}`,
     },
-    `Lade Page ${page.route}…`,
+    `Loading page ${page.route}…`,
     page.file_path
   );
   try {
@@ -1304,12 +1304,12 @@ async function handlePageClick(page) {
       if (fallback) {
         await selectComponentEntry(fallback.name, fallback.module_path);
         showStageBanner(
-          `<span><strong>Page ${escapeHtml(page.route)}</strong>: Server-Page-Fallback auf &lt;${escapeHtml(fallback.name)} /&gt; (${escapeHtml(data.error || "Build-Hinweis")})</span>`
+          `<span><strong>Page ${escapeHtml(page.route)}</strong>: Server page fallback to &lt;${escapeHtml(fallback.name)} /&gt; (${escapeHtml(data.error || "Build notice")})</span>`
         );
       } else {
         renderExplorer();
         showStageBanner(
-          `<span><strong>Page-Mount fehlgeschlagen (${escapeHtml(page.route)}):</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}</span>`,
+          `<span><strong>Page mount failed (${escapeHtml(page.route)}):</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}</span>`,
           true
         );
       }
@@ -1318,7 +1318,7 @@ async function handlePageClick(page) {
     pendingNav = null;
     engineState = data;
     sandboxSnapshot = null;
-    showStageLoader(`Rendere Page ${page.route}…`, "Sandbox wird initialisiert…");
+    showStageLoader(`Rendering page ${page.route}…`, "Initializing sandbox…");
     iframe.src = `/sandbox/frame.html?t=${Date.now()}`;
     renderAll();
 
@@ -1337,7 +1337,7 @@ async function handlePageClick(page) {
         )
         .join("");
       showStageBanner(
-        `<span><strong>Full Page: ${escapeHtml(page.route)}</strong> (${page.is_async_rsc ? "RSC" : "Client"}) · Isolierte Komponenten:</span> ${buttons}`
+        `<span><strong>Full Page: ${escapeHtml(page.route)}</strong> (${page.is_async_rsc ? "RSC" : "Client"}) · Isolated components:</span> ${buttons}`
       );
       for (const b of elStageBanner.querySelectorAll("[data-jump-comp]")) {
         b.addEventListener("click", () =>
@@ -1350,7 +1350,7 @@ async function handlePageClick(page) {
     pendingNav = null;
     hideStageLoader();
     renderExplorer();
-    showStageBanner(`<span><strong>Netzwerkfehler:</strong> ${escapeHtml(err.message || String(err))}</span>`, true);
+    showStageBanner(`<span><strong>Network error:</strong> ${escapeHtml(err.message || String(err))}</span>`, true);
   }
 }
 
@@ -1482,12 +1482,12 @@ function renderHttpExchangeHtml(result, defaultOpen = false) {
   const formattedBody =
     ex?.body_json !== null && ex?.body_json !== undefined
       ? JSON.stringify(ex.body_json, null, 2)
-      : (ex?.body_text ?? fallbackBody ?? "(leerer Body)");
+      : (ex?.body_text ?? fallbackBody ?? "(empty body)");
   const contentType = ex?.headers?.["content-type"] || "";
   const transportTag = ex?.transport === "live_http" ? "Live HTTP" : "In-Process";
   const reqLine = ex
     ? `[${transportTag}] ${ex.method} ${ex.url} · Account: ${ex.session}${ex.request_body ? ` · Body: ${ex.request_body}` : ""}`
-    : "Reale Handler-Response";
+    : "Real handler response";
   const curlHtml = ex?.curl_cmd
     ? `<div class="curl-bar"><code class="curl-code">${escapeHtml(ex.curl_cmd)}</code></div>`
     : "";
@@ -1502,7 +1502,7 @@ function renderHttpExchangeHtml(result, defaultOpen = false) {
         <span>${escapeHtml(reqLine)}</span>
       </div>
       ${curlHtml}
-      <pre class="api-response-pre compact">${escapeHtml(formattedBody || "(leerer Body)")}</pre>
+      <pre class="api-response-pre compact">${escapeHtml(formattedBody || "(empty body)")}</pre>
     </details>
   `;
 }
@@ -1519,7 +1519,7 @@ function renderApiView() {
   );
   const driftDiags = (engineState.model_report?.diagnostics || []).filter(
     (d) =>
-      String(d.code || "").startsWith("VE_DRIFT_") &&
+      String(d.code || "").includes("_DRIFT_") &&
       (String(d.message || "").includes(api.route) ||
         String(d.message || "").includes(api.file_path) ||
         d.location?.file === api.file_path)
@@ -1547,7 +1547,7 @@ function renderApiView() {
         ? `<span class="micro-tag verified">🔒 Auth-Guard</span>`
         : `<span class="micro-tag">Public</span>`,
       api.has_rate_limit ? `<span class="micro-tag">Rate-Limit</span>` : "",
-      api.uses_validation ? `<span class="micro-tag">Validierung</span>` : "",
+      api.uses_validation ? `<span class="micro-tag">Validation</span>` : "",
       httpContracts.length > 0 ? `<span class="micro-tag verified">@http Contract</span>` : "",
     ].join("");
   }
@@ -1564,13 +1564,13 @@ function renderApiView() {
         `HTTP ${c.expected_status}`,
         hc.within_ms ? `≤ ${hc.within_ms}ms` : null,
         ...(c.expected_json_fields || []).map((f) => `json.${f}`),
-        ...(c.expected_body_contains || []).map((s) => `enthält "${s}"`),
+        ...(c.expected_body_contains || []).map((s) => `contains "${s}"`),
       ]
         .filter(Boolean)
         .join(" · ");
       plannedChecks.push({
         title: `${hc.method} ${hc.path} · @http ${c.name}`,
-        desc: `${c.request_body ? `Request: ${c.request_body} → ` : ""}Erwartet: ${expectations}`,
+        desc: `${c.request_body ? `Request: ${c.request_body} → ` : ""}Expected: ${expectations}`,
         executed,
       });
     }
@@ -1583,8 +1583,8 @@ function renderApiView() {
       if (!hasExplicit) {
         const id = `api::${m} ${api.route}::auth_guard`;
         plannedChecks.push({
-          title: `${m} ${api.route} · Auth-Guard (Guest → 401/403)`,
-          desc: `Ruft ${m} ohne Session (Guest) auf und beweist, dass unauthentifizierter Zugriff blockiert wird.`,
+          title: `${m} ${api.route} · Auth Guard (Guest → 401/403)`,
+          desc: `Calls ${m} without a session (Guest) and proves that unauthenticated access is blocked.`,
           executed: apiResults.find((r) => r.scenario_id === id),
         });
       }
@@ -1593,11 +1593,11 @@ function renderApiView() {
           const id = `api::${m} ${api.route}::account_${acc.id}`;
           const envSt = (liveAuthStatus?.accounts || []).find((a) => a.id === acc.id);
           const envNote = envSt && !envSt.env_ready && !envSt.logged_in
-            ? ` (⚠ fehlt in .env: ${(envSt.missing_envs || []).join(", ")})`
+            ? ` (⚠ missing in .env: ${(envSt.missing_envs || []).join(", ")})`
             : "";
           plannedChecks.push({
             title: `${m} ${api.route} · Account: ${acc.label} (${acc.role})`,
-            desc: `Prüft authentifizierten Zugriff für konfigurierten Account „${acc.label}“ (${acc.id})${envNote}.`,
+            desc: `Verifies authenticated access for configured account "${acc.label}" (${acc.id})${envNote}.`,
             executed: apiResults.find((r) => r.scenario_id === id),
           });
         }
@@ -1606,11 +1606,11 @@ function renderApiView() {
       const kind = m === "GET" ? "smoke_get" : "malformed_input";
       const id = `api::${m} ${api.route}::${kind}`;
       plannedChecks.push({
-        title: `${m} ${api.route} · ${kind === "smoke_get" ? "Public Smoke-Check" : "Malformed-Input-Guard"}`,
+        title: `${m} ${api.route} · ${kind === "smoke_get" ? "Public Smoke Check" : "Malformed Input Guard"}`,
         desc:
           kind === "smoke_get"
-            ? `Ruft ${m} auf und prüft deterministische HTTP-Antwort ohne 500-Absturz.`
-            : `Sendet ungültiges JSON an ${m} und prüft saubere Fehlerbehandlung.`,
+            ? `Calls ${m} and verifies a deterministic HTTP response without a 500 crash.`
+            : `Sends malformed JSON to ${m} and verifies clean error handling.`,
         executed: apiResults.find((r) => r.scenario_id === id),
       });
     }
@@ -1619,11 +1619,11 @@ function renderApiView() {
   // 1. Drift & Unmistakably Read-Only Static Analysis Strip (NO input-like recessed boxes!)
   const driftInlineHtml =
     driftDiags.length === 0
-      ? `<span class="ro-status-ok">✓ 0 Drift — Methoden, Statuscodes &amp; JSON-Felder konsistent</span>`
-      : `<span class="ro-status-err">${driftDiags.length} Drift-Hinweise</span>`;
+      ? `<span class="ro-status-ok">✓ 0 Drift — methods, status codes &amp; JSON fields consistent</span>`
+      : `<span class="ro-status-err">${driftDiags.length} drift notices</span>`;
   const driftDetailBox =
     driftDiags.length > 0
-      ? `<div class="drift-alert-box ${driftDiags.some((d) => d.severity === "error") ? "error" : ""}"><strong>${driftDiags.length} Contract-Drift-Hinweise:</strong><ul class="status-row-checks">${driftDiags
+      ? `<div class="drift-alert-box ${driftDiags.some((d) => d.severity === "error") ? "error" : ""}"><strong>${driftDiags.length} contract drift notices:</strong><ul class="status-row-checks">${driftDiags
           .map((d) => `<li class="${d.severity === "error" ? "fail" : ""}"><strong>${escapeHtml(d.code)}</strong>: ${escapeHtml(d.message)}</li>`)
           .join("")}</ul></div>`
       : "";
@@ -1636,7 +1636,7 @@ function renderApiView() {
               `<button type="button" class="inline-jump-link" data-api-jump-comp="${escapeHtml(c.name)}" data-api-jump-file="${escapeHtml(c.module_path)}">&lt;${escapeHtml(c.name)} /&gt; ↗</button>`
           )
           .join(" ")
-      : `<span class="ro-muted">Kein direkter Client-<code>fetch()</code>-Aufrufer</span>`;
+      : `<span class="ro-muted">No direct client <code>fetch()</code> callers</span>`;
 
   const effectsHtml =
     declaredEffects.length > 0
@@ -1657,7 +1657,7 @@ function renderApiView() {
         ? r.passed
           ? `<span class="pill pill-pass">PASS · ${r.duration_ms}ms</span>`
           : `<span class="pill pill-fail">FAIL</span>`
-        : `<span class="pill pill-neutral">Bereit</span>`;
+        : `<span class="pill pill-neutral">Ready</span>`;
       const detailsList = r
         ? `<ul class="status-row-checks">${(r.checks || [])
             .map((c) => renderCheckItemHtml(c))
@@ -1705,7 +1705,7 @@ function renderApiView() {
   const runtimeName = engineState?.spec?.runtime?.name || "Runtime";
   const schemaMethodTabsHtml =
     methods.length > 1
-      ? `<div class="schema-method-tabs" role="tablist" aria-label="HTTP-Methode für Schema">${methods
+      ? `<div class="schema-method-tabs" role="tablist" aria-label="HTTP method for schema">${methods
           .map(
             (m) =>
               `<button type="button" class="schema-method-tab ${m === draft.method ? "active" : ""}" data-schema-method="${escapeHtml(m)}">${escapeHtml(m)}</button>`
@@ -1718,10 +1718,10 @@ function renderApiView() {
       ? list
           .map(
             (p) =>
-              `<span class="schema-param-token"><strong>${escapeHtml(p.name)}</strong><span class="schema-param-ty">: ${escapeHtml(p.ty)}</span>${p.required ? `<span class="schema-req" title="Erforderlich">*</span>` : ""}</span>`
+              `<span class="schema-param-token"><strong>${escapeHtml(p.name)}</strong><span class="schema-param-ty">: ${escapeHtml(p.ty)}</span>${p.required ? `<span class="schema-req" title="Required">*</span>` : ""}</span>`
           )
           .join(" ")
-      : `<span class="ro-muted">Keine</span>`;
+      : `<span class="ro-muted">None</span>`;
 
   const responsesListHtml =
     activeMethodSchema?.responses?.length > 0
@@ -1733,7 +1733,7 @@ function renderApiView() {
                 ? `{ ${resp.fields.map((f) => `${f.name}: ${f.ty}`).join(", ")} }`
                 : resp.status === 200
                   ? "(JSON / Array)"
-                  : "(kein Body)";
+                  : "(no body)";
             const errNote = resp.error_example ? ` · "${resp.error_example}"` : "";
             return `<div class="schema-resp-row"><span class="pill ${stCls}">${resp.status}</span><code class="ro-token">${escapeHtml(fieldsStr)}</code>${errNote ? `<span class="ro-muted">${escapeHtml(errNote)}</span>` : ""}</div>`;
           })
@@ -1752,7 +1752,7 @@ function renderApiView() {
         ${
           pathParams.length > 0
             ? `<div class="runner-param-group">
-                <span class="runner-auth-label">Path-Parameter</span>
+                <span class="runner-auth-label">Path parameters</span>
                 <div class="runner-param-grid">
                   ${pathParams
                     .map(
@@ -1769,13 +1769,13 @@ function renderApiView() {
         ${
           queryParams.length > 0
             ? `<div class="runner-param-group">
-                <span class="runner-auth-label">Query-Parameter</span>
+                <span class="runner-auth-label">Query parameters</span>
                 <div class="runner-param-grid">
                   ${queryParams
                     .map(
                       (p) => `<label class="runner-param-field">
                         <span>?${escapeHtml(p.name)} <em>${escapeHtml(p.ty)}${p.required ? " *" : ""}</em></span>
-                        <input class="api-tester-input" type="${p.ty === "number" ? "number" : "text"}" data-param-kind="query" data-param-name="${escapeHtml(p.name)}" value="${escapeHtml(curQueryVals[p.name] ?? "")}" placeholder="${escapeHtml(p.example || "leer = weglassen")}" />
+                        <input class="api-tester-input" type="${p.ty === "number" ? "number" : "text"}" data-param-kind="query" data-param-name="${escapeHtml(p.name)}" value="${escapeHtml(curQueryVals[p.name] ?? "")}" placeholder="${escapeHtml(p.example || "empty = omit")}" />
                       </label>`
                     )
                     .join("")}
@@ -1786,7 +1786,7 @@ function renderApiView() {
         ${
           bodyFields.length > 0 && draft.method !== "GET" && draft.method !== "HEAD"
             ? `<div class="runner-param-group">
-                <span class="runner-auth-label">JSON Body-Felder</span>
+                <span class="runner-auth-label">JSON body fields</span>
                 <div class="runner-param-grid">
                   ${bodyFields
                     .map(
@@ -1812,9 +1812,9 @@ function renderApiView() {
       const st = accountStatusMap.get(acc.id);
       let suffix = "";
       if (isLiveMode && acc.auth !== "none" && acc.role !== "guest") {
-        if (st?.logged_in) suffix = ` (✓ ${st.session_email || "aktiv"})`;
+        if (st?.logged_in) suffix = ` (✓ ${st.session_email || "active"})`;
         else if (st?.env_ready) suffix = ` (Auto-Login .env)`;
-        else suffix = ` (⚠ .env fehlt)`;
+        else suffix = ` (⚠ .env missing)`;
       }
       return `<option value="${escapeHtml(acc.id)}" ${draft.session === acc.id ? "selected" : ""}>${escapeHtml(acc.label)}${escapeHtml(suffix)}</option>`;
     })
@@ -1822,7 +1822,7 @@ function renderApiView() {
 
   const liveAuthSummaryHtml = isLiveMode
     ? `<div class="runner-auth-strip">
-        <span class="runner-auth-label">Auth-Plugin</span>
+        <span class="runner-auth-label">Auth Plugin</span>
         <span class="micro-tag verified">${escapeHtml(authPluginId)}</span>
         <span class="runner-auth-label">Accounts</span>
         ${configuredAccounts
@@ -1830,11 +1830,11 @@ function renderApiView() {
             const st = accountStatusMap.get(acc.id);
             if (acc.auth === "none" || acc.role === "guest") return `<span class="micro-tag">${escapeHtml(acc.label)}</span>`;
             if (st?.logged_in) return `<span class="micro-tag verified">✓ ${escapeHtml(acc.label)} (${escapeHtml(st.session_app_role || acc.role)})</span>`;
-            if (st?.env_ready) return `<span class="micro-tag rsc">${escapeHtml(acc.label)} (.env bereit)</span>`;
-            return `<span class="micro-tag http-post">⚠ ${escapeHtml(acc.label)} (.env fehlt)</span>`;
+            if (st?.env_ready) return `<span class="micro-tag rsc">${escapeHtml(acc.label)} (.env ready)</span>`;
+            return `<span class="micro-tag http-post">⚠ ${escapeHtml(acc.label)} (.env missing)</span>`;
           })
           .join("")}
-        <button type="button" class="link-btn" id="btn-api-manage-accounts" style="margin-left:auto;">Auth &amp; Accounts verwalten →</button>
+        <button type="button" class="link-btn" id="btn-api-manage-accounts" style="margin-left:auto;">Manage Auth &amp; Accounts →</button>
       </div>`
     : "";
 
@@ -1846,31 +1846,31 @@ function renderApiView() {
             <span><strong>${escapeHtml(lastResp.method)}</strong> ${escapeHtml(lastResp.url)} · ${
               lastResp.mode === "live"
                 ? `<span class="micro-tag verified">Live HTTP · Account: ${escapeHtml(lastResp.account_id || lastResp.session || draft.session)}</span>`
-                : `<span class="micro-tag">In-Process (ohne DB) · Account: ${escapeHtml(lastResp.account_id || lastResp.session)}</span>`
+                : `<span class="micro-tag">In-Process (no DB) · Account: ${escapeHtml(lastResp.account_id || lastResp.session)}</span>`
             }</span>
             <span class="pill ${lastResp.status >= 200 && lastResp.status < 300 ? "pill-pass" : lastResp.status >= 500 ? "pill-fail" : "pill-warn"}">HTTP ${lastResp.status} · ${lastResp.durationMs}ms</span>
           </div>
           ${lastResp.curl_cmd ? `<div class="curl-bar"><code class="curl-code">${escapeHtml(lastResp.curl_cmd)}</code></div>` : ""}
-          <pre class="api-response-pre">${escapeHtml(lastResp.json ? JSON.stringify(lastResp.json, null, 2) : (lastResp.text || "(leerer Body)"))}</pre>
+          <pre class="api-response-pre">${escapeHtml(lastResp.json ? JSON.stringify(lastResp.json, null, 2) : (lastResp.text || "(empty body)"))}</pre>
         </div>
         ${
           lastResp.mode === "in_process"
-            ? `<div class="mono-muted" style="margin-top:6px;">ℹ In-Process-Modus führt <code>route.ts</code> ohne laufende Datenbank aus (keine künstlichen Seed-Daten). Für echte DB-Daten oben auf <strong>Live HTTP</strong> stellen.</div>`
+            ? `<div class="mono-muted" style="margin-top:6px;">ℹ In-Process mode runs <code>route.ts</code> without a running database (no synthetic seed data). Switch to <strong>Live HTTP</strong> above for real DB data.</div>`
             : ""
         }`
-      : `<div class="drift-alert-box ${lastResp.unreachable || lastResp.needs_login ? "" : "error"}"><strong>${lastResp.needs_login ? "Account nicht eingeloggt:" : lastResp.unreachable ? "Backend nicht erreichbar:" : "Ausführungsfehler:"}</strong> ${escapeHtml(lastResp.error || "Unbekannter Fehler")}</div>`
+      : `<div class="drift-alert-box ${lastResp.unreachable || lastResp.needs_login ? "" : "error"}"><strong>${lastResp.needs_login ? "Account not signed in:" : lastResp.unreachable ? "Backend unreachable:" : "Execution error:"}</strong> ${escapeHtml(lastResp.error || "Unknown error")}</div>`
     : `<div class="runner-empty-note">${
         isLiveMode
-          ? `Sendet einen echten HTTP-Request (curl/fetch) an <code>${escapeHtml(apiLiveBaseUrl)}</code> über das aktive Auth-Plugin (<code>${escapeHtml(authPluginId)}</code>).`
-          : `Führt <code>${escapeHtml(api.file_path)}</code> in-process ohne Datenbank aus.`
+          ? `Sends a real HTTP request (curl/fetch) to <code>${escapeHtml(apiLiveBaseUrl)}</code> via the active auth plugin (<code>${escapeHtml(authPluginId)}</code>).`
+          : `Executes <code>${escapeHtml(api.file_path)}</code> in-process without a database.`
       }</div>`;
 
   elApiViewBody.innerHTML = `
     <!-- 1. Flat, borderless Read-Only API Schema & Static Analysis (clearly non-interactive!) -->
-    <section class="api-readonly-section" aria-label="API-Schema und statische Analyse (nur lesend)">
+    <section class="api-readonly-section" aria-label="API schema and static analysis (read-only)">
       <div class="section-meta-row">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span class="section-kicker">API-Schema · Nur lesend (${escapeHtml(runtimeName)})</span>
+          <span class="section-kicker">API Schema · Read-Only (${escapeHtml(runtimeName)})</span>
           ${schemaMethodTabsHtml}
         </div>
         ${driftInlineHtml}
@@ -1879,24 +1879,24 @@ function renderApiView() {
       <dl class="readonly-kv-strip">
         ${
           pathParams.length > 0
-            ? `<div class="kv-item"><dt>Path-Parameter</dt><dd>${formatParamBadges(pathParams)}</dd></div>`
+            ? `<div class="kv-item"><dt>Path Parameters</dt><dd>${formatParamBadges(pathParams)}</dd></div>`
             : ""
         }
         <div class="kv-item">
-          <dt>Query-Parameter</dt>
+          <dt>Query Parameters</dt>
           <dd>${formatParamBadges(queryParams)}</dd>
         </div>
         ${
           draft.method !== "GET" && draft.method !== "HEAD"
-            ? `<div class="kv-item"><dt>Request-Body-Schema</dt><dd>${formatParamBadges(bodyFields)}</dd></div>`
+            ? `<div class="kv-item"><dt>Request Body Schema</dt><dd>${formatParamBadges(bodyFields)}</dd></div>`
             : ""
         }
         <div class="kv-item">
-          <dt>UI-Aufrufer</dt>
+          <dt>UI Callers</dt>
           <dd>${callersHtml}</dd>
         </div>
         <div class="kv-item">
-          <dt>@effect-Verträge</dt>
+          <dt>@effect Contracts</dt>
           <dd>${effectsHtml}</dd>
         </div>
       </dl>
@@ -1907,27 +1907,27 @@ function renderApiView() {
     </section>
 
     <!-- 2. Interactive Request Runner (distinct elevated interactive console surface) -->
-    <section class="api-runner-surface" aria-label="Interaktiver Request-Runner">
+    <section class="api-runner-surface" aria-label="Interactive request runner">
       <div class="api-runner-head">
         <div>
-          <span class="api-runner-title">Interaktiver Request-Runner</span>
-          <span class="api-runner-sub">Parameter ausfüllen, Request gegen die Route senden und echte Antwort inspizieren</span>
+          <span class="api-runner-title">Interactive Request Runner</span>
+          <span class="api-runner-sub">Fill in parameters, send a request to the route, and inspect the real response</span>
         </div>
       </div>
       <div class="api-tester-controls">
-        <select id="api-test-mode" class="api-tester-select" title="Ausführungsziel">
+        <select id="api-test-mode" class="api-tester-select" title="Execution target">
           <option value="live" ${draft.mode === "live" ? "selected" : ""}>Live HTTP (curl/fetch)</option>
-          <option value="in_process" ${draft.mode === "in_process" ? "selected" : ""}>In-Process (ohne DB)</option>
+          <option value="in_process" ${draft.mode === "in_process" ? "selected" : ""}>In-Process (no DB)</option>
         </select>
         <select id="api-test-method" class="api-tester-select">
           ${methods.map((m) => `<option value="${escapeHtml(m)}" ${m === draft.method ? "selected" : ""}>${escapeHtml(m)}</option>`).join("")}
         </select>
-        <select id="api-test-session" class="api-tester-select" title="Konfigurierter Test-Account aus auon.config.json">
+        <select id="api-test-session" class="api-tester-select" title="Configured test account from auon.config.json">
           ${accountOptionsHtml}
         </select>
-        <input id="api-test-baseurl" class="api-tester-input ${isLiveMode ? "" : "hidden"}" style="flex: 0 1 180px;" type="text" value="${escapeHtml(apiLiveBaseUrl)}" placeholder="http://localhost:3000" title="URL deines laufenden Backends" />
+        <input id="api-test-baseurl" class="api-tester-input ${isLiveMode ? "" : "hidden"}" style="flex: 0 1 180px;" type="text" value="${escapeHtml(apiLiveBaseUrl)}" placeholder="http://localhost:3000" title="URL of your running backend" />
         <input id="api-test-url" class="api-tester-input" type="text" value="${escapeHtml(draft.url)}" placeholder="/api/..." />
-        <button id="btn-api-invoke-live" type="button" class="btn btn-primary btn-small">▶ Request senden</button>
+        <button id="btn-api-invoke-live" type="button" class="btn btn-primary btn-small">▶ Send Request</button>
       </div>
       ${runnerParamsHtml}
       ${liveAuthSummaryHtml}
@@ -1936,20 +1936,20 @@ function renderApiView() {
     </section>
 
     <!-- 3. Automated Verification Checks for this Route -->
-    <section class="api-checks-section" aria-label="Automatisierte Routen-Prüfungen">
+    <section class="api-checks-section" aria-label="Automated route checks">
       <div class="api-card-head">
         <div>
-          <span class="api-card-title">Automatisierte Checks (${plannedChecks.length})</span>
+          <span class="api-card-title">Automated Checks (${plannedChecks.length})</span>
           <span class="api-checks-hint">${
             httpContracts.length > 0
-              ? "Explizite @http-Verträge + Account- &amp; Guard-Prüfungen"
-              : "Automatische Guard-, Account- &amp; Smoke-Checks (kein expliziter @http-Vertrag)"
+              ? "Explicit @http contracts + account &amp; guard checks"
+              : "Automatic guard, account &amp; smoke checks (no explicit @http contract)"
           }</span>
         </div>
-        <span class="micro-tag">${httpEngineCfg?.mode === "live_http" ? `Live HTTP (${escapeHtml(httpEngineCfg.base_url || apiLiveBaseUrl)})` : "In-Process (ohne DB)"}</span>
+        <span class="micro-tag">${httpEngineCfg?.mode === "live_http" ? `Live HTTP (${escapeHtml(httpEngineCfg.base_url || apiLiveBaseUrl)})` : "In-Process (no DB)"}</span>
       </div>
       <div class="api-checks-list">
-        ${checksRowsHtml || `<div class="empty-hint">Keine automatisierten Checks für diese Route.</div>`}
+        ${checksRowsHtml || `<div class="empty-hint">No automated checks for this route.</div>`}
       </div>
     </section>
   `;
@@ -2033,7 +2033,7 @@ function renderApiView() {
       draft.url = url;
       draft.body = body;
       btnInvoke.disabled = true;
-      btnInvoke.textContent = "Führe aus…";
+      btnInvoke.textContent = "Running…";
       try {
         const res = await fetch("/api/invoke-api", {
           method: "POST",
@@ -2170,7 +2170,7 @@ function renderBrowserNetworkRowsHtml(requests) {
     return true;
   });
   if (filtered.length === 0) {
-    return `<div class="ro-muted">${all.length === 0 ? "Warte auf Netzwerk-Requests…" : "Keine Requests für diesen Filter."}</div>`;
+    return `<div class="ro-muted">${all.length === 0 ? "Waiting for network requests…" : "No requests match this filter."}</div>`;
   }
   return filtered
     .map((n) => {
@@ -2199,13 +2199,13 @@ function renderBrowserNetworkPanelHtml(requests, isLive) {
   return `
     <details class="api-check-exchange" id="br-net-details" open>
       <summary>
-        <span>Chrome-Netzwerktab (${all.length}${pendingCount > 0 ? ` · ${pendingCount} aktiv` : ""})</span>
-        <span class="tab-count">${errCount} Fehler</span>
+        <span>Browser Network Tab (${all.length}${pendingCount > 0 ? ` · ${pendingCount} active` : ""})</span>
+        <span class="tab-count">${errCount} errors</span>
       </summary>
       <div class="browser-net-toolbar">
-        <button type="button" class="filter-chip ${browserNetFilter === "all" ? "active" : ""}" data-br-net-filter="all">Alle ${all.length}</button>
+        <button type="button" class="filter-chip ${browserNetFilter === "all" ? "active" : ""}" data-br-net-filter="all">All ${all.length}</button>
         <button type="button" class="filter-chip ${browserNetFilter === "app" ? "active" : ""}" data-br-net-filter="app">Doc / Fetch / XHR ${appCount}</button>
-        <button type="button" class="filter-chip ${browserNetFilter === "errors" ? "active" : ""}" data-br-net-filter="errors">Fehler ${errCount}</button>
+        <button type="button" class="filter-chip ${browserNetFilter === "errors" ? "active" : ""}" data-br-net-filter="errors">Errors ${errCount}</button>
       </div>
       <div class="browser-log-list" id="br-net-rows">${renderBrowserNetworkRowsHtml(all)}</div>
     </details>
@@ -2214,7 +2214,7 @@ function renderBrowserNetworkPanelHtml(requests, isLive) {
 
 function renderBrowserConsoleRowsHtml(logs) {
   const arr = Array.isArray(logs) ? logs : [];
-  if (arr.length === 0) return `<div class="ro-muted">0 Konsolen-Ausgaben.</div>`;
+  if (arr.length === 0) return `<div class="ro-muted">0 console messages.</div>`;
   return arr
     .map(
       (c) => `<div class="browser-log-row ${c.type === "error" ? "err" : c.type === "warning" ? "warn" : ""}">
@@ -2248,14 +2248,14 @@ function renderLiveBrowserViewHtml(job) {
         <div class="browser-shot-bar">
           <span class="browser-live-dot" aria-hidden="true"></span>
           <span class="browser-shot-url" id="br-live-url" title="${escapeHtml(job.url || "")}">${escapeHtml(job.url || "")}</span>
-          <span class="micro-tag" id="br-live-phase">${escapeHtml(job.phase || "Lädt…")}</span>
+          <span class="micro-tag" id="br-live-phase">${escapeHtml(job.phase || "Loading…")}</span>
           <span class="pill pill-info" id="br-live-timer">LIVE · ${sec}s · ${doneReq}/${job.total_requests || 0} Req</span>
         </div>
         <div class="browser-live-stage" id="br-live-stage">
           ${
             job.live_frame_url
               ? `<img id="br-live-img" data-frame-seq="${job.frame_seq || 0}" src="${escapeHtml(job.live_frame_url)}?seq=${job.frame_seq || 0}&t=${Date.now()}" alt="Live Chromium Stream" class="browser-shot-img" />`
-              : `<div class="browser-live-placeholder"><span class="stage-spinner"></span><span>Starte echtes Chromium &amp; warte auf ersten Paint…</span></div>`
+              : `<div class="browser-live-placeholder"><span class="stage-spinner"></span><span>Launching real Chromium &amp; waiting for first paint…</span></div>`
           }
         </div>
       </div>
@@ -2264,7 +2264,7 @@ function renderLiveBrowserViewHtml(job) {
         ${renderBrowserNetworkPanelHtml(job.network_requests || [], true)}
         <details class="api-check-exchange" id="br-console-details" ${(job.console_logs || []).some((c) => c.type === "error") ? "open" : ""}>
           <summary>
-            <span id="br-console-summary">Browser-Konsole (${(job.console_logs || []).length})</span>
+            <span id="br-console-summary">Browser Console (${(job.console_logs || []).length})</span>
             <span class="tab-count" id="br-console-errs">${(job.console_logs || []).filter((c) => c.type === "error").length} Errors</span>
           </summary>
           <div class="browser-log-list" id="br-console-rows">${renderBrowserConsoleRowsHtml(job.console_logs || [])}</div>
@@ -2316,14 +2316,14 @@ function patchLiveBrowserViewInPlace(filePath, job) {
   if (netDet) {
     const sumSpan = netDet.querySelector("summary > span:first-child");
     const cntSpan = netDet.querySelector("summary > .tab-count");
-    if (sumSpan) sumSpan.textContent = `Chrome-Netzwerktab (${reqs.length}${pendingCount > 0 ? ` · ${pendingCount} aktiv` : ""})`;
-    if (cntSpan) cntSpan.textContent = `${errCount} Fehler`;
+    if (sumSpan) sumSpan.textContent = `Browser Network Tab (${reqs.length}${pendingCount > 0 ? ` · ${pendingCount} active` : ""})`;
+    if (cntSpan) cntSpan.textContent = `${errCount} errors`;
     const btnAll = netDet.querySelector('[data-br-net-filter="all"]');
     const btnApp = netDet.querySelector('[data-br-net-filter="app"]');
     const btnErr = netDet.querySelector('[data-br-net-filter="errors"]');
-    if (btnAll) btnAll.textContent = `Alle ${reqs.length}`;
+    if (btnAll) btnAll.textContent = `All ${reqs.length}`;
     if (btnApp) btnApp.textContent = `Doc / Fetch / XHR ${appCount}`;
-    if (btnErr) btnErr.textContent = `Fehler ${errCount}`;
+    if (btnErr) btnErr.textContent = `Errors ${errCount}`;
     const rowsEl = document.getElementById("br-net-rows");
     if (rowsEl) rowsEl.innerHTML = renderBrowserNetworkRowsHtml(reqs);
   }
@@ -2333,7 +2333,7 @@ function patchLiveBrowserViewInPlace(filePath, job) {
   const elCSum = document.getElementById("br-console-summary");
   const elCErr = document.getElementById("br-console-errs");
   const elCRows = document.getElementById("br-console-rows");
-  if (elCSum) elCSum.textContent = `Browser-Konsole (${logs.length})`;
+  if (elCSum) elCSum.textContent = `Browser Console (${logs.length})`;
   if (elCErr) elCErr.textContent = `${logs.filter((c) => c.type === "error").length} Errors`;
   if (elCRows) elCRows.innerHTML = renderBrowserConsoleRowsHtml(logs);
 }
@@ -2370,7 +2370,7 @@ function pollBrowserLiveJob(filePath, jobId) {
       if (job.result) {
         browserRunResults[filePath] = job.result;
       } else {
-        browserRunResults[filePath] = { ok: false, error: job.error || "Unbekannter Fehler" };
+        browserRunResults[filePath] = { ok: false, error: job.error || "Unknown error" };
       }
       renderExplorer();
       if (activeBrowserTarget?.file_path === filePath) {
@@ -2440,7 +2440,7 @@ function renderBrowserView() {
         ok: true,
         passed: Boolean(suiteMatch.passed),
         warning: Boolean(suiteMatch.passed && (td.warning || String(suiteMatch.outcome || "").includes("⚠"))),
-        browser: td.browser || "Chromium (Suite-Lauf)",
+        browser: td.browser || "Chromium (Suite Run)",
         url: td.url || "",
         final_url: td.final_url || "",
         route: td.resolved_url || target.route,
@@ -2473,9 +2473,9 @@ function renderBrowserView() {
       const st = accountStatusMap.get(acc.id);
       let suffix = "";
       if (acc.auth !== "none" && acc.role !== "guest") {
-        if (st?.logged_in) suffix = ` (✓ ${st.session_email || "aktiv"})`;
+        if (st?.logged_in) suffix = ` (✓ ${st.session_email || "active"})`;
         else if (st?.env_ready) suffix = ` (Auto-Login .env)`;
-        else suffix = ` (⚠ .env fehlt)`;
+        else suffix = ` (⚠ .env missing)`;
       }
       return `<option value="${escapeHtml(acc.id)}" ${draft.accountId === acc.id ? "selected" : ""}>${escapeHtml(acc.label)}${escapeHtml(suffix)}</option>`;
     })
@@ -2485,7 +2485,7 @@ function renderBrowserView() {
     ? renderLiveBrowserViewHtml(liveJob)
     : lastRes
       ? lastRes.needs_login || !lastRes.ok
-        ? `<div class="drift-alert-box ${lastRes.needs_login ? "" : "error"}"><strong>${lastRes.needs_login ? "Account nicht eingeloggt:" : "Chromium-Test fehlgeschlagen:"}</strong> ${escapeHtml(lastRes.error || "Unbekannter Fehler")}</div>`
+        ? `<div class="drift-alert-box ${lastRes.needs_login ? "" : "error"}"><strong>${lastRes.needs_login ? "Account not signed in:" : "Browser test failed:"}</strong> ${escapeHtml(lastRes.error || "Unknown error")}</div>`
         : `
           <div class="browser-result-grid">
             <div class="browser-shot-frame">
@@ -2496,17 +2496,17 @@ function renderBrowserView() {
               </div>
               ${
                 lastRes.screenshot_url
-                  ? `<a href="${escapeHtml(lastRes.screenshot_url)}" target="_blank" rel="noopener" title="Screenshot in voller Größe öffnen">
-                      <img src="${escapeHtml(lastRes.screenshot_url)}?t=${Date.now()}" alt="Chromium Screenshot von ${escapeHtml(lastRes.route)}" class="browser-shot-img" />
+                  ? `<a href="${escapeHtml(lastRes.screenshot_url)}" target="_blank" rel="noopener" title="Open full-size screenshot">
+                      <img src="${escapeHtml(lastRes.screenshot_url)}?t=${Date.now()}" alt="Browser screenshot of ${escapeHtml(lastRes.route)}" class="browser-shot-img" />
                     </a>`
-                  : `<div class="empty-hint">Kein Screenshot erzeugt.</div>`
+                  : `<div class="empty-hint">No screenshot captured.</div>`
               }
             </div>
 
             <div class="browser-details-col">
               <div class="api-card">
                 <div class="api-card-head">
-                  <span class="api-card-title">Browser-Checks (${(lastRes.checks || []).filter((c) => c.passed).length}/${(lastRes.checks || []).length})</span>
+                  <span class="api-card-title">Browser Checks (${(lastRes.checks || []).filter((c) => c.passed).length}/${(lastRes.checks || []).length})</span>
                   <span class="pill ${!lastRes.passed ? "pill-fail" : lastRes.warning ? "pill-warn" : "pill-pass"}">${!lastRes.passed ? "FAIL" : lastRes.warning ? "⚠ WARN" : "PASS"}</span>
                 </div>
                 <ul class="status-row-checks" style="border-top:none;padding-top:0;">
@@ -2518,7 +2518,7 @@ function renderBrowserView() {
 
               <details class="api-check-exchange" ${(lastRes.console_logs || []).some((c) => c.type === "error") ? "open" : ""}>
                 <summary>
-                  <span>Browser-Konsole (${(lastRes.console_logs || []).length})</span>
+                  <span>Browser Console (${(lastRes.console_logs || []).length})</span>
                   <span class="tab-count">${(lastRes.console_logs || []).filter((c) => c.type === "error").length} Errors</span>
                 </summary>
                 <div class="browser-log-list">${renderBrowserConsoleRowsHtml(lastRes.console_logs || [])}</div>
@@ -2526,7 +2526,7 @@ function renderBrowserView() {
             </div>
           </div>
         `
-      : `<div class="runner-empty-note">Startet eine echte <strong>Chromium</strong>-Instanz gegen <code>${escapeHtml(draft.baseUrl)}</code>, streamt <strong>Live-Vorschau &amp; Chrome-Netzwerktab</strong> in Echtzeit, wartet alle Netzwerk-Requests &amp; Lade-Skeletons ab und prüft Konsole, 5xx &amp; Layout-Overflow.</div>`;
+      : `<div class="runner-empty-note">Launches a real <strong>Chromium</strong> instance against <code>${escapeHtml(draft.baseUrl)}</code>, streams <strong>live preview &amp; browser network tab</strong> in real time, waits for all network requests &amp; loading skeletons, and checks console errors, 5xx responses, and layout overflow.</div>`;
 
   const browserOptionsList = availableBrowserEngines.length > 0
     ? availableBrowserEngines
@@ -2539,49 +2539,49 @@ function renderBrowserView() {
   const browserOptionsHtml = browserOptionsList
     .map(
       (b) =>
-        `<option value="${escapeHtml(b.id)}" ${activeBrowserId === b.id ? "selected" : ""}>${escapeHtml(b.name)}${b.available === false ? " (nicht installiert)" : ""}</option>`
+        `<option value="${escapeHtml(b.id)}" ${activeBrowserId === b.id ? "selected" : ""}>${escapeHtml(b.name)}${b.available === false ? " (not installed)" : ""}</option>`
     )
     .join("");
   const activeBrowserName = browserOptionsList.find((b) => b.id === activeBrowserId)?.name || "Chromium";
 
   elBrowserViewBody.innerHTML = `
-    <section class="api-runner-surface" aria-label="Playwright E2E Browser-Runner">
+    <section class="api-runner-surface" aria-label="Playwright E2E Browser Runner">
       <div class="api-runner-head">
         <div>
-          <span class="api-runner-title">Echter Multi-Browser-Runner (Playwright)</span>
-          <span class="api-runner-sub">Chromium, Firefox &amp; WebKit (Safari) · Live-Vorschau, Netzwerktab, Session-Cookies &amp; Layout-Prüfung</span>
+          <span class="api-runner-title">Real Multi-Browser Runner (Playwright)</span>
+          <span class="api-runner-sub">Chromium, Firefox &amp; WebKit (Safari) · Live preview, network tab, session cookies &amp; layout check</span>
         </div>
       </div>
       <div class="api-tester-controls">
-        <select id="br-browser" class="api-tester-select" title="Browser-Engine auswählen">
+        <select id="br-browser" class="api-tester-select" title="Select browser engine">
           ${browserOptionsHtml}
         </select>
-        <select id="br-account" class="api-tester-select" title="Test-Account (Session-Cookie)">
+        <select id="br-account" class="api-tester-select" title="Test account (session cookie)">
           ${accountOptionsHtml}
         </select>
         <select id="br-device" class="api-tester-select" title="Viewport">
           <option value="desktop" ${draft.device !== "mobile" ? "selected" : ""}>Desktop (1280×800)</option>
           <option value="mobile" ${draft.device === "mobile" ? "selected" : ""}>Mobile (390×844)</option>
         </select>
-        <select id="br-headed" class="api-tester-select" title="Browser-Fenster">
+        <select id="br-headed" class="api-tester-select" title="Browser window">
           <option value="headless" ${!draft.headed ? "selected" : ""}>Headless</option>
-          <option value="headed" ${draft.headed ? "selected" : ""}>Sichtbar (Headed)</option>
+          <option value="headed" ${draft.headed ? "selected" : ""}>Visible (Headed)</option>
         </select>
         <input id="br-baseurl" class="api-tester-input" style="flex:0 1 175px;" type="text" value="${escapeHtml(draft.baseUrl)}" placeholder="http://localhost:3000" />
         <input id="br-route" class="api-tester-input" type="text" value="${escapeHtml(draft.route)}" placeholder="/en/..." ${isStoryTarget ? "readonly" : ""} />
-        <button id="btn-browser-run-one" type="button" class="btn btn-primary btn-small" ${liveJob ? "disabled" : ""}>${liveJob ? "● Streamt live…" : isStoryTarget ? `▶ Story in ${escapeHtml(activeBrowserName)}` : `▶ In ${escapeHtml(activeBrowserName)} testen`}</button>
+        <button id="btn-browser-run-one" type="button" class="btn btn-primary btn-small" ${liveJob ? "disabled" : ""}>${liveJob ? "● Streaming live…" : isStoryTarget ? `▶ Story in ${escapeHtml(activeBrowserName)}` : `▶ Test in ${escapeHtml(activeBrowserName)}`}</button>
       </div>
       ${
         isStoryTarget
-          ? `<div class="ro-muted" style="font-family:var(--font-mono);font-size:11px;">Schritte: ${(target.story.steps || []).map((st, idx) => `${idx + 1}. ${escapeHtml(formatStoryStepLabel(st))}`).join(" → ")}${(target.story.cleanup || []).length > 0 ? `<br/>Auto-Cleanup (finally): ${(target.story.cleanup || []).map((cl, idx) => `${idx + 1}. ${escapeHtml(formatCleanupStepLabel(cl))}`).join(" → ")}` : ""}</div>`
+          ? `<div class="ro-muted" style="font-family:var(--font-mono);font-size:11px;">Steps: ${(target.story.steps || []).map((st, idx) => `${idx + 1}. ${escapeHtml(formatStoryStepLabel(st))}`).join(" → ")}${(target.story.cleanup || []).length > 0 ? `<br/>Auto-Cleanup (finally): ${(target.story.cleanup || []).map((cl, idx) => `${idx + 1}. ${escapeHtml(formatCleanupStepLabel(cl))}`).join(" → ")}` : ""}</div>`
           : ""
       }
       <div class="runner-auth-strip">
-        <span class="runner-auth-label">Auth-Plugin</span>
+        <span class="runner-auth-label">Auth Plugin</span>
         <span class="micro-tag verified">${escapeHtml(authPluginId)}</span>
         <span class="runner-auth-label">Browser</span>
         <span class="micro-tag">${draft.headed ? `Headed ${escapeHtml(activeBrowserName)}` : `Headless ${escapeHtml(activeBrowserName)}`}</span>
-        <button type="button" class="link-btn" id="btn-br-manage-auth" style="margin-left:auto;">Auth &amp; Accounts verwalten →</button>
+        <button type="button" class="link-btn" id="btn-br-manage-auth" style="margin-left:auto;">Manage Auth &amp; Accounts →</button>
       </div>
       <div id="browser-run-output">${resultHtml}</div>
     </section>
@@ -2609,7 +2609,7 @@ function renderBrowserView() {
   const btnRun = document.getElementById("btn-browser-run-one");
   btnRun?.addEventListener("click", async () => {
     btnRun.disabled = true;
-    btnRun.textContent = `● Starte ${activeBrowserName}…`;
+    btnRun.textContent = `● Launching ${activeBrowserName}…`;
     try {
       const res = await fetch("/api/browser/run/start", {
         method: "POST",
@@ -2660,8 +2660,8 @@ function renderWatchButton() {
   const files = watchStatus?.watched_files || 0;
   const triggers = watchStatus?.trigger_count || 0;
   btnWatchToggle.title = enabled
-    ? `Watch-Mode aktiv (${watchStatus?.runtime_name || "Runtime"} · ${files} Dateien überwacht · ${triggers} Trigger) — Klicken zum Pausieren`
-    : `Runtime-abhängigen Watch-Mode aktivieren (${watchStatus?.runtime_name || engineState?.spec?.runtime?.name || "Auto"})`;
+    ? `Watch mode active (${watchStatus?.runtime_name || "Runtime"} · ${files} files watched · ${triggers} triggers) — Click to pause`
+    : `Enable runtime-aware watch mode (${watchStatus?.runtime_name || engineState?.spec?.runtime?.name || "Auto"})`;
 }
 
 function stopWatchPolling() {
@@ -2696,11 +2696,11 @@ async function fetchWatchStatus(fromPoll = false) {
         const engLbl =
           latest.engine_filter === "http-api"
             ? "HTTP / API"
-            : latest.engine_filter === "ve-core"
+            : latest.engine_filter === "auon-core"
               ? "Auon Core"
-              : "Alle Engines";
+              : "All Engines";
         showStageBanner(
-          `<span><strong>● Watch (${escapeHtml(data.runtime_name || "Runtime")}):</strong> <code>${escapeHtml(latest.file)}</code> geändert → <strong>${escapeHtml(engLbl)}</strong> wird automatisch neu geprüft (${escapeHtml(latest.rule)}).</span>`
+          `<span><strong>● Watch (${escapeHtml(data.runtime_name || "Runtime")}):</strong> <code>${escapeHtml(latest.file)}</code> changed → automatically re-verifying <strong>${escapeHtml(engLbl)}</strong> (${escapeHtml(latest.rule)}).</span>`
         );
       }
       if (!verificationRunning) {
@@ -2736,11 +2736,11 @@ async function toggleWatchMode(explicitEnabled = null) {
     if (data.enabled) {
       scheduleWatchPoll();
       showStageBanner(
-        `<span><strong>● Watch-Mode aktiv (${escapeHtml(data.runtime_name || "Runtime")}):</strong> Überwacht <strong>${data.watched_files || 0}</strong> Dateien in <code>${escapeHtml((data.watch_paths || []).join(", "))}</code>.</span>`
+        `<span><strong>● Watch mode active (${escapeHtml(data.runtime_name || "Runtime")}):</strong> Watching <strong>${data.watched_files || 0}</strong> files in <code>${escapeHtml((data.watch_paths || []).join(", "))}</code>.</span>`
       );
     } else {
       stopWatchPolling();
-      showStageBanner(`<span><strong>○ Watch-Mode pausiert.</strong> Automatische Re-Verifikation bei Dateiänderungen ist aus.</span>`);
+      showStageBanner(`<span><strong>○ Watch mode paused.</strong> Automatic re-verification on file changes is off.</span>`);
     }
     if (settingsViewOpen && activeSettingsTab === "runtime") {
       renderSettingsConfigPanels();
@@ -2753,7 +2753,7 @@ async function toggleWatchMode(explicitEnabled = null) {
 function formatWatchTime(ms) {
   if (!ms) return "—";
   try {
-    return new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return new Date(ms).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   } catch {
     return "—";
   }
@@ -2791,8 +2791,8 @@ function isWarningCheckItem(c) {
   return Boolean(
     c.warning ||
       lbl.startsWith("⚠") ||
-      lbl.startsWith("Runtime-Warnung") ||
-      lbl.startsWith("Keine Test-Entität")
+      lbl.startsWith("Runtime warning") ||
+      lbl.startsWith("No test entity")
   );
 }
 
@@ -2870,12 +2870,13 @@ function exitHistoricalRunView() {
 function formatHistoryDateTime(ms) {
   if (!ms) return "—";
   try {
-    return new Date(ms).toLocaleString("de-DE", {
-      day: "2-digit",
+    return new Date(ms).toLocaleString("en-US", {
       month: "2-digit",
+      day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
+      hour12: false,
     });
   } catch {
     return "—";
@@ -2891,7 +2892,7 @@ function updatePluginBadges() {
   const brEng = getBrowserEngineConfig();
   if (elExplorerBrowserModePill) {
     const modeLbl = brEng?.mode === "headed" ? "Headed" : "Headless";
-    const scopeLbl = brEng?.scope === "smoke" ? "Smoke (10)" : "Alle Pages";
+    const scopeLbl = brEng?.scope === "smoke" ? "Smoke (10)" : "All Pages";
     elExplorerBrowserModePill.textContent = `${modeLbl} · ${scopeLbl}`;
   }
   const allEngines = projectConfig?.plugins?.engines || engineState?.config?.plugins?.engines || [];
@@ -2975,46 +2976,46 @@ function renderSettingsConfigPanels() {
       <div class="settings-section-head">
         <div>
           <h3>Runtime &amp; Framework</h3>
-          <p class="settings-section-sub">Erkennt automatisch die Projekt-Runtime und lädt modulare Analyse- &amp; Sandbox-Module für dieses Framework.</p>
+          <p class="settings-section-sub">Automatically detects the project runtime and loads modular analysis &amp; sandbox modules for this framework.</p>
         </div>
         ${
           detectedRuntime
             ? `<span class="pill pill-pass">${escapeHtml(detectedRuntime.name)}${detectedRuntime.version ? ` · v${escapeHtml(detectedRuntime.version)}` : ""}</span>`
-            : `<span class="pill pill-neutral">Wird erkannt…</span>`
+            : `<span class="pill pill-neutral">Detecting…</span>`
         }
       </div>
       ${pluginsSaveMsg ? `<div class="drift-alert-box clean">${escapeHtml(pluginsSaveMsg)}</div>` : ""}
 
       <div class="api-card">
         <div class="api-card-head">
-          <span class="api-card-title">Erkannte Runtime &amp; Adapter</span>
+          <span class="api-card-title">Detected Runtime &amp; Adapter</span>
           <span class="micro-tag">Modular · auon.config.json</span>
         </div>
         <div class="plugin-field-row">
           <div class="plugin-field">
-            <label>Runtime-Adapter</label>
+            <label>Runtime Adapter</label>
             <select id="cfg-runtime-adapter" class="api-tester-select">
-              <option value="auto" ${(!runtimeCfg.adapter || runtimeCfg.adapter === "auto") ? "selected" : ""}>Automatisch erkennen (empfohlen)</option>
+              <option value="auto" ${(!runtimeCfg.adapter || runtimeCfg.adapter === "auto") ? "selected" : ""}>Auto-detect (recommended)</option>
               <option value="nextjs-app-router" ${runtimeCfg.adapter === "nextjs-app-router" ? "selected" : ""}>Next.js (App Router)</option>
               <option value="python-fastapi-django" ${runtimeCfg.adapter === "python-fastapi-django" ? "selected" : ""}>Python (FastAPI / Django)</option>
               <option value="php-laravel" ${runtimeCfg.adapter === "php-laravel" ? "selected" : ""}>PHP (Laravel)</option>
-              <option value="generic-ts" ${runtimeCfg.adapter === "generic-ts" ? "selected" : ""}>TypeScript / React (Generisch)</option>
+              <option value="generic-ts" ${runtimeCfg.adapter === "generic-ts" ? "selected" : ""}>TypeScript / React (Generic)</option>
             </select>
           </div>
           <div class="plugin-field" style="grid-column: span 2;">
-            <label>Erkannte Projekt-Signale</label>
-            <div class="runtime-signals-row">${signalsHtml || `<span class="mono-muted">Keine Signale</span>`}</div>
+            <label>Detected Project Signals</label>
+            <div class="runtime-signals-row">${signalsHtml || `<span class="mono-muted">No signals</span>`}</div>
           </div>
         </div>
       </div>
 
       <div class="api-card">
         <div class="api-card-head">
-          <span class="api-card-title">Geladene Runtime-Module (${rtModules.length})</span>
-          <span class="mono-muted">Änderungen werden beim Speichern sofort neu analysiert</span>
+          <span class="api-card-title">Loaded Runtime Modules (${rtModules.length})</span>
+          <span class="mono-muted">Changes are re-analyzed immediately on save</span>
         </div>
         <div class="runtime-module-list">
-          ${modulesHtml || `<div class="empty-hint">Keine Runtime-Module für diesen Adapter.</div>`}
+          ${modulesHtml || `<div class="empty-hint">No runtime modules for this adapter.</div>`}
         </div>
       </div>
 
@@ -3042,13 +3043,13 @@ function renderSettingsConfigPanels() {
                   </label>
                   <span class="mono-muted">${escapeHtml(r.reason)}</span>
                   <div class="watch-tags-wrap" style="margin-top:4px;">
-                    <span class="micro-tag">Quelle: ${escapeHtml(r.source || "any")}</span>
+                    <span class="micro-tag">Source: ${escapeHtml(r.source || "any")}</span>
                     ${patsHtml}
                     ${r.reference ? `<span class="micro-tag verified">${escapeHtml(r.reference)}</span>` : ""}
                   </div>
                 </div>
                 <div class="runtime-module-meta">
-                  <span class="micro-tag ${isOn ? "verified" : ""}">${isOn ? "Als ⚠ WARN aktiv" : "Als Fehler (aus)"}</span>
+                  <span class="micro-tag ${isOn ? "verified" : ""}">${isOn ? "Active as ⚠ WARN" : "As Error (off)"}</span>
                   <span class="micro-tag">${escapeHtml(r.id)}</span>
                 </div>
               </div>
@@ -3059,11 +3060,11 @@ function renderSettingsConfigPanels() {
         return `
           <div class="api-card">
             <div class="api-card-head">
-              <span class="api-card-title">Runtime-Warnregeln (${warnRules.length})</span>
-              <span class="mono-muted">Nur für „${escapeHtml(detectedRuntime?.name || "diese Runtime")}“ registriert · andere Runtimes werten diese weiter als Fehler</span>
+              <span class="api-card-title">Runtime Warning Rules (${warnRules.length})</span>
+              <span class="mono-muted">Registered only for "${escapeHtml(detectedRuntime?.name || "this runtime")}" · other runtimes continue treating these as errors</span>
             </div>
             <div class="runtime-module-list">
-              ${rulesHtml || `<div class="empty-hint">Diese Runtime registriert keine speziellen Framework-Warnregeln — alle Browser-Fehler bleiben harte Fehler.</div>`}
+              ${rulesHtml || `<div class="empty-hint">This runtime registers no special framework warning rules — all browser errors remain hard failures.</div>`}
             </div>
           </div>
         `;
@@ -3102,33 +3103,33 @@ function renderSettingsConfigPanels() {
               .join("")}</div>`
           : `<div class="empty-hint" style="padding:10px 6px;">${
               w.enabled
-                ? "Watch-Mode aktiv — warte auf Dateiänderungen im Projekt…"
-                : "Watch-Mode ist aktuell pausiert. Aktiviere ihn oben rechts oder hier, um Änderungen automatisch runtime-spezifisch neu zu prüfen."
+                ? "Watch mode active — waiting for file changes in the project…"
+                : "Watch mode is currently paused. Enable it top-right or here to automatically re-verify changes per runtime."
             }</div>`;
 
         return `
           <div class="api-card">
             <div class="api-card-head">
               <div>
-                <span class="api-card-title">Runtime-abhängiger Watch-Mode</span>
-                <span class="mono-muted" style="margin-left:8px;">${w.enabled ? `● Aktiv · ${w.watched_files || 0} Dateien · ${w.trigger_count || 0} Trigger` : "○ Pausiert"}</span>
+                <span class="api-card-title">Runtime-Aware Watch Mode</span>
+                <span class="mono-muted" style="margin-left:8px;">${w.enabled ? `● Active · ${w.watched_files || 0} files · ${w.trigger_count || 0} triggers` : "○ Paused"}</span>
               </div>
               <button type="button" id="btn-settings-watch-toggle" class="btn btn-small ${w.enabled ? "btn-watch active" : "btn-primary"}">
-                ${w.enabled ? "○ Watch pausieren" : "● Watch aktivieren"}
+                ${w.enabled ? "○ Pause Watch" : "● Enable Watch"}
               </button>
             </div>
-            <p class="plugin-card-desc">${escapeHtml(w.strategy_description || "Überwacht Projektdateien entsprechend der erkannten Runtime und startet nur betroffene Engines neu.")}</p>
+            <p class="plugin-card-desc">${escapeHtml(w.strategy_description || "Watches project files according to the detected runtime and re-runs only affected engines.")}</p>
             <div class="watch-meta-grid">
               <div class="watch-meta-box">
-                <span class="watch-meta-label">Überwachte Pfade</span>
+                <span class="watch-meta-label">Watched Paths</span>
                 <div class="watch-tags-wrap">${(w.watch_paths || []).map((p) => `<span class="micro-tag verified">${escapeHtml(p)}</span>`).join("") || `<span class="mono-muted">—</span>`}</div>
               </div>
               <div class="watch-meta-box">
-                <span class="watch-meta-label">Ignoriert (Runtime)</span>
+                <span class="watch-meta-label">Ignored (Runtime)</span>
                 <div class="watch-tags-wrap">${(w.ignore_patterns || []).map((p) => `<span class="micro-tag">${escapeHtml(p)}</span>`).join("") || `<span class="mono-muted">—</span>`}</div>
               </div>
               <div class="watch-meta-box">
-                <span class="watch-meta-label">Dateiendungen</span>
+                <span class="watch-meta-label">File Extensions</span>
                 <div class="watch-tags-wrap">${(w.extensions || []).map((p) => `<span class="micro-tag">${escapeHtml(p)}</span>`).join("") || `<span class="mono-muted">—</span>`}</div>
               </div>
             </div>
@@ -3169,13 +3170,13 @@ function renderSettingsConfigPanels() {
   };
   const accounts = projectConfig.accounts || [];
   const authPlugins = liveAuthStatus?.auth_plugins || [
-    { id: "better-auth", name: "Better Auth", description: "E-Mail/Passwort-Login mit Session-Cookies" },
-    { id: "bearer-token", name: "Bearer Token / API-Key", description: "Authorization: Bearer <token>" },
-    { id: "custom-cookie", name: "Custom Cookie / Header", description: "Generisches Cookie-Auth-Plugin" },
+    { id: "better-auth", name: "Better Auth", description: "Email/password login with session cookies" },
+    { id: "bearer-token", name: "Bearer Token / API Key", description: "Authorization: Bearer <token>" },
+    { id: "custom-cookie", name: "Custom Cookie / Header", description: "Generic cookie auth plugin" },
   ];
   const envStatusById = new Map((liveAuthStatus?.accounts || []).map((a) => [a.id, a]));
 
-  // ---- TAB 1: Engines, Browser-Matrix & Storage/KI-Logs ----
+  // ---- TAB 1: Engines, Browser Matrix & Storage/AI Logs ----
   if (elSettingsEnginesBody) {
     if (!projectConfig.storage) {
       projectConfig.storage = { dir: ".auon", auto_gitignore: true, logs_enabled: true, logs_dir: null };
@@ -3197,23 +3198,23 @@ function renderSettingsConfigPanels() {
         const dotCls = isApi ? "api" : isBrowser ? "browser" : "core";
         const runEngineTarget = isApi ? "http-api" : isBrowser ? "browser" : "auon-core";
         const runLabel = isApi
-          ? "▶ Nur HTTP / API prüfen"
+          ? "▶ Verify HTTP / API only"
           : isBrowser
-            ? "▶ Nur Browser-Suite prüfen"
-            : "▶ Nur Auon Core prüfen";
+            ? "▶ Verify Browser Suite only"
+            : "▶ Verify Auon Core only";
         const selectedBrowsers = Array.isArray(eng.browsers) && eng.browsers.length > 0 ? eng.browsers : ["chromium"];
         const browserMatrixHtml = isBrowser
           ? `<div class="plugin-field" style="margin-top:4px;">
-              <label>Aktive Browser-Adapter (Multi-Browser-Matrix)</label>
+              <label>Active Browser Adapters (Multi-Browser Matrix)</label>
               <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">
                 ${browserAdaptersList
                   .map((b) => {
                     const checked = selectedBrowsers.includes(b.id);
                     return `
-                      <label class="compact-check inline" title="${escapeHtml(b.available ? `${b.name} (${b.engine}) bereit` : `Installieren: ${b.install_hint}`)}">
+                      <label class="compact-check inline" title="${escapeHtml(b.available ? `${b.name} (${b.engine}) ready` : `Install: ${b.install_hint}`)}">
                         <input type="checkbox" data-eng-browser-idx="${idx}" data-eng-browser-id="${escapeHtml(b.id)}" ${checked ? "checked" : ""} />
                         <span>${escapeHtml(b.name)}</span>
-                        <span class="micro-tag ${b.available ? "verified" : ""}">${b.available ? "✓ bereit" : "○ fehlt"}</span>
+                        <span class="micro-tag ${b.available ? "verified" : ""}">${b.available ? "✓ ready" : "○ missing"}</span>
                       </label>
                     `;
                   })
@@ -3230,7 +3231,7 @@ function renderSettingsConfigPanels() {
               </div>
               <label class="compact-check inline">
                 <input type="checkbox" data-eng-toggle="${idx}" ${eng.enabled ? "checked" : ""} />
-                <span>${eng.enabled ? "Aktiv" : "Deaktiviert"}</span>
+                <span>${eng.enabled ? "Active" : "Disabled"}</span>
               </label>
             </div>
             <p class="plugin-card-desc">${escapeHtml(eng.description || "")}</p>
@@ -3238,44 +3239,44 @@ function renderSettingsConfigPanels() {
               isApi
                 ? `<div class="plugin-field-row">
                     <div class="plugin-field">
-                      <label>Transport-Modus</label>
+                      <label>Transport Mode</label>
                       <select class="api-tester-select" data-eng-mode="${idx}">
-                        <option value="in_process" ${eng.mode !== "live_http" ? "selected" : ""}>In-Process (route.ts ohne Server/DB)</option>
-                        <option value="live_http" ${eng.mode === "live_http" ? "selected" : ""}>Live HTTP (echte curl/fetch Requests)</option>
+                        <option value="in_process" ${eng.mode !== "live_http" ? "selected" : ""}>In-Process (route.ts without server/DB)</option>
+                        <option value="live_http" ${eng.mode === "live_http" ? "selected" : ""}>Live HTTP (real curl/fetch requests)</option>
                       </select>
                     </div>
                     <div class="plugin-field">
-                      <label>Backend Base-URL</label>
+                      <label>Backend Base URL</label>
                       <input class="api-tester-input" type="text" data-eng-baseurl="${idx}" value="${escapeHtml(eng.base_url || "http://localhost:3000")}" />
                     </div>
                   </div>`
                 : isBrowser
                   ? `<div class="plugin-field-row">
                       <div class="plugin-field">
-                        <label>Browser-Modus</label>
+                        <label>Browser Mode</label>
                         <select class="api-tester-select" data-eng-mode="${idx}">
-                          <option value="headless" ${eng.mode !== "headed" ? "selected" : ""}>Headless (schnell)</option>
-                          <option value="headed" ${eng.mode === "headed" ? "selected" : ""}>Sichtbar (Headed)</option>
+                          <option value="headless" ${eng.mode !== "headed" ? "selected" : ""}>Headless (fast)</option>
+                          <option value="headed" ${eng.mode === "headed" ? "selected" : ""}>Visible (Headed)</option>
                         </select>
                       </div>
                       <div class="plugin-field">
-                        <label>App Base-URL</label>
+                        <label>App Base URL</label>
                         <input class="api-tester-input" type="text" data-eng-baseurl="${idx}" value="${escapeHtml(eng.base_url || "http://localhost:3000")}" />
                       </div>
                     </div>
                     <div class="plugin-field-row">
                       <div class="plugin-field">
-                        <label>Test-Umfang (Scope)</label>
+                        <label>Test Scope</label>
                         <select class="api-tester-select" data-eng-scope="${idx}">
-                          <option value="all_pages" ${eng.scope !== "smoke" ? "selected" : ""}>Alle Pages (vollständig)</option>
-                          <option value="smoke" ${eng.scope === "smoke" ? "selected" : ""}>Kern-Routen (10 Smoke-Tests)</option>
+                          <option value="all_pages" ${eng.scope !== "smoke" ? "selected" : ""}>All Pages (complete)</option>
+                          <option value="smoke" ${eng.scope === "smoke" ? "selected" : ""}>Core Routes (10 smoke tests)</option>
                         </select>
                       </div>
                       <div class="plugin-field">
-                        <label>Parallele Tabs</label>
+                        <label>Parallel Tabs</label>
                         <select class="api-tester-select" data-eng-concurrency="${idx}">
                           ${[1, 2, 3, 4, 6]
-                            .map((n) => `<option value="${n}" ${(Number(eng.concurrency || 4) === n) ? "selected" : ""}>${n} ${n === 1 ? "Tab" : "Tabs"}${n === 4 ? " (Standard)" : ""}</option>`)
+                            .map((n) => `<option value="${n}" ${(Number(eng.concurrency || 4) === n) ? "selected" : ""}>${n} ${n === 1 ? "Tab" : "Tabs"}${n === 4 ? " (Default)" : ""}</option>`)
                             .join("")}
                         </select>
                       </div>
@@ -3283,9 +3284,9 @@ function renderSettingsConfigPanels() {
                     ${browserMatrixHtml}
                     <label class="compact-check inline" style="margin-top:4px;">
                       <input type="checkbox" data-eng-stories="${idx}" ${eng.include_stories !== false ? "checked" : ""} />
-                      <span>E2E-User-Stories (@story + @cleanup) mitausführen</span>
+                      <span>Include E2E User Stories (@story + @cleanup)</span>
                     </label>`
-                  : `<div class="mono-muted">Führt OXC Static UI, Model-Checker, @case Logik &amp; @ui.action Verträge deterministisch aus.</div>`
+                  : `<div class="mono-muted">Deterministically runs OXC Static UI, Model Checker, @case logic &amp; @ui.action contracts.</div>`
             }
             <div style="display:flex;justify-content:flex-end;margin-top:auto;padding-top:4px;">
               <button type="button" class="btn btn-small" data-run-engine="${escapeHtml(runEngineTarget)}">${runLabel}</button>
@@ -3296,14 +3297,14 @@ function renderSettingsConfigPanels() {
       .join("");
 
     const logsStatusNote = latestAgentLogs?.failures_md_path
-      ? `<span class="micro-tag verified">Aktiver Log-Pfad: ${escapeHtml(latestAgentLogs.logs_dir || ".auon/logs")}</span>`
-      : `<span class="micro-tag">Standard: ${escapeHtml(`${storageCfg.dir || ".auon"}/logs`)}</span>`;
+      ? `<span class="micro-tag verified">Active log path: ${escapeHtml(latestAgentLogs.logs_dir || ".auon/logs")}</span>`
+      : `<span class="micro-tag">Default: ${escapeHtml(`${storageCfg.dir || ".auon"}/logs`)}</span>`;
 
     elSettingsEnginesBody.innerHTML = `
       <div class="settings-section-head">
         <div>
-          <h3>Engine-Plugins &amp; Browser-Matrix</h3>
-          <p class="settings-section-sub">Alle Run-Tools (<code>Auon Core</code>, <code>HTTP/API</code>, <code>Playwright Multi-Browser</code>) sind modular über <code>EngineRegistry</code> angebunden.</p>
+          <h3>Engine Plugins &amp; Browser Matrix</h3>
+          <p class="settings-section-sub">All run tools (<code>Auon Core</code>, <code>HTTP/API</code>, <code>Playwright Multi-Browser</code>) are modularly connected via <code>EngineRegistry</code>.</p>
         </div>
         <span class="micro-tag">auon.config.json</span>
       </div>
@@ -3312,28 +3313,28 @@ function renderSettingsConfigPanels() {
 
       <div class="api-card" style="margin-top:14px;">
         <div class="api-card-head">
-          <span class="api-card-title">Speicher &amp; KI-Logs (<code>storage</code>)</span>
+          <span class="api-card-title">Storage &amp; AI Logs (<code>storage</code>)</span>
           ${logsStatusNote}
         </div>
-        <p class="plugin-card-desc">Schreibt nach jedem Lauf kompakte, maschinenlesbare Dateien (<code>failures.md</code>, <code>last-run.json</code>, <code>events.jsonl</code>) für KI-Agents — standardmäßig im git-ignorierten <code>.auon/</code>-Ordner, frei umstellbar.</p>
+        <p class="plugin-card-desc">After each run, writes compact machine-readable files (<code>failures.md</code>, <code>last-run.json</code>, <code>events.jsonl</code>) for AI agents — in the git-ignored <code>.auon/</code> folder by default, fully configurable.</p>
         <div class="plugin-field-row">
           <div class="plugin-field">
-            <label>Basis-Verzeichnis (SQLite + Logs)</label>
+            <label>Base Directory (SQLite + Logs)</label>
             <input id="cfg-storage-dir" class="api-tester-input" type="text" value="${escapeHtml(storageCfg.dir || ".auon")}" placeholder=".auon" />
           </div>
           <div class="plugin-field">
-            <label>Eigener Log-Pfad (optional, leer = &lt;dir&gt;/logs)</label>
-            <input id="cfg-storage-logs-dir" class="api-tester-input" type="text" value="${escapeHtml(storageCfg.logs_dir || "")}" placeholder="z. B. .auon/logs oder tmp/auon-logs" />
+            <label>Custom Log Path (optional, empty = &lt;dir&gt;/logs)</label>
+            <input id="cfg-storage-logs-dir" class="api-tester-input" type="text" value="${escapeHtml(storageCfg.logs_dir || "")}" placeholder="e.g. .auon/logs or tmp/auon-logs" />
           </div>
         </div>
         <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;">
           <label class="compact-check inline">
             <input id="cfg-storage-logs-enabled" type="checkbox" ${storageCfg.logs_enabled !== false ? "checked" : ""} />
-            <span>KI-Logs automatisch schreiben (<code>failures.md</code> &amp; <code>last-run.json</code>)</span>
+            <span>Automatically write AI logs (<code>failures.md</code> &amp; <code>last-run.json</code>)</span>
           </label>
           <label class="compact-check inline">
             <input id="cfg-storage-gitignore" type="checkbox" ${storageCfg.auto_gitignore !== false ? "checked" : ""} />
-            <span>Automatisch <code>.gitignore</code> (<code>*</code>) im Basis-Verzeichnis anlegen</span>
+            <span>Automatically create <code>.gitignore</code> (<code>*</code>) in base directory</span>
           </label>
         </div>
       </div>
@@ -3418,23 +3419,23 @@ function renderSettingsConfigPanels() {
         const missingEnvs = st?.missing_envs || [];
         const cardCls = st?.logged_in ? "logged-in" : !isGuest && !st?.env_ready ? "missing-env" : "";
         const envPill = isGuest
-          ? `<span class="micro-tag">Kein Login nötig</span>`
+          ? `<span class="micro-tag">No login needed</span>`
           : st?.env_ready
-            ? `<span class="micro-tag verified">✓ .env bereit</span>`
-            : `<span class="micro-tag http-post">⚠ fehlt in .env${missingEnvs.length ? `: ${escapeHtml(missingEnvs.join(", "))}` : ""}</span>`;
+            ? `<span class="micro-tag verified">✓ .env ready</span>`
+            : `<span class="micro-tag http-post">⚠ missing in .env${missingEnvs.length ? `: ${escapeHtml(missingEnvs.join(", "))}` : ""}</span>`;
         const sessPill = st?.logged_in
-          ? `<span class="micro-tag verified">✓ Live-Session: ${escapeHtml(st.session_email || acc.id)} (${escapeHtml(st.session_app_role || acc.role)})</span>`
+          ? `<span class="micro-tag verified">✓ Live Session: ${escapeHtml(st.session_email || acc.id)} (${escapeHtml(st.session_app_role || acc.role)})</span>`
           : "";
         const loginFormHtml =
           liveLoginAccountOpen === acc.id
             ? `<div class="api-live-login-form">
                 ${
                   authCfg.plugin === "better-auth"
-                    ? `<input class="api-tester-input" data-manual-email="${idx}" type="email" placeholder="E-Mail-Adresse" />
-                       <input class="api-tester-input" data-manual-pass="${idx}" type="password" placeholder="Passwort" />`
-                    : `<input class="api-tester-input" data-manual-token="${idx}" type="password" placeholder="Bearer Token oder Cookie-String" />`
+                    ? `<input class="api-tester-input" data-manual-email="${idx}" type="email" placeholder="Email address" />
+                       <input class="api-tester-input" data-manual-pass="${idx}" type="password" placeholder="Password" />`
+                    : `<input class="api-tester-input" data-manual-token="${idx}" type="password" placeholder="Bearer token or cookie string" />`
                 }
-                <button type="button" class="btn btn-primary btn-small" data-manual-submit="${idx}">Jetzt einloggen</button>
+                <button type="button" class="btn btn-primary btn-small" data-manual-submit="${idx}">Sign in now</button>
               </div>`
             : "";
 
@@ -3468,7 +3469,7 @@ function renderSettingsConfigPanels() {
                 }
                 ${
                   !isGuest
-                    ? `<button type="button" class="btn btn-small btn-ghost" data-acc-remove="${idx}" title="Account entfernen">✕</button>`
+                    ? `<button type="button" class="btn btn-small btn-ghost" data-acc-remove="${idx}" title="Remove account">✕</button>`
                     : ""
                 }
               </div>
@@ -3477,37 +3478,37 @@ function renderSettingsConfigPanels() {
               !isGuest
                 ? `<div class="plugin-field-row">
                     <div class="plugin-field">
-                      <label>Anzeigename</label>
+                      <label>Display Name</label>
                       <input class="api-tester-input" type="text" data-acc-label="${idx}" value="${escapeHtml(acc.label || "")}" />
                     </div>
                     <div class="plugin-field" style="flex:0 1 110px;">
-                      <label>Rolle</label>
+                      <label>Role</label>
                       <input class="api-tester-input" type="text" data-acc-role="${idx}" value="${escapeHtml(acc.role || "user")}" />
                     </div>
                     <div class="plugin-field" style="flex:0 1 155px;">
-                      <label>Credential-Quelle</label>
+                      <label>Credential Source</label>
                       <select class="api-tester-select" data-acc-auth="${idx}">
-                        <option value="env" ${acc.auth === "env" ? "selected" : ""}>E-Mail + Passwort</option>
+                        <option value="env" ${acc.auth === "env" ? "selected" : ""}>Email + Password</option>
                         <option value="token_env" ${acc.auth === "token_env" ? "selected" : ""}>Token / Cookie</option>
                       </select>
                     </div>
                     ${
                       acc.auth === "token_env"
                         ? `<div class="plugin-field">
-                            <label>Token .env-Key</label>
-                            <input class="api-tester-input" type="text" data-acc-token-env="${idx}" value="${escapeHtml(acc.token_env || "")}" placeholder="VE_API_TOKEN" />
+                            <label>Token .env Key</label>
+                            <input class="api-tester-input" type="text" data-acc-token-env="${idx}" value="${escapeHtml(acc.token_env || "")}" placeholder="AUON_API_TOKEN" />
                           </div>`
                         : `<div class="plugin-field">
-                            <label>E-Mail .env-Key</label>
-                            <input class="api-tester-input" type="text" data-acc-email-env="${idx}" value="${escapeHtml(acc.email_env || "")}" placeholder="VE_USER_EMAIL" />
+                            <label>Email .env Key</label>
+                            <input class="api-tester-input" type="text" data-acc-email-env="${idx}" value="${escapeHtml(acc.email_env || "")}" placeholder="AUON_USER_EMAIL" />
                           </div>
                           <div class="plugin-field">
-                            <label>Passwort .env-Key</label>
-                            <input class="api-tester-input" type="text" data-acc-pass-env="${idx}" value="${escapeHtml(acc.password_env || "")}" placeholder="VE_USER_PASSWORD" />
+                            <label>Password .env Key</label>
+                            <input class="api-tester-input" type="text" data-acc-pass-env="${idx}" value="${escapeHtml(acc.password_env || "")}" placeholder="AUON_USER_PASSWORD" />
                           </div>`
                     }
                   </div>`
-                : `<span class="mono-muted">Anonymer Gast-Account — prüft Auth-Guards (401/403) auf allen geschützten Routen.</span>`
+                : `<span class="mono-muted">Anonymous guest account — verifies auth guards (401/403) on all protected routes.</span>`
             }
             ${loginFormHtml}
           </div>
@@ -3518,8 +3519,8 @@ function renderSettingsConfigPanels() {
     elSettingsAuthBody.innerHTML = `
       <div class="settings-section-head">
         <div>
-          <h3>Auth-Plugin &amp; Test-Accounts</h3>
-          <p class="settings-section-sub">Alle aktivierten Accounts werden automatisch in der HTTP / API Engine geprüft und im Request-Runner angeboten.</p>
+          <h3>Auth Plugin &amp; Test Accounts</h3>
+          <p class="settings-section-sub">All enabled accounts are automatically verified by the HTTP / API engine and offered in the Request Runner.</p>
         </div>
         <span class="micro-tag verified">${escapeHtml(authCfg.plugin)}</span>
       </div>
@@ -3528,26 +3529,26 @@ function renderSettingsConfigPanels() {
 
       <div class="api-card">
         <div class="api-card-head">
-          <span class="api-card-title">Auth-Provider (austauschbares Plugin)</span>
+          <span class="api-card-title">Auth Provider (pluggable)</span>
         </div>
         <div class="plugin-field-row">
           <div class="plugin-field">
-            <label>Aktives Auth-Plugin</label>
+            <label>Active Auth Plugin</label>
             <select id="cfg-auth-plugin" class="api-tester-select">
               ${authPlugins.map((p) => `<option value="${escapeHtml(p.id)}" ${authCfg.plugin === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
-              <option value="none" ${authCfg.plugin === "none" ? "selected" : ""}>Deaktiviert</option>
+              <option value="none" ${authCfg.plugin === "none" ? "selected" : ""}>Disabled</option>
             </select>
           </div>
           <div class="plugin-field">
-            <label>Auth Base-URL</label>
+            <label>Auth Base URL</label>
             <input id="cfg-auth-baseurl" class="api-tester-input" type="text" value="${escapeHtml(authCfg.base_url || "http://localhost:3000")}" />
           </div>
           <div class="plugin-field">
-            <label>Sign-In Pfad</label>
+            <label>Sign-In Path</label>
             <input id="cfg-auth-signin" class="api-tester-input" type="text" value="${escapeHtml(authCfg.sign_in_path || "/api/auth/sign-in/email")}" />
           </div>
           <div class="plugin-field">
-            <label>Session-Check Pfad</label>
+            <label>Session Check Path</label>
             <input id="cfg-auth-session" class="api-tester-input" type="text" value="${escapeHtml(authCfg.session_path || "/api/auth/get-session")}" />
           </div>
         </div>
@@ -3555,8 +3556,8 @@ function renderSettingsConfigPanels() {
 
       <div class="api-card">
         <div class="api-card-head">
-          <span class="api-card-title">Konfigurierte Test-Accounts (${accounts.length})</span>
-          <button id="btn-add-account" type="button" class="btn btn-small">+ Account hinzufügen</button>
+          <span class="api-card-title">Configured Test Accounts (${accounts.length})</span>
+          <button id="btn-add-account" type="button" class="btn btn-small">+ Add Account</button>
         </div>
         ${accountsHtml}
       </div>
@@ -3612,7 +3613,7 @@ function renderSettingsConfigPanels() {
       el.addEventListener("click", async () => {
         const accountId = el.dataset.accEnvLogin;
         el.disabled = true;
-        el.textContent = "Logge ein…";
+        el.textContent = "Signing in…";
         liveLoginMessage = "";
         try {
           const res = await fetch("/api/live-auth/login", {
@@ -3623,8 +3624,8 @@ function renderSettingsConfigPanels() {
           const data = await res.json();
           if (data.live_auth) liveAuthStatus = data.live_auth;
           liveLoginMessage = data.ok
-            ? `✓ Account „${accountId}“ echt eingeloggt als ${data.user?.email || accountId}`
-            : `✗ ${data.error || "Login fehlgeschlagen"}`;
+            ? `✓ Account "${accountId}" signed in as ${data.user?.email || accountId}`
+            : `✗ ${data.error || "Login failed"}`;
         } catch (err) {
           liveLoginMessage = `✗ ${err?.message || String(err)}`;
         }
@@ -3648,7 +3649,7 @@ function renderSettingsConfigPanels() {
         const password = elSettingsAuthBody.querySelector(`[data-manual-pass="${idx}"]`)?.value || "";
         const token = elSettingsAuthBody.querySelector(`[data-manual-token="${idx}"]`)?.value || "";
         el.disabled = true;
-        el.textContent = "Melde an…";
+        el.textContent = "Signing in…";
         try {
           const res = await fetch("/api/live-auth/login", {
             method: "POST",
@@ -3666,9 +3667,9 @@ function renderSettingsConfigPanels() {
           if (data.live_auth) liveAuthStatus = data.live_auth;
           if (data.ok) {
             liveLoginAccountOpen = null;
-            liveLoginMessage = `✓ Account „${acc.label}“ echt eingeloggt (${data.user?.email || acc.id})`;
+            liveLoginMessage = `✓ Account "${acc.label}" signed in (${data.user?.email || acc.id})`;
           } else {
-            liveLoginMessage = `✗ ${data.error || "Login fehlgeschlagen"}`;
+            liveLoginMessage = `✗ ${data.error || "Login failed"}`;
           }
         } catch (err) {
           liveLoginMessage = `✗ ${err?.message || String(err)}`;
@@ -3686,7 +3687,7 @@ function renderSettingsConfigPanels() {
           body: JSON.stringify({ account_id: accountId }),
         });
         if (res.ok) liveAuthStatus = await res.json();
-        liveLoginMessage = `Live-Session für „${accountId}“ beendet.`;
+        liveLoginMessage = `Live session ended for "${accountId}".`;
         updatePluginBadges();
         renderSettingsConfigPanels();
       });
@@ -3696,11 +3697,11 @@ function renderSettingsConfigPanels() {
       const num = accounts.length + 1;
       accounts.push({
         id: `account_${num}`,
-        label: `Neuer Account ${num}`,
+        label: `New Account ${num}`,
         role: "user",
         auth: "env",
-        email_env: `VE_USER_${num}_EMAIL`,
-        password_env: `VE_USER_${num}_PASSWORD`,
+        email_env: `AUON_USER_${num}_EMAIL`,
+        password_env: `AUON_USER_${num}_PASSWORD`,
         token_env: null,
         enabled: true,
       });
@@ -3714,7 +3715,7 @@ async function saveProjectConfig(silent = false) {
   if (!projectConfig) return;
   if (btnPluginsSave) {
     btnPluginsSave.disabled = true;
-    btnPluginsSave.textContent = "Speichere…";
+    btnPluginsSave.textContent = "Saving…";
   }
   try {
     const res = await fetch("/api/config", {
@@ -3733,7 +3734,7 @@ async function saveProjectConfig(silent = false) {
       if (data.live_auth) liveAuthStatus = data.live_auth;
       const httpEng = getHttpEngineConfig();
       if (httpEng?.base_url) apiLiveBaseUrl = httpEng.base_url;
-      if (!silent) pluginsSaveMsg = "✓ auon.config.json gespeichert, Runtime-Module & Account-Status aktualisiert.";
+      if (!silent) pluginsSaveMsg = "✓ auon.config.json saved, runtime modules & account status updated.";
       updatePluginBadges();
       fetchWatchStatus(false);
       renderHeaderAndDiagnostics();
@@ -3743,13 +3744,13 @@ async function saveProjectConfig(silent = false) {
       renderBrowserView();
       renderSettingsConfigPanels();
     } else if (!silent) {
-      pluginsSaveMsg = `✗ ${data.error || "Speichern fehlgeschlagen"}`;
+      pluginsSaveMsg = `✗ ${data.error || "Failed to save"}`;
       renderSettingsConfigPanels();
     }
   } finally {
     if (btnPluginsSave) {
       btnPluginsSave.disabled = false;
-      btnPluginsSave.textContent = "💾 auon.config.json speichern";
+      btnPluginsSave.textContent = "💾 Save auon.config.json";
     }
   }
 }
@@ -3793,7 +3794,7 @@ async function selectStoryEntry(story, autoPlay = false) {
       badge: targetBadge,
       route: targetRoute,
     },
-    `Lade Story: ${story.title}`,
+    `Loading story: ${story.title}`,
     story.target_file || targetRoute
   );
 
@@ -3811,23 +3812,23 @@ async function selectStoryEntry(story, autoPlay = false) {
       pendingNav = null;
       hideStageLoader();
       renderExplorer();
-      showStageBanner(`<span><strong>Story-Mount fehlgeschlagen:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}</span>`, true);
+      showStageBanner(`<span><strong>Story mount failed:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}</span>`, true);
       return;
     }
     pendingNav = null;
     engineState = data;
     syncEnvDraftFromEngine();
     sandboxSnapshot = null;
-    showStageLoader(`Rendere ${targetBadge}…`, "Sandbox wird initialisiert…");
+    showStageLoader(`Rendering ${targetBadge}…`, "Initializing sandbox…");
     iframe.src = `/sandbox/frame.html?t=${Date.now()}`;
     renderAll();
-    showStageBanner(`<span><strong>User Story geladen:</strong> ${escapeHtml(story.title)} — klicke rechts auf <strong>▶ Live abspielen</strong> für Schritt-für-Schritt-Ausführung.</span>`);
+    showStageBanner(`<span><strong>User Story loaded:</strong> ${escapeHtml(story.title)} — click <strong>▶ Play</strong> on the right for step-by-step execution.</span>`);
   } catch (err) {
     if (err?.name === "AbortError" || seq !== navSeq) return;
     pendingNav = null;
     hideStageLoader();
     renderExplorer();
-    showStageBanner(`<span><strong>Netzwerkfehler:</strong> ${escapeHtml(err.message || String(err))}</span>`, true);
+    showStageBanner(`<span><strong>Network error:</strong> ${escapeHtml(err.message || String(err))}</span>`, true);
   }
 }
 
@@ -3847,7 +3848,7 @@ async function selectComponentEntry(componentName, filePath = "") {
     activeGlobalView = "workbench";
     statusViewOpen = false;
     settingsViewOpen = false;
-    if (activeEngineTab !== "ve-core") setEngineTab("ve-core", false);
+    if (activeEngineTab !== "auon-core") setEngineTab("auon-core", false);
     syncLayoutChrome();
     if (activeNavAbort) {
       try { activeNavAbort.abort(); } catch {}
@@ -3865,7 +3866,7 @@ async function selectComponentEntry(componentName, filePath = "") {
     return;
   }
 
-  const label = componentName ? `<${componentName} />` : "Verifizierte Komponenten";
+  const label = componentName ? `<${componentName} />` : "Verified Components";
   const { seq, signal } = beginOptimisticNavigation(
     {
       kind: "component",
@@ -3874,8 +3875,8 @@ async function selectComponentEntry(componentName, filePath = "") {
       badge: label,
       route: componentName ? `/__component/${componentName}` : "/",
     },
-    `Lade ${label}…`,
-    filePath || "Deterministische Komponenten-Sandbox"
+    `Loading ${label}…`,
+    filePath || "Deterministic Component Sandbox"
   );
 
   try {
@@ -3893,7 +3894,7 @@ async function selectComponentEntry(componentName, filePath = "") {
       hideStageLoader();
       renderExplorer();
       showStageBanner(
-        `<strong>Mount fehlgeschlagen für &lt;${escapeHtml(componentName)} /&gt;:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}`,
+        `<strong>Mount failed for &lt;${escapeHtml(componentName)} /&gt;:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}`,
         true
       );
       return;
@@ -3901,7 +3902,7 @@ async function selectComponentEntry(componentName, filePath = "") {
     pendingNav = null;
     engineState = data;
     sandboxSnapshot = null;
-    showStageLoader(`Rendere ${label}…`, "Sandbox wird initialisiert…");
+    showStageLoader(`Rendering ${label}…`, "Initializing sandbox…");
     iframe.src = `/sandbox/frame.html?t=${Date.now()}`;
     renderAll();
   } catch (err) {
@@ -3909,7 +3910,7 @@ async function selectComponentEntry(componentName, filePath = "") {
     pendingNav = null;
     hideStageLoader();
     renderExplorer();
-    showStageBanner(`<strong>Netzwerkfehler:</strong> ${escapeHtml(err.message || String(err))}`, true);
+    showStageBanner(`<strong>Network error:</strong> ${escapeHtml(err.message || String(err))}`, true);
   }
 }
 
@@ -4029,7 +4030,7 @@ function renderBranchController() {
       <div class="context-comp-path" title="${escapeHtml(activeApiRoute.file_path)}">${escapeHtml(activeApiRoute.file_path)}</div>
     `;
     elShortcutsBlock.classList.add("hidden");
-    elEffectBranches.innerHTML = `<div class="empty-hint">API-Route aktiv. Prüfe diese Route direkt links im <strong>API-Inspector</strong> oder teste beliebige Requests live mit Guest / User / Admin-Session.</div>`;
+    elEffectBranches.innerHTML = `<div class="empty-hint">API route active. Verify this route on the left in the <strong>API Inspector</strong> or test arbitrary requests live with a Guest / User / Admin session.</div>`;
     elTabCountBranches.textContent = "0";
     return;
   }
@@ -4044,7 +4045,7 @@ function renderBranchController() {
   } else if (activeEntry) {
     const hasContract = Boolean(activeSpec?.actions?.length);
     const badge = hasContract
-      ? `<span class="micro-tag verified">★ Contract aktiv</span>`
+      ? `<span class="micro-tag verified">★ Contract active</span>`
       : `<span class="micro-tag">Auto-Discovery</span>`;
     elActiveCompSummary.innerHTML = `
       <div class="context-card-top">
@@ -4054,7 +4055,7 @@ function renderBranchController() {
       <div class="context-comp-path" title="${escapeHtml(activeEntry.file_path)}">${escapeHtml(activeEntry.file_path)}</div>
     `;
   } else {
-    elActiveCompSummary.innerHTML = `<div class="mono-muted">Route-Modus aktiv</div>`;
+    elActiveCompSummary.innerHTML = `<div class="mono-muted">Route mode active</div>`;
   }
 
   // Filter scenarios to active component (when scoped)
@@ -4071,7 +4072,7 @@ function renderBranchController() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn btn-small";
-    btn.textContent = `Simuliere: ${sc.outcome}`;
+    btn.textContent = `Simulate: ${sc.outcome}`;
     btn.addEventListener("click", () => {
       sendSandbox({ cmd: "reset", route: sc.route });
       setTimeout(() => sendSandbox({ cmd: "fill_and_submit", inputs: sc.inputs }), 50);
@@ -4084,7 +4085,7 @@ function renderBranchController() {
     const btnValid = document.createElement("button");
     btnValid.type = "button";
     btnValid.className = "btn btn-small";
-    btnValid.textContent = "Gültige Eingaben + Submit";
+    btnValid.textContent = "Valid Inputs + Submit";
     btnValid.addEventListener("click", () => {
       sendSandbox({ cmd: "reset", route: validScenario.route });
       setTimeout(() => sendSandbox({ cmd: "fill_and_submit", inputs: validScenario.inputs }), 50);
@@ -4100,7 +4101,7 @@ function renderBranchController() {
 
   elEffectBranches.innerHTML = "";
   if (effects.length === 0) {
-    elEffectBranches.innerHTML = `<div class="empty-hint">Diese Komponente ruft keine erkannten Async-Effekte auf. Du kannst sie direkt links in der Sandbox testen oder Props / <code>.env</code>-Variablen verändern.</div>`;
+    elEffectBranches.innerHTML = `<div class="empty-hint">This component does not call any detected async effects. You can interact with it directly in the sandbox on the left or modify props / <code>.env</code> variables.</div>`;
     return;
   }
 
@@ -4184,7 +4185,7 @@ function renderBranchController() {
         const btnRun = document.createElement("button");
         btnRun.type = "button";
         btnRun.className = "btn btn-small";
-        btnRun.textContent = "Ausführen";
+        btnRun.textContent = "Run";
         btnRun.addEventListener("click", () => {
           sendSandbox({ cmd: "reset", route: targetScenario.route });
           sendSandbox({
@@ -4200,7 +4201,7 @@ function renderBranchController() {
       const btnPick = document.createElement("button");
       btnPick.type = "button";
       btnPick.className = "btn btn-small btn-ghost";
-      btnPick.textContent = isSelected ? "Vorgewählt ✓" : "Vorwählen";
+      btnPick.textContent = isSelected ? "Preselected ✓" : "Preselect";
       btnPick.addEventListener("click", () => {
         setMode("preselect");
         preselectedBranch[eff.function_name] = out.name;
@@ -4223,12 +4224,12 @@ function renderBranchController() {
       throwCard.className = "branch-item";
       throwCard.innerHTML = `<div class="branch-top">
         <span class="branch-name">→ throw Error</span>
-        <span class="branch-expect">Resilience-Check</span>
+        <span class="branch-expect">Resilience Check</span>
       </div>`;
       const btnThrow = document.createElement("button");
       btnThrow.type = "button";
       btnThrow.className = "btn btn-small";
-      btnThrow.textContent = "Exception simulieren";
+      btnThrow.textContent = "Simulate exception";
       btnThrow.addEventListener("click", () => {
         sendSandbox({ cmd: "reset", route: validScenario.route });
         sendSandbox({
@@ -4255,7 +4256,7 @@ function renderPropsEditor() {
   const compEntry = getActiveComponentEntry();
   if (!compEntry) {
     if (elTabCountProps) elTabCountProps.textContent = "0";
-    elPropsEditor.innerHTML = `<div class="mono-muted">Keine isolierte Komponente aktiv.</div>`;
+    elPropsEditor.innerHTML = `<div class="mono-muted">No isolated component active.</div>`;
     return;
   }
   const currentProps = sandboxSnapshot?.componentProps?.[compEntry.name] || compEntry.props || {};
@@ -4263,7 +4264,7 @@ function renderPropsEditor() {
   if (elTabCountProps) elTabCountProps.textContent = String(entries.length);
   elPropsEditor.innerHTML = "";
   if (entries.length === 0) {
-    elPropsEditor.innerHTML = `<div class="mono-muted">Keine primitiven Props für &lt;${escapeHtml(compEntry.name)} /&gt;.</div>`;
+    elPropsEditor.innerHTML = `<div class="mono-muted">No primitive props for &lt;${escapeHtml(compEntry.name)} /&gt;.</div>`;
     return;
   }
   for (const [k, v] of entries) {
@@ -4312,7 +4313,7 @@ function renderEnvEditor() {
         is_feature_flag: k.startsWith("FEATURE_") || k.endsWith("_ENABLED"),
         is_secret: false,
         default_value: null,
-        used_in: ["Benutzerdefiniert"],
+        used_in: ["Custom"],
       });
     }
   }
@@ -4328,7 +4329,7 @@ function renderEnvEditor() {
   const buckets = [
     {
       id: "flags",
-      title: "Feature-Flags",
+      title: "Feature Flags",
       open: true,
       items: filtered.filter((v) => v.is_feature_flag),
     },
@@ -4340,13 +4341,13 @@ function renderEnvEditor() {
     },
     {
       id: "runtime",
-      title: "Weitere Runtime-Variablen",
+      title: "Other Runtime Variables",
       open: query.length > 0,
       items: filtered.filter((v) => !v.is_feature_flag && !v.is_public && !v.is_secret),
     },
     {
       id: "secrets",
-      title: "Secrets (nur Platzhalter, nicht aus .env geladen)",
+      title: "Secrets (placeholders only, never loaded from .env)",
       open: false,
       items: filtered.filter((v) => v.is_secret),
     },
@@ -4408,10 +4409,10 @@ function renderEnvEditor() {
         inp.className = "mono-input";
         inp.value = currentVal;
         inp.placeholder = ev.is_secret
-          ? "Nur Test-Dummy eingeben…"
+          ? "Enter test dummy only…"
           : ev.default_value
-            ? `Standard: ${ev.default_value}`
-            : "(nicht gesetzt)";
+            ? `Default: ${ev.default_value}`
+            : "(not set)";
         inp.addEventListener("input", () => {
           envDraft[ev.name] = inp.value;
           envDirty = true;
@@ -4425,7 +4426,7 @@ function renderEnvEditor() {
         const used = document.createElement("div");
         used.className = "env-used";
         used.title = ev.used_in.join(", ");
-        used.textContent = `Verwendet in: ${ev.used_in.slice(0, 2).join(", ")}${ev.used_in.length > 2 ? ` +${ev.used_in.length - 2}` : ""}`;
+        used.textContent = `Used in: ${ev.used_in.slice(0, 2).join(", ")}${ev.used_in.length > 2 ? ` +${ev.used_in.length - 2}` : ""}`;
         row.appendChild(used);
       }
 
@@ -4443,12 +4444,12 @@ function renderInterceptGate() {
   const pending = sandboxSnapshot?.pendingIntercept;
   if (!pending) {
     elGate.classList.add("hidden");
-    elSyncDot.textContent = sandboxSnapshot?.dom?.submitting ? "SUBMITTING" : "BEREIT";
+    elSyncDot.textContent = sandboxSnapshot?.dom?.submitting ? "SUBMITTING" : "READY";
     elSyncDot.classList.remove("paused");
     return;
   }
 
-  elSyncDot.textContent = "PAUSIERT · BRANCH WÄHLEN";
+  elSyncDot.textContent = "PAUSED · SELECT BRANCH";
   elSyncDot.classList.add("paused");
   elGate.classList.remove("hidden");
 
@@ -4494,22 +4495,22 @@ function renderInterceptGate() {
 
 function renderVerifyResults() {
   const sections = [
-    { title: "Business-Logik-Regeln (@case)", report: engineState?.logic_report },
-    { title: "API-Routen & Contract-Drift (Real Handlers)", report: engineState?.api_report },
+    { title: "Business Logic Rules (@case)", report: engineState?.logic_report },
+    { title: "API Routes & Contract Drift (Real Handlers)", report: engineState?.api_report },
     { title: "End-to-End User Stories (@story)", report: engineState?.story_report },
-    { title: "UI Branch-Orakel (@ui.action)", report: engineState?.driver_report },
+    { title: "UI Branch Oracles (@ui.action)", report: engineState?.driver_report },
     { title: "Browser Engine (Chromium)", report: engineState?.browser_report },
   ].filter((s) => s.report);
 
   elVerifyResults.innerHTML = "";
   if (sections.length === 0) {
-    elVerifySummary.textContent = "Klicke „Alles prüfen“ für Logik-, Story- & Branch-Orakel";
+    elVerifySummary.textContent = 'Click "Verify All" to run logic, story & branch oracles';
     return;
   }
 
   const totalPassed = sections.reduce((acc, s) => acc + s.report.passed_branches, 0);
   const totalAll = sections.reduce((acc, s) => acc + s.report.total_branches, 0);
-  elVerifySummary.textContent = `${totalPassed}/${totalAll} Checks bestanden`;
+  elVerifySummary.textContent = `${totalPassed}/${totalAll} checks passed`;
 
   for (const sec of sections) {
     const dr = sec.report;
@@ -4551,7 +4552,7 @@ function renderTrace() {
   const allTrace = sandboxSnapshot?.trace || [];
   elTabCountTrace.textContent = String(allTrace.length);
   const flowId = sandboxSnapshot?.flowId || "flow_interactive";
-  elTraceMeta.textContent = `flow_id: ${flowId} · ${allTrace.length} Events`;
+  elTraceMeta.textContent = `flow_id: ${flowId} · ${allTrace.length} events`;
 
   const filtered = allTrace.filter((t) => {
     if (activeTraceFilter === "all") return true;
@@ -4563,7 +4564,7 @@ function renderTrace() {
 
   elTraceLog.innerHTML = "";
   if (filtered.length === 0) {
-    elTraceLog.innerHTML = `<div class="empty-hint">Noch keine Trace-Events${activeTraceFilter !== "all" ? ` im Filter „${activeTraceFilter}“` : ""}.</div>`;
+    elTraceLog.innerHTML = `<div class="empty-hint">No trace events yet${activeTraceFilter !== "all" ? ` in filter "${activeTraceFilter}"` : ""}.</div>`;
     return;
   }
   for (const t of filtered) {
@@ -4623,7 +4624,7 @@ function renderStatusView() {
   const logicCases = engineState.spec.logic_cases || [];
   const apiRoutes = engineState.spec.api_routes || [];
   const driftDiags = (engineState.model_report?.diagnostics || []).filter((d) =>
-    String(d.code || "").startsWith("VE_DRIFT_")
+    String(d.code || "").includes("_DRIFT_")
   );
 
   const browserCfg = getBrowserEngineConfig();
@@ -4706,31 +4707,31 @@ function renderStatusView() {
   const allOk = hasRun && reports.every((r) => r.passed) && !driftDiags.some((d) => d.severity === "error");
 
   if (btnStatusRunFailed) {
-    btnStatusRunFailed.textContent = totalFailed > 0 ? `▶ Nur Fehler (${totalFailed})` : "▶ Nur Fehler";
+    btnStatusRunFailed.textContent = totalFailed > 0 ? `▶ Failed Only (${totalFailed})` : "▶ Failed Only";
     btnStatusRunFailed.disabled = verificationRunning || totalFailed === 0;
   }
 
   if (elStatusSubtitle) {
     elStatusSubtitle.textContent = verificationRunning
-      ? "Parallele Verifikation läuft non-blocking im Hintergrund — Ergebnisse streamen live…"
+      ? "Parallel verification running non-blocking in the background — results streaming live…"
       : hasRun
-        ? `${totalPassed}/${totalAll} Checks bestanden${lastVerifyElapsedSec !== null ? ` · Laufzeit ${lastVerifyElapsedSec.toFixed(1)}s` : ""} · ${allComps.length} Komp., ${pages.length} Pages, ${apiRoutes.length} APIs`
-        : `${totalAll} Checks bereit · Klicke „Alles prüfen“ für den vollständigen Nachweis über Logik, APIs, UI & Chromium (inkl. E2E-Stories).`;
+        ? `${totalPassed}/${totalAll} checks passed${lastVerifyElapsedSec !== null ? ` · duration ${lastVerifyElapsedSec.toFixed(1)}s` : ""} · ${allComps.length} comp., ${pages.length} pages, ${apiRoutes.length} APIs`
+        : `${totalAll} checks ready · Click "Verify All" for full verification across logic, APIs, UI & browser (incl. E2E stories).`;
   }
 
   const logicKpi = engineState.logic_report
-    ? { cls: engineState.logic_report.passed ? "pass" : "fail", val: `${engineState.logic_report.passed_branches}/${engineState.logic_report.total_branches}`, sub: engineState.logic_report.passed ? "Alle Regeln bestanden" : "Regel-Abweichungen" }
-    : { cls: "", val: `${logicCases.length} bereit`, sub: "@case Domänenlogik" };
+    ? { cls: engineState.logic_report.passed ? "pass" : "fail", val: `${engineState.logic_report.passed_branches}/${engineState.logic_report.total_branches}`, sub: engineState.logic_report.passed ? "All rules passed" : "Rule deviations" }
+    : { cls: "", val: `${logicCases.length} ready`, sub: "@case domain logic" };
   const apiKpi = engineState.api_report
     ? {
         cls: engineState.api_report.passed && !driftDiags.some((d) => d.severity === "error") ? "pass" : "fail",
         val: `${engineState.api_report.passed_branches}/${engineState.api_report.total_branches}`,
-        sub: driftDiags.length > 0 ? `${driftDiags.length} Drift-Hinweise` : `${apiRoutes.length} APIs · 0 Drift`,
+        sub: driftDiags.length > 0 ? `${driftDiags.length} drift notices` : `${apiRoutes.length} APIs · 0 drift`,
       }
     : {
         cls: driftDiags.some((d) => d.severity === "error") ? "fail" : "",
-        val: `${apiRoutes.length} Routen`,
-        sub: driftDiags.length > 0 ? `${driftDiags.length} Drift-Hinweise` : "Real-Handler + Drift",
+        val: `${apiRoutes.length} routes`,
+        sub: driftDiags.length > 0 ? `${driftDiags.length} drift notices` : "Real handlers + drift",
       };
   const browserStoryResults = (engineState.browser_report?.results || []).filter((r) =>
     String(r.scenario_id || "").startsWith("browser_story::")
@@ -4740,34 +4741,34 @@ function renderStatusView() {
     ? {
         cls: browserStoriesPassed === browserStoryResults.length ? "pass" : "fail",
         val: `${browserStoriesPassed}/${browserStoryResults.length}`,
-        sub: browserStoriesPassed === browserStoryResults.length ? "Alle Chromium E2E-Stories grün" : "E2E-Story-Fehler erkannt",
+        sub: browserStoriesPassed === browserStoryResults.length ? "All browser E2E stories passing" : "E2E story failure detected",
       }
-    : { cls: "", val: `${stories.length} bereit`, sub: "@story in Chromium (co-located)" };
+    : { cls: "", val: `${stories.length} ready`, sub: "@story in browser (co-located)" };
   const uiKpi = engineState.driver_report
-    ? { cls: engineState.driver_report.passed ? "pass" : "fail", val: `${engineState.driver_report.passed_branches}/${engineState.driver_report.total_branches}`, sub: engineState.driver_report.passed ? "Alle UI-Branches bestanden" : "UI-Defekt erkannt" }
-    : { cls: "", val: `${(engineState.manifest.scenarios || []).length} bereit`, sub: "@ui.action Verträge" };
+    ? { cls: engineState.driver_report.passed ? "pass" : "fail", val: `${engineState.driver_report.passed_branches}/${engineState.driver_report.total_branches}`, sub: engineState.driver_report.passed ? "All UI branches passed" : "UI defect detected" }
+    : { cls: "", val: `${(engineState.manifest.scenarios || []).length} ready`, sub: "@ui.action contracts" };
   const browserKpi = engineState.browser_report
     ? {
         cls: engineState.browser_report.passed ? "pass" : "fail",
         val: `${engineState.browser_report.passed_branches}/${engineState.browser_report.total_branches}`,
-        sub: engineState.browser_report.passed ? "Chromium E2E grün" : "Browser-Fehler erkannt",
+        sub: engineState.browser_report.passed ? "Browser E2E passing" : "Browser failure detected",
       }
     : {
         cls: "",
-        val: browserCfg?.enabled !== false ? `${browserSuiteEst} bereit` : "Deaktiviert",
+        val: browserCfg?.enabled !== false ? `${browserSuiteEst} ready` : "Disabled",
         sub: `Playwright Chromium · ${browserCfg?.mode === "headed" ? "Headed" : "Headless"}`,
       };
   const overallKpi = hasRun
-    ? { cls: allOk ? "pass" : "fail", val: allOk ? `VERIFIED ✓` : `${totalPassed}/${totalAll}`, sub: allOk ? `${totalPassed}/${totalAll} Checks grün` : "Fehler im Bericht markiert" }
-    : { cls: "", val: `${totalAll} BEREIT`, sub: "Noch kein Gesamtlauf" };
+    ? { cls: allOk ? "pass" : "fail", val: allOk ? `VERIFIED ✓` : `${totalPassed}/${totalAll}`, sub: allOk ? `${totalPassed}/${totalAll} checks green` : "Failures marked in report" }
+    : { cls: "", val: `${totalAll} READY`, sub: "No full run yet" };
 
   if (elStatusKpis) {
     elStatusKpis.innerHTML = `
-      <div class="kpi-card ${overallKpi.cls}"><span class="kpi-label">Gesamtstatus</span><span class="kpi-value">${escapeHtml(overallKpi.val)}</span><span class="kpi-sub">${escapeHtml(overallKpi.sub)}</span></div>
-      <div class="kpi-card ${logicKpi.cls}"><span class="kpi-label">Business-Logik</span><span class="kpi-value">${escapeHtml(logicKpi.val)}</span><span class="kpi-sub">${escapeHtml(logicKpi.sub)}</span></div>
+      <div class="kpi-card ${overallKpi.cls}"><span class="kpi-label">Overall Status</span><span class="kpi-value">${escapeHtml(overallKpi.val)}</span><span class="kpi-sub">${escapeHtml(overallKpi.sub)}</span></div>
+      <div class="kpi-card ${logicKpi.cls}"><span class="kpi-label">Business Logic</span><span class="kpi-value">${escapeHtml(logicKpi.val)}</span><span class="kpi-sub">${escapeHtml(logicKpi.sub)}</span></div>
       <div class="kpi-card ${apiKpi.cls}"><span class="kpi-label">APIs &amp; Drift</span><span class="kpi-value">${escapeHtml(apiKpi.val)}</span><span class="kpi-sub">${escapeHtml(apiKpi.sub)}</span></div>
       <div class="kpi-card ${storyKpi.cls}"><span class="kpi-label">User Stories</span><span class="kpi-value">${escapeHtml(storyKpi.val)}</span><span class="kpi-sub">${escapeHtml(storyKpi.sub)}</span></div>
-      <div class="kpi-card ${uiKpi.cls}"><span class="kpi-label">UI-Verträge</span><span class="kpi-value">${escapeHtml(uiKpi.val)}</span><span class="kpi-sub">${escapeHtml(uiKpi.sub)}</span></div>
+      <div class="kpi-card ${uiKpi.cls}"><span class="kpi-label">UI Contracts</span><span class="kpi-value">${escapeHtml(uiKpi.val)}</span><span class="kpi-sub">${escapeHtml(uiKpi.sub)}</span></div>
       <div class="kpi-card ${browserKpi.cls}"><span class="kpi-label">Browser (Chromium)</span><span class="kpi-value">${escapeHtml(browserKpi.val)}</span><span class="kpi-sub">${escapeHtml(browserKpi.sub)}</span></div>
     `;
   }
@@ -4789,8 +4790,8 @@ function renderStatusView() {
     banner.className = "hist-viewing-banner";
     banner.style.marginBottom = "10px";
     banner.innerHTML = `
-      <span><strong>Historischer Run #${viewingHistoricalRun.id}</strong> (${escapeHtml(formatHistoryDateTime(viewingHistoricalRun.created_at_ms))}) wird angezeigt — du siehst die gespeicherten Ergebnisse dieses Laufs.</span>
-      <button type="button" class="btn btn-small" id="btn-exit-hist-view">← Zurück zum aktuellen Stand</button>
+      <span><strong>Historical Run #${viewingHistoricalRun.id}</strong> (${escapeHtml(formatHistoryDateTime(viewingHistoricalRun.created_at_ms))}) — showing persisted results from this run.</span>
+      <button type="button" class="btn btn-small" id="btn-exit-hist-view">← Back to latest state</button>
     `;
     elStatusList.appendChild(banner);
     banner.querySelector("#btn-exit-hist-view")?.addEventListener("click", exitHistoricalRunView);
@@ -4806,7 +4807,7 @@ function renderStatusView() {
     if ((h.regressions || []).length > 0) {
       callouts.push(`
         <div class="hist-callout regression">
-          <span class="hist-callout-title">✗ ${h.regressions.length} Regression${h.regressions.length === 1 ? "" : "en"} seit dem vorigen Lauf</span>
+          <span class="hist-callout-title">✗ ${h.regressions.length} regression${h.regressions.length === 1 ? "" : "s"} since previous run</span>
           <ul>${h.regressions.slice(0, 8).map((r) => `<li><strong>${escapeHtml(r.label)}</strong> (${escapeHtml(r.engine)}): ${escapeHtml(r.prev_status)} → ${escapeHtml(r.curr_status)}</li>`).join("")}</ul>
         </div>
       `);
@@ -4814,7 +4815,7 @@ function renderStatusView() {
     if ((h.fixed || []).length > 0) {
       callouts.push(`
         <div class="hist-callout fixed">
-          <span class="hist-callout-title">✓ ${h.fixed.length} behobene Fehler seit dem vorigen Lauf</span>
+          <span class="hist-callout-title">✓ ${h.fixed.length} fixed failure${h.fixed.length === 1 ? "" : "s"} since previous run</span>
           <ul>${h.fixed.slice(0, 8).map((r) => `<li><strong>${escapeHtml(r.label)}</strong> (${escapeHtml(r.engine)}): ${escapeHtml(r.prev_status)} → ${escapeHtml(r.curr_status)}</li>`).join("")}</ul>
         </div>
       `);
@@ -4822,8 +4823,8 @@ function renderStatusView() {
     if ((h.flaky || []).length > 0) {
       callouts.push(`
         <div class="hist-callout flaky">
-          <span class="hist-callout-title">⚠ ${h.flaky.length} instabile (Flaky) Checks in den letzten Läufen</span>
-          <ul>${h.flaky.slice(0, 8).map((f) => `<li><strong>${escapeHtml(f.label)}</strong>: ${f.pass_count}× OK / ${f.fail_count}× FAIL (${f.sample_runs} Läufe)</li>`).join("")}</ul>
+          <span class="hist-callout-title">⚠ ${h.flaky.length} flaky check${h.flaky.length === 1 ? "" : "s"} across recent runs</span>
+          <ul>${h.flaky.slice(0, 8).map((f) => `<li><strong>${escapeHtml(f.label)}</strong>: ${f.pass_count}× OK / ${f.fail_count}× FAIL (${f.sample_runs} runs)</li>`).join("")}</ul>
         </div>
       `);
     }
@@ -4859,38 +4860,38 @@ function renderStatusView() {
                 <td>${statusPill}</td>
                 <td>${r.coverage_percent !== null && r.coverage_percent !== undefined ? `${r.coverage_percent}%` : "—"}</td>
                 <td>${((r.duration_ms || 0) / 1000).toFixed(1)}s</td>
-                <td><button type="button" class="btn btn-small" data-load-run="${r.id}">${isViewing ? "Aktiv" : "Anzeigen →"}</button></td>
+                <td><button type="button" class="btn btn-small" data-load-run="${r.id}">${isViewing ? "Active" : "View →"}</button></td>
               </tr>
             `;
           })
           .join("")
-      : `<tr><td colspan="8"><div class="empty-hint">Noch keine Läufe in SQLite gespeichert. Klicke oben auf <strong>▶ Alle Engines</strong> — ab sofort überleben alle Ergebnisse jeden Neustart.</div></td></tr>`;
+      : `<tr><td colspan="8"><div class="empty-hint">No runs stored in SQLite yet. Click <strong>▶ All Engines</strong> above — all results will persist across restarts.</div></td></tr>`;
 
     shell.innerHTML = `
       <div class="hist-meta-bar">
-        <span class="api-fact-label">SQLite-Store:</span>
+        <span class="api-fact-label">SQLite Store:</span>
         <code class="mono-text">${escapeHtml(shortDb)}</code>
-        <span class="micro-tag ${h.gitignored ? "verified" : "http-post"}">${h.gitignored ? "✓ per .auon/.gitignore ignoriert (nicht committen)" : "⚠ Bitte .auon/ in .gitignore eintragen"}</span>
-        <span class="mono-muted">${h.total_runs || 0} gespeicherte Läufe (max. 50)</span>
-        ${(h.total_runs || 0) > 0 ? `<button type="button" id="btn-hist-clear" class="btn btn-small btn-ghost" style="margin-left:auto;">Verlauf leeren</button>` : ""}
+        <span class="micro-tag ${h.gitignored ? "verified" : "http-post"}">${h.gitignored ? "✓ ignored via .auon/.gitignore (do not commit)" : "⚠ Please add .auon/ to .gitignore"}</span>
+        <span class="mono-muted">${h.total_runs || 0} stored runs (max 50)</span>
+        ${(h.total_runs || 0) > 0 ? `<button type="button" id="btn-hist-clear" class="btn btn-small btn-ghost" style="margin-left:auto;">Clear History</button>` : ""}
       </div>
       ${callouts.length > 0 ? `<div class="hist-callout-grid">${callouts.join("")}</div>` : ""}
       <div class="cov-section-card">
         <div class="cov-section-head">
-          <h3>Gespeicherte Verifikationsläufe (${runsList.length})</h3>
-          <span class="mono-muted">Letzter Stand wird beim Neustart automatisch geladen</span>
+          <h3>Stored Verification Runs (${runsList.length})</h3>
+          <span class="mono-muted">Latest state loads automatically on restart</span>
         </div>
         <div class="cov-table-wrap">
           <table class="cov-domain-table">
             <thead>
               <tr>
                 <th>Run</th>
-                <th>Zeitpunkt</th>
+                <th>Timestamp</th>
                 <th>Engine</th>
                 <th>Git</th>
-                <th>Ergebnis</th>
+                <th>Result</th>
                 <th>Coverage</th>
-                <th>Dauer</th>
+                <th>Duration</th>
                 <th></th>
               </tr>
             </thead>
@@ -4912,7 +4913,7 @@ function renderStatusView() {
     });
   } else if (activeStatusTab === "coverage") {
     if (!cov) {
-      elStatusList.innerHTML = `<div class="empty-hint">Coverage-Bericht wird berechnet…</div>`;
+      elStatusList.innerHTML = `<div class="empty-hint">Calculating coverage report…</div>`;
       return;
     }
 
@@ -4945,7 +4946,7 @@ function renderStatusView() {
             <div class="cov-bar-track" aria-hidden="true">
               <div class="cov-bar-fill ${dt}" style="width:${d.percent}%"></div>
             </div>
-            <div class="cov-dim-detail">${d.covered}/${d.total} abgedeckt · ${escapeHtml(d.detail)}</div>
+            <div class="cov-dim-detail">${d.covered}/${d.total} covered · ${escapeHtml(d.detail)}</div>
           </div>
         `;
       })
@@ -4972,7 +4973,7 @@ function renderStatusView() {
       })
       .join("");
 
-    const prioLabel = (p) => (p === "high" ? "Hoch" : p === "medium" ? "Mittel" : "Niedrig");
+    const prioLabel = (p) => (p === "high" ? "High" : p === "medium" ? "Medium" : "Low");
     const catLabel = (c) =>
       c === "api"
         ? "API"
@@ -4983,16 +4984,16 @@ function renderStatusView() {
             : c === "page"
               ? "Page"
               : c === "component"
-                ? "Komponente"
+                ? "Component"
                 : c;
     const actionLabel = (k) =>
       k === "browser_page"
-        ? "In Chromium öffnen →"
+        ? "Open in Browser →"
         : k === "api"
-          ? "API-Inspector →"
+          ? "API Inspector →"
           : k === "component"
-            ? "In Sandbox öffnen →"
-            : "Öffnen →";
+            ? "Open in Sandbox →"
+            : "Open →";
 
     const gapsHtml =
       filteredGaps.length > 0
@@ -5015,15 +5016,15 @@ function renderStatusView() {
                   </div>
                   <div class="cov-gap-path">${escapeHtml(g.path)}</div>
                   <div class="cov-gap-reason">${escapeHtml(g.reason)}</div>
-                  <div class="cov-gap-rec">→ Empfehlung: ${escapeHtml(g.recommendation)}</div>
+                  <div class="cov-gap-rec">→ Recommendation: ${escapeHtml(g.recommendation)}</div>
                 </div>
               `
             )
             .join("")
         : `<div class="empty-hint">${
             gapsAll.length === 0
-              ? "✓ Keine offenen Testlücken erkannt!"
-              : "Keine Lücken für diesen Prioritäts-/Suchfilter."
+              ? "✓ No open test gaps detected!"
+              : "No gaps match this priority or search filter."
           }</div>`;
 
     shell.innerHTML = `
@@ -5031,15 +5032,15 @@ function renderStatusView() {
         <div class="cov-hero-left">
           <div class="cov-hero-score ${tier}">${cov.overall_percent}%</div>
           <div class="cov-hero-copy">
-            <span class="cov-hero-title">Gesamt-Abdeckung &amp; Lückenanalyse</span>
-            <span class="cov-hero-sub">Kombiniert statische Verträge (@story, @http, @ui.action, @case) mit echten Laufzeit- &amp; Chromium-Prüfergebnissen.</span>
+            <span class="cov-hero-title">Overall Coverage &amp; Gap Analysis</span>
+            <span class="cov-hero-sub">Combines static contracts (@story, @http, @ui.action, @case) with real runtime &amp; browser verification results.</span>
           </div>
         </div>
         <div class="cov-hero-badges">
-          <span class="cov-prio-pill high">${cov.high_gap_count || 0} Hoch</span>
-          <span class="cov-prio-pill medium">${cov.medium_gap_count || 0} Mittel</span>
-          <span class="cov-prio-pill low">${cov.low_gap_count || 0} Niedrig</span>
-          ${!hasRun ? `<button type="button" id="btn-cov-run-all" class="btn btn-primary btn-small">▶ Alle Engines für Live-Coverage prüfen</button>` : ""}
+          <span class="cov-prio-pill high">${cov.high_gap_count || 0} High</span>
+          <span class="cov-prio-pill medium">${cov.medium_gap_count || 0} Medium</span>
+          <span class="cov-prio-pill low">${cov.low_gap_count || 0} Low</span>
+          ${!hasRun ? `<button type="button" id="btn-cov-run-all" class="btn btn-primary btn-small">▶ Run All Engines for Live Coverage</button>` : ""}
         </div>
       </div>
 
@@ -5047,8 +5048,8 @@ function renderStatusView() {
 
       <div class="cov-section-card">
         <div class="cov-section-head">
-          <h3>Abdeckung nach Domain (schwächste zuerst)</h3>
-          <span class="mono-muted">${(cov.domains || []).length} Domains</span>
+          <h3>Coverage by Domain (weakest first)</h3>
+          <span class="mono-muted">${(cov.domains || []).length} domains</span>
         </div>
         <div class="cov-table-wrap">
           <table class="cov-domain-table">
@@ -5057,9 +5058,9 @@ function renderStatusView() {
                 <th>Domain</th>
                 <th>Pages</th>
                 <th>APIs</th>
-                <th>Interaktive Komp.</th>
+                <th>Interactive Comp.</th>
                 <th>@story</th>
-                <th>Abdeckung</th>
+                <th>Coverage</th>
               </tr>
             </thead>
             <tbody>${domainsRowsHtml}</tbody>
@@ -5069,12 +5070,12 @@ function renderStatusView() {
 
       <div class="cov-section-card">
         <div class="cov-section-head">
-          <h3>Fehlende Tests &amp; Abdeckungslücken (${filteredGaps.length}${filteredGaps.length !== gapsAll.length ? ` von ${gapsAll.length}` : ""})</h3>
-          <div class="cov-prio-chips" role="group" aria-label="Prioritäts-Filter">
-            <button type="button" class="subfilter-chip ${activeCoverageGapFilter === "all" ? "active" : ""}" data-cov-prio="all">Alle (${gapsAll.length})</button>
-            <button type="button" class="subfilter-chip ${activeCoverageGapFilter === "high" ? "active" : ""}" data-cov-prio="high">Hoch (${cov.high_gap_count || 0})</button>
-            <button type="button" class="subfilter-chip ${activeCoverageGapFilter === "medium" ? "active" : ""}" data-cov-prio="medium">Mittel (${cov.medium_gap_count || 0})</button>
-            <button type="button" class="subfilter-chip ${activeCoverageGapFilter === "low" ? "active" : ""}" data-cov-prio="low">Niedrig (${cov.low_gap_count || 0})</button>
+          <h3>Missing Tests &amp; Coverage Gaps (${filteredGaps.length}${filteredGaps.length !== gapsAll.length ? ` of ${gapsAll.length}` : ""})</h3>
+          <div class="cov-prio-chips" role="group" aria-label="Priority filter">
+            <button type="button" class="subfilter-chip ${activeCoverageGapFilter === "all" ? "active" : ""}" data-cov-prio="all">All (${gapsAll.length})</button>
+            <button type="button" class="subfilter-chip ${activeCoverageGapFilter === "high" ? "active" : ""}" data-cov-prio="high">High (${cov.high_gap_count || 0})</button>
+            <button type="button" class="subfilter-chip ${activeCoverageGapFilter === "medium" ? "active" : ""}" data-cov-prio="medium">Medium (${cov.medium_gap_count || 0})</button>
+            <button type="button" class="subfilter-chip ${activeCoverageGapFilter === "low" ? "active" : ""}" data-cov-prio="low">Low (${cov.low_gap_count || 0})</button>
           </div>
         </div>
         <div class="cov-gap-list">${gapsHtml}</div>
@@ -5126,7 +5127,7 @@ function renderStatusView() {
     );
 
     if (filtered.length === 0) {
-      elStatusList.innerHTML = `<div class="empty-hint">Keine Komponenten für diesen Filter gefunden.</div>`;
+      elStatusList.innerHTML = `<div class="empty-hint">No components match this filter.</div>`;
       return;
     }
 
@@ -5135,12 +5136,12 @@ function renderStatusView() {
       div.className = `status-row ${row.state}`;
       const pill =
         row.state === "pass"
-          ? `<span class="pill pill-pass">PASS · ${row.allRes.length} Checks</span>`
+          ? `<span class="pill pill-pass">PASS · ${row.allRes.length} checks</span>`
           : row.state === "fail"
-            ? `<span class="pill pill-fail">FAIL · ${row.allRes.filter((r) => !r.passed).length} Fehler</span>`
+            ? `<span class="pill pill-fail">FAIL · ${row.allRes.filter((r) => !r.passed).length} failed</span>`
             : row.state === "ready"
-              ? `<span class="pill pill-neutral">★ ${row.compStories.length} Stories · ${(row.c.actions || []).length} Verträge</span>`
-              : `<span class="pill pill-neutral">○ Nur Sandbox</span>`;
+              ? `<span class="pill pill-neutral">★ ${row.compStories.length} stories · ${(row.c.actions || []).length} contracts</span>`
+              : `<span class="pill pill-neutral">○ Sandbox only</span>`;
 
       const checksHtml = row.allRes.length
         ? `<ul class="status-row-checks">${row.allRes
@@ -5156,7 +5157,7 @@ function renderStatusView() {
           </div>
           <div class="status-row-right">
             ${pill}
-            <button type="button" class="btn btn-small" data-open-comp="1">Öffnen →</button>
+            <button type="button" class="btn btn-small" data-open-comp="1">Open →</button>
           </div>
         </div>
         ${checksHtml}
@@ -5190,7 +5191,7 @@ function renderStatusView() {
     );
 
     if (filtered.length === 0) {
-      elStatusList.innerHTML = `<div class="empty-hint">Keine Pages für diesen Filter gefunden.</div>`;
+      elStatusList.innerHTML = `<div class="empty-hint">No pages match this filter.</div>`;
       return;
     }
 
@@ -5199,12 +5200,12 @@ function renderStatusView() {
       div.className = `status-row ${row.state}`;
       const pill =
         row.state === "pass"
-          ? `<span class="pill pill-pass">PASS · ${row.storyRes.length} Stories</span>`
+          ? `<span class="pill pill-pass">PASS · ${row.storyRes.length} stories</span>`
           : row.state === "fail"
             ? `<span class="pill pill-fail">FAIL</span>`
             : row.state === "ready"
-              ? `<span class="pill pill-neutral">★ ${row.pageStories.length} Stories bereit</span>`
-              : `<span class="pill pill-neutral">○ Nur Sandbox</span>`;
+              ? `<span class="pill pill-neutral">★ ${row.pageStories.length} stories ready</span>`
+              : `<span class="pill pill-neutral">○ Sandbox only</span>`;
 
       div.innerHTML = `
         <div class="status-row-main">
@@ -5215,7 +5216,7 @@ function renderStatusView() {
           <div class="status-row-right">
             <span class="micro-tag ${row.p.is_async_rsc ? "rsc" : ""}">${row.p.is_async_rsc ? "RSC" : "Client"}</span>
             ${pill}
-            <button type="button" class="btn btn-small" data-open-page="1">Öffnen →</button>
+            <button type="button" class="btn btn-small" data-open-page="1">Open →</button>
           </div>
         </div>
       `;
@@ -5242,7 +5243,7 @@ function renderStatusView() {
     );
 
     if (filtered.length === 0) {
-      elStatusList.innerHTML = `<div class="empty-hint">Keine User Stories für diesen Filter gefunden.</div>`;
+      elStatusList.innerHTML = `<div class="empty-hint">No user stories match this filter.</div>`;
       return;
     }
 
@@ -5257,7 +5258,7 @@ function renderStatusView() {
           : isWarnRes
             ? `<span class="pill pill-warn">⚠ WARN · ${row.r.duration_ms}ms</span>`
             : `<span class="pill pill-pass">PASS · ${row.r.duration_ms}ms</span>`
-        : `<span class="pill pill-neutral">${row.st.steps.length} Steps · Chromium bereit</span>`;
+        : `<span class="pill pill-neutral">${row.st.steps.length} steps · Browser ready</span>`;
 
       const checksHtml = row.r
         ? `<ul class="status-row-checks">${(row.r.checks || [])
@@ -5269,9 +5270,9 @@ function renderStatusView() {
       const shotFile = traceData.screenshot_file || (shotUrl ? shotUrl.split("/").pop() : "");
       const shotHtml = shotUrl
         ? `<details style="margin-top:8px;">
-            <summary class="mono-muted" style="cursor:pointer;">📸 Screenshot anzeigen (${escapeHtml(shotFile)})</summary>
+            <summary class="mono-muted" style="cursor:pointer;">📸 View screenshot (${escapeHtml(shotFile)})</summary>
             <div class="browser-shot-frame" style="margin-top:8px;">
-              <img class="browser-shot-thumb" src="${escapeHtml(shotUrl)}?t=${Date.now()}" alt="Chromium Screenshot ${escapeHtml(row.st.title)}" loading="lazy" />
+              <img class="browser-shot-thumb" src="${escapeHtml(shotUrl)}?t=${Date.now()}" alt="Browser screenshot ${escapeHtml(row.st.title)}" loading="lazy" />
             </div>
           </details>`
         : "";
@@ -5285,7 +5286,7 @@ function renderStatusView() {
           <div class="status-row-right">
             ${row.st.role ? `<span class="micro-tag">@as ${escapeHtml(row.st.role)}</span>` : ""}
             ${pill}
-            <button type="button" class="btn btn-small btn-primary" data-play-story="1">▶ In Chromium öffnen</button>
+            <button type="button" class="btn btn-small btn-primary" data-play-story="1">▶ Open in Browser</button>
           </div>
         </div>
         ${checksHtml}
@@ -5315,7 +5316,7 @@ function renderStatusView() {
     );
 
     if (filtered.length === 0) {
-      elStatusList.innerHTML = `<div class="empty-hint">Keine Logik-Regeln für diesen Filter gefunden.</div>`;
+      elStatusList.innerHTML = `<div class="empty-hint">No logic rules match this filter.</div>`;
       return;
     }
 
@@ -5326,7 +5327,7 @@ function renderStatusView() {
         ? row.r.passed
           ? `<span class="pill pill-pass">PASS · ${row.r.duration_ms}ms</span>`
           : `<span class="pill pill-fail">FAIL</span>`
-        : `<span class="pill pill-neutral">@case bereit</span>`;
+        : `<span class="pill pill-neutral">@case ready</span>`;
       const detail = row.r?.checks?.[0]?.detail || `${row.lc.function_name}(${row.lc.args_json.slice(1, -1)}) => ${row.lc.expected_json || row.lc.expected_throws || ""}`;
       div.innerHTML = `
         <div class="status-row-main">
@@ -5349,17 +5350,17 @@ function renderStatusView() {
       .filter((a) => a.enabled !== false)
       .map((a) => {
         if (a.auth === "none" || a.role === "guest") return `<span class="micro-tag">✓ ${escapeHtml(a.label)}</span>`;
-        if (a.logged_in) return `<span class="micro-tag verified">✓ ${escapeHtml(a.label)} (Live-Session)</span>`;
-        if (a.env_ready) return `<span class="micro-tag verified">✓ ${escapeHtml(a.label)} (.env bereit)</span>`;
-        return `<span class="micro-tag http-post">⚠ ${escapeHtml(a.label)} (fehlt in .env: ${escapeHtml((a.missing_envs || []).join(", "))})</span>`;
+        if (a.logged_in) return `<span class="micro-tag verified">✓ ${escapeHtml(a.label)} (Live Session)</span>`;
+        if (a.env_ready) return `<span class="micro-tag verified">✓ ${escapeHtml(a.label)} (.env ready)</span>`;
+        return `<span class="micro-tag http-post">⚠ ${escapeHtml(a.label)} (missing in .env: ${escapeHtml((a.missing_envs || []).join(", "))})</span>`;
       })
       .join("");
     accBar.innerHTML = `
-      <span class="api-fact-label">HTTP/API-Engine:</span>
-      <span class="micro-tag ${httpEng?.mode === "live_http" ? "verified" : ""}">${httpEng?.mode === "live_http" ? `Live HTTP (${escapeHtml(httpEng.base_url || apiLiveBaseUrl)})` : "In-Process (ohne DB)"}</span>
-      <span class="api-fact-label">Aktive Accounts:</span>
+      <span class="api-fact-label">HTTP/API Engine:</span>
+      <span class="micro-tag ${httpEng?.mode === "live_http" ? "verified" : ""}">${httpEng?.mode === "live_http" ? `Live HTTP (${escapeHtml(httpEng.base_url || apiLiveBaseUrl)})` : "In-Process (no DB)"}</span>
+      <span class="api-fact-label">Active Accounts:</span>
       ${accChips}
-      <button type="button" class="btn btn-small" id="btn-status-cfg-accounts" style="margin-left:auto;">🔌 Konfigurieren →</button>
+      <button type="button" class="btn btn-small" id="btn-status-cfg-accounts" style="margin-left:auto;">🔌 Configure →</button>
     `;
     elStatusList.appendChild(accBar);
     accBar.querySelector("#btn-status-cfg-accounts")?.addEventListener("click", () => switchGlobalView("settings", { settingsTab: "auth" }));
@@ -5368,11 +5369,11 @@ function renderStatusView() {
     const driftBox = document.createElement("div");
     if (driftDiags.length === 0) {
       driftBox.className = "drift-alert-box clean";
-      driftBox.innerHTML = `<strong>✓ 0 Contract-Drift erkannt:</strong> Alle UI-<code>fetch()</code>-Aufrufe, <code>@effect</code>-Methoden, Statuscodes und Antwortfelder stimmen mit den realen <code>app/api/**/route.ts</code>-Handlern überein.`;
+      driftBox.innerHTML = `<strong>✓ 0 Contract Drift detected:</strong> All UI <code>fetch()</code> calls, <code>@effect</code> methods, status codes, and response fields match the real <code>app/api/**/route.ts</code> handlers.`;
     } else {
       const hasErr = driftDiags.some((d) => d.severity === "error");
       driftBox.className = `drift-alert-box ${hasErr ? "error" : ""}`;
-      driftBox.innerHTML = `<strong>${hasErr ? "✗" : "⚠"} ${driftDiags.length} Contract-Drift-Hinweise erkannt:</strong><ul class="status-row-checks">${driftDiags
+      driftBox.innerHTML = `<strong>${hasErr ? "✗" : "⚠"} ${driftDiags.length} contract drift notices detected:</strong><ul class="status-row-checks">${driftDiags
         .map((d) => `<li class="${d.severity === "error" ? "fail" : ""}"><strong>${escapeHtml(d.code)}</strong>: ${escapeHtml(d.message)}</li>`)
         .join("")}</ul>`;
     }
@@ -5408,7 +5409,7 @@ function renderStatusView() {
     );
 
     if (filtered.length === 0) {
-      elStatusList.innerHTML += `<div class="empty-hint">Keine API-Routen für diesen Filter gefunden.</div>`;
+      elStatusList.innerHTML += `<div class="empty-hint">No API routes match this filter.</div>`;
       return;
     }
 
@@ -5419,14 +5420,14 @@ function renderStatusView() {
         .map((m) => `<span class="micro-tag http-${m.toLowerCase()}">${escapeHtml(m)}</span>`)
         .join(" ");
       const authTag = row.route.requires_auth
-        ? `<span class="micro-tag verified">🔒 Auth-Guard</span>`
+        ? `<span class="micro-tag verified">🔒 Auth Guard</span>`
         : `<span class="micro-tag">Public</span>`;
       const pill =
         row.state === "pass"
-          ? `<span class="pill pill-pass">PASS · ${row.resList.length} Checks</span>`
+          ? `<span class="pill pill-pass">PASS · ${row.resList.length} checks</span>`
           : row.state === "fail"
             ? `<span class="pill pill-fail">FAIL</span>`
-            : `<span class="pill pill-neutral">Real-Handler bereit</span>`;
+            : `<span class="pill pill-neutral">Real handler ready</span>`;
 
       const checksHtml = row.resList.length
         ? `<ul class="status-row-checks">${row.resList
@@ -5466,19 +5467,19 @@ function renderStatusView() {
       .filter((a) => a.enabled !== false)
       .map((a) => {
         if (a.auth === "none" || a.role === "guest") return `<span class="micro-tag">✓ ${escapeHtml(a.label)}</span>`;
-        if (a.logged_in) return `<span class="micro-tag verified">✓ ${escapeHtml(a.label)} (Live-Session)</span>`;
-        if (a.env_ready) return `<span class="micro-tag verified">✓ ${escapeHtml(a.label)} (.env bereit)</span>`;
-        return `<span class="micro-tag http-post">⚠ ${escapeHtml(a.label)} (.env fehlt)</span>`;
+        if (a.logged_in) return `<span class="micro-tag verified">✓ ${escapeHtml(a.label)} (Live Session)</span>`;
+        if (a.env_ready) return `<span class="micro-tag verified">✓ ${escapeHtml(a.label)} (.env ready)</span>`;
+        return `<span class="micro-tag http-post">⚠ ${escapeHtml(a.label)} (.env missing)</span>`;
       })
       .join("");
     bBar.innerHTML = `
-      <span class="api-fact-label">Browser-Engine:</span>
+      <span class="api-fact-label">Browser Engine:</span>
       <span class="micro-tag verified">Playwright Chromium · ${bCfg?.mode === "headed" ? "Headed" : "Headless"}</span>
       <span class="micro-tag">${escapeHtml(bCfg?.base_url || apiLiveBaseUrl || "http://localhost:3000")}</span>
       <span class="api-fact-label">Accounts:</span>
       ${accChips}
-      <button type="button" class="btn btn-small btn-primary" id="btn-status-run-browser-inline" style="margin-left:auto;">▶ Chromium-Suite starten</button>
-      <button type="button" class="btn btn-small" id="btn-status-cfg-browser">🔌 Konfigurieren →</button>
+      <button type="button" class="btn btn-small btn-primary" id="btn-status-run-browser-inline" style="margin-left:auto;">▶ Run Browser Suite</button>
+      <button type="button" class="btn btn-small" id="btn-status-cfg-browser">🔌 Configure →</button>
     `;
     elStatusList.appendChild(bBar);
     bBar.querySelector("#btn-status-run-browser-inline")?.addEventListener("click", () => runVerification("browser-chromium"));
@@ -5501,7 +5502,7 @@ function renderStatusView() {
         );
       });
       if (filtered.length === 0) {
-        elStatusList.innerHTML += `<div class="empty-hint">Keine Chromium-Ergebnisse für diesen Filter gefunden.</div>`;
+        elStatusList.innerHTML += `<div class="empty-hint">No browser results match this filter.</div>`;
         return;
       }
       for (const r of filtered) {
@@ -5536,9 +5537,9 @@ function renderStatusView() {
           : "";
         const shotHtml = shotUrl
           ? `<details style="margin-top:8px;">
-              <summary class="mono-muted" style="cursor:pointer;">📸 Screenshot anzeigen (${escapeHtml(shotFile)})</summary>
+              <summary class="mono-muted" style="cursor:pointer;">📸 View screenshot (${escapeHtml(shotFile)})</summary>
               <div class="browser-shot-frame" style="margin-top:8px;">
-                <img class="browser-shot-thumb" src="${escapeHtml(shotUrl)}?t=${Date.now()}" alt="Chromium Screenshot ${escapeHtml(r.component)}" loading="lazy" />
+                <img class="browser-shot-thumb" src="${escapeHtml(shotUrl)}?t=${Date.now()}" alt="Browser screenshot ${escapeHtml(r.component)}" loading="lazy" />
               </div>
             </details>`
           : "";
@@ -5552,7 +5553,7 @@ function renderStatusView() {
               ${isStoryRes ? `<span class="micro-tag verified">E2E Story</span>` : ""}
               ${httpStatus ? `<span class="micro-tag ${httpStatus < 400 ? "verified" : "http-post"}">HTTP ${httpStatus}</span>` : ""}
               ${pill}
-              ${pageMatch || storyMatch ? `<button type="button" class="btn btn-small" data-open-browser-page="1">In Chromium →</button>` : ""}
+              ${pageMatch || storyMatch ? `<button type="button" class="btn btn-small" data-open-browser-page="1">Open in Browser →</button>` : ""}
             </div>
           </div>
           ${checksHtml}
@@ -5568,7 +5569,7 @@ function renderStatusView() {
     } else {
       const info = document.createElement("div");
       info.className = "drift-alert-box clean";
-      info.innerHTML = `<strong>Playwright Chromium bereit:</strong> Klicke oben auf <strong>▶ Chromium-Suite starten</strong>, um die Kern-Routen (Public &amp; Auth mit konfigurierten Accounts) parallel in echtem Chromium zu prüfen — oder wähle links unter <strong>Chromium</strong> eine beliebige Page für einen sofortigen Live-Check mit Screenshot.`;
+      info.innerHTML = `<strong>Playwright Browser ready:</strong> Click <strong>▶ Run Browser Suite</strong> above to verify core routes (Public &amp; Auth with configured accounts) in parallel in a real browser — or pick any page under <strong>Browser</strong> on the left for an instant live check with screenshot.`;
       elStatusList.appendChild(info);
 
       const filteredPages = pages.filter(
@@ -5586,8 +5587,8 @@ function renderStatusView() {
               <span class="status-row-path">${escapeHtml(p.file_path)}</span>
             </div>
             <div class="status-row-right">
-              <span class="pill pill-neutral">Chromium bereit</span>
-              <button type="button" class="btn btn-small" data-open-browser-page="1">In Chromium →</button>
+              <span class="pill pill-neutral">Browser ready</span>
+              <button type="button" class="btn btn-small" data-open-browser-page="1">Open in Browser →</button>
             </div>
           </div>
         `;
@@ -5608,21 +5609,21 @@ function applyVerifyJobProgress(job) {
     elStatusRunningTimer.textContent = `${((job.elapsed_ms || 0) / 1000).toFixed(1)}s`;
   }
   if (elStatusRunningTitle) {
-    elStatusRunningTitle.textContent = `Parallele Projekt-Verifikation läuft… (${job.done_checks}/${job.total_checks} · ${pct}%)`;
+    elStatusRunningTitle.textContent = `Parallel project verification running… (${job.done_checks}/${job.total_checks} · ${pct}%)`;
   }
   const latest = (job.recent_events || []).at(-1);
   if (elStatusRunningDetail) {
     elStatusRunningDetail.textContent = latest
-      ? `Zuletzt geprüft: ${latest.passed ? "✓" : "✗"} ${latest.label} (${latest.duration_ms}ms) — UI bleibt vollständig bedienbar`
-      : `Prüfe parallel: Logik (@case), API-Handler (Real), UI-Verträge (@ui.action) & User Stories (@story)…`;
+      ? `Last checked: ${latest.passed ? "✓" : "✗"} ${latest.label} (${latest.duration_ms}ms) — UI remains fully interactive`
+      : `Verifying in parallel: Logic (@case), API Handlers (Real), UI Contracts (@ui.action) & User Stories (@story)…`;
   }
   if (elStatusPhasePills && job.phases) {
     const phaseLabels = [
-      ["logic", "Logik"],
+      ["logic", "Logic"],
       ["api", "APIs"],
-      ["ui", "UI-Verträge"],
+      ["ui", "UI Contracts"],
       ["stories", "Stories"],
-      ["browser", "Chromium"],
+      ["browser", "Browser"],
     ];
     elStatusPhasePills.innerHTML = phaseLabels
       .map(([key, label]) => {
@@ -5688,8 +5689,8 @@ function setVerifyUiBusy(busy) {
   if (btnStatusRunApi) btnStatusRunApi.disabled = busy;
   if (btnStatusRunBrowser) btnStatusRunBrowser.disabled = busy;
   if (btnBrowserRunSuite) btnBrowserRunSuite.disabled = busy;
-  btnVerifyAll.textContent = busy ? "Prüfe…" : "▶ Alles prüfen";
-  elSyncDot.textContent = busy ? "PRÜFE…" : "BEREIT";
+  btnVerifyAll.textContent = busy ? "Verifying…" : "▶ Verify All";
+  elSyncDot.textContent = busy ? "VERIFYING…" : "READY";
   elSyncDot.classList.toggle("paused", busy);
 }
 
@@ -5737,7 +5738,7 @@ async function pollVerificationStatus(reattachOnly = false) {
     setVerifyUiBusy(false);
     lastVerifyElapsedSec = (job.elapsed_ms || 0) / 1000;
     if (job.error) {
-      showStageBanner(`<strong>Verifikation fehlgeschlagen:</strong> ${escapeHtml(job.error)}`, true);
+      showStageBanner(`<strong>Verification failed:</strong> ${escapeHtml(job.error)}`, true);
     } else if (data.state) {
       // Preserve currently mounted manifest/env if user navigated while verify ran!
       const prevManifest = engineState?.manifest;
@@ -5764,7 +5765,7 @@ async function pollVerificationStatus(reattachOnly = false) {
     if (!reattachOnly) {
       stopVerifyPolling();
       setVerifyUiBusy(false);
-      showStageBanner(`<strong>Verifikation fehlgeschlagen:</strong> ${escapeHtml(err.message || String(err))}`, true);
+      showStageBanner(`<strong>Verification failed:</strong> ${escapeHtml(err.message || String(err))}`, true);
     }
   }
 }
@@ -5806,10 +5807,10 @@ async function runFailedOnlyVerification() {
   setVerifyUiBusy(true);
   if (elStatusProgressFill) elStatusProgressFill.style.width = "6%";
   if (elStatusRunningTitle) {
-    elStatusRunningTitle.textContent = "Prüfe gezielt nur fehlgeschlagene Checks…";
+    elStatusRunningTitle.textContent = "Re-running failed checks only…";
   }
   if (elStatusRunningDetail) {
-    elStatusRunningDetail.textContent = "Nur defekte Engines, Routen & Stories werden erneut ausgeführt und zusammengeführt…";
+    elStatusRunningDetail.textContent = "Only failing engines, routes & stories are re-run and merged…";
   }
   if (elStatusRunningTimer) elStatusRunningTimer.textContent = "0.0s";
   if (elStatusPhasePills) elStatusPhasePills.innerHTML = "";
@@ -5823,20 +5824,20 @@ async function runFailedOnlyVerification() {
     const data = await res.json();
     if (!res.ok || data.error) {
       setVerifyUiBusy(false);
-      showStageBanner(`<strong>Nur-Fehler-Prüfung fehlgeschlagen:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}`, true);
+      showStageBanner(`<strong>Failed-only verification failed:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}`, true);
       return;
     }
     if (data.noop) {
       setVerifyUiBusy(false);
       renderStatusView();
-      showStageBanner(`<span><strong>✓</strong> ${escapeHtml(data.message || "Keine fehlgeschlagenen Checks vorhanden.")}</span>`);
+      showStageBanner(`<span><strong>✓</strong> ${escapeHtml(data.message || "No failed checks to re-run.")}</span>`);
       return;
     }
     if (data.job) applyVerifyJobProgress(data.job);
     verifyPollHandle = setTimeout(() => pollVerificationStatus(false), 200);
   } catch (err) {
     setVerifyUiBusy(false);
-    showStageBanner(`<strong>Nur-Fehler-Prüfung fehlgeschlagen:</strong> ${escapeHtml(err.message || String(err))}`, true);
+    showStageBanner(`<strong>Failed-only verification failed:</strong> ${escapeHtml(err.message || String(err))}`, true);
   }
 }
 
@@ -5874,22 +5875,22 @@ async function runVerification(engineFilter = "all") {
   if (elStatusRunningTitle) {
     elStatusRunningTitle.textContent =
       effEngine === "http-api"
-        ? "Starte HTTP / API Engine…"
+        ? "Starting HTTP / API Engine…"
         : effEngine === "browser"
-          ? "Starte Browser Engine (Playwright)…"
+          ? "Starting Browser Engine (Playwright)…"
           : effEngine === "auon-core"
-            ? "Starte Auon Core…"
-            : "Starte alle aktiven Engines parallel…";
+            ? "Starting Auon Core…"
+            : "Starting all active engines in parallel…";
   }
   if (elStatusRunningDetail) {
     elStatusRunningDetail.textContent =
       effEngine === "http-api"
-        ? "Prüfe API-Routen & @http-Verträge mit allen konfigurierten Accounts…"
+        ? "Verifying API routes & @http contracts with all configured accounts…"
         : effEngine === "browser"
-          ? "Öffne konfigurierte Playwright-Browser (Chromium/Firefox/WebKit) gegen die laufende App…"
+          ? "Launching configured Playwright browsers (Chromium/Firefox/WebKit) against the running app…"
           : effEngine === "auon-core"
-            ? "Prüfe Spec, Logik (@case) & UI-Verträge (@ui.action)…"
-            : "Prüfe alle aktiven Engine-Plugins parallel…";
+            ? "Verifying spec, logic (@case) & UI contracts (@ui.action)…"
+            : "Verifying all active engine plugins in parallel…";
   }
   if (elStatusRunningTimer) elStatusRunningTimer.textContent = "0.0s";
   if (elStatusPhasePills) elStatusPhasePills.innerHTML = "";
@@ -5904,14 +5905,14 @@ async function runVerification(engineFilter = "all") {
     const data = await res.json();
     if (!res.ok || data.error) {
       setVerifyUiBusy(false);
-      showStageBanner(`<strong>Verifikation fehlgeschlagen:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}`, true);
+      showStageBanner(`<strong>Verification failed:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}`, true);
       return;
     }
     if (data.job) applyVerifyJobProgress(data.job);
     verifyPollHandle = setTimeout(() => pollVerificationStatus(false), 200);
   } catch (err) {
     setVerifyUiBusy(false);
-    showStageBanner(`<strong>Verifikation fehlgeschlagen:</strong> ${escapeHtml(err.message || String(err))}`, true);
+    showStageBanner(`<strong>Verification failed:</strong> ${escapeHtml(err.message || String(err))}`, true);
   }
 }
 
@@ -5946,7 +5947,7 @@ if (btnMountHome) {
     const homePage =
       pages.find((p) => p.route === "/[lang]" || p.route === "/") || pages[0];
     if (!homePage) return;
-    setEngineTab("ve-core", false);
+    setEngineTab("auon-core", false);
     setExplorerFilter("pages");
     await handlePageClick(homePage);
   });
@@ -5954,7 +5955,7 @@ if (btnMountHome) {
 
 if (btnMountVerified) {
   btnMountVerified.addEventListener("click", async () => {
-    setEngineTab("ve-core", false);
+    setEngineTab("auon-core", false);
     setExplorerFilter("components", "verified");
     await selectComponentEntry("", "");
   });
@@ -5974,8 +5975,8 @@ for (const btn of document.querySelectorAll(".engine-switch-btn")) {
   });
 }
 
-// VE Core Sub-Navigation (Left Explorer Level 2A)
-for (const tab of document.querySelectorAll("#subnav-ve-core .subnav-tab")) {
+// Auon Core Sub-Navigation (Left Explorer Level 2A)
+for (const tab of document.querySelectorAll("#subnav-auon-core .subnav-tab")) {
   tab.addEventListener("click", () => {
     setExplorerFilter(tab.dataset.filter);
     renderExplorer();
@@ -6063,7 +6064,7 @@ if (btnApiVerifyOne) {
     if (!activeApiRoute) return;
     const targetApi = activeApiRoute;
     btnApiVerifyOne.disabled = true;
-    btnApiVerifyOne.textContent = "Prüfe…";
+    btnApiVerifyOne.textContent = "Verifying…";
     try {
       const res = await fetch("/api/verify-api-route", {
         method: "POST",
@@ -6082,13 +6083,13 @@ if (btnApiVerifyOne) {
         renderStatusView();
         renderApiView();
       } else if (data.error) {
-        showStageBanner(`<strong>API-Prüfung fehlgeschlagen:</strong> ${escapeHtml(data.error)}`, true);
+        showStageBanner(`<strong>API verification failed:</strong> ${escapeHtml(data.error)}`, true);
       }
     } catch (err) {
-      showStageBanner(`<strong>API-Prüfung fehlgeschlagen:</strong> ${escapeHtml(err?.message || String(err))}`, true);
+      showStageBanner(`<strong>API verification failed:</strong> ${escapeHtml(err?.message || String(err))}`, true);
     } finally {
       btnApiVerifyOne.disabled = false;
-      btnApiVerifyOne.textContent = "▶ Route prüfen";
+      btnApiVerifyOne.textContent = "▶ Verify route";
     }
   });
 }
@@ -6157,7 +6158,7 @@ btnEnvReset.addEventListener("click", async () => {
       syncEnvDraftFromEngine();
       iframe.src = `/sandbox/frame.html?t=${Date.now()}`;
       renderAll();
-      showStageBanner("<span><strong>.env Variablen</strong> auf Projekt-Standardwerte zurückgesetzt.</span>");
+      showStageBanner("<span><strong>.env variables</strong> reset to project defaults.</span>");
     }
   } finally {
     btnEnvReset.disabled = false;
@@ -6166,7 +6167,7 @@ btnEnvReset.addEventListener("click", async () => {
 
 btnEnvApply.addEventListener("click", async () => {
   btnEnvApply.disabled = true;
-  btnEnvApply.textContent = "Baue neu…";
+  btnEnvApply.textContent = "Rebuilding…";
   try {
     // Only send non-empty or explicitly modified overrides
     const payloadEnv = {};
@@ -6180,16 +6181,16 @@ btnEnvApply.addEventListener("click", async () => {
     });
     const data = await res.json();
     if (!res.ok || data.error) {
-      showStageBanner(`<strong>.env Rebuild fehlgeschlagen:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}`, true);
+      showStageBanner(`<strong>.env rebuild failed:</strong> ${escapeHtml(data.error || `HTTP ${res.status}`)}`, true);
       return;
     }
     engineState = data;
     syncEnvDraftFromEngine();
     iframe.src = `/sandbox/frame.html?t=${Date.now()}`;
     renderAll();
-    showStageBanner("<span><strong>.env Variablen aktiv</strong> — Sandbox-Bundle deterministisch neu gebaut.</span>");
+    showStageBanner("<span><strong>.env variables active</strong> — sandbox bundle deterministically rebuilt.</span>");
   } finally {
-    btnEnvApply.textContent = "Anwenden & neu bauen";
+    btnEnvApply.textContent = "Apply & rebuild";
     updateEnvIndicators();
   }
 });
@@ -6220,7 +6221,7 @@ btnTraceExport.addEventListener("click", () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${engineState?.spec?.project_name || "ve"}-trace.jsonl`;
+  a.download = `${engineState?.spec?.project_name || "auon"}-trace.jsonl`;
   a.click();
   URL.revokeObjectURL(url);
 });
@@ -6242,7 +6243,7 @@ function matchConcreteRouteToPage(concretePath) {
 }
 
 window.addEventListener("message", (event) => {
-  if (event.data?.source !== "ve-sandbox") return;
+  if (event.data?.source !== "auon-sandbox") return;
   if (event.data.type === "story_progress") {
     storyStepStates[event.data.stepIndex] = { status: event.data.status, detail: event.data.detail || "" };
     renderStoryRunnerCard();
@@ -6251,8 +6252,8 @@ window.addEventListener("message", (event) => {
   if (event.data.type === "story_done") {
     showStageBanner(
       event.data.passed
-        ? `<span><strong>✓ User Story bestanden:</strong> ${escapeHtml(activeStory?.title || event.data.storyId)}</span>`
-        : `<span><strong>✗ User Story fehlgeschlagen:</strong> Prüfe die rot markierten Schritte rechts.</span>`,
+        ? `<span><strong>✓ User Story passed:</strong> ${escapeHtml(activeStory?.title || event.data.storyId)}</span>`
+        : `<span><strong>✗ User Story failed:</strong> Check the red-highlighted steps on the right.</span>`,
       !event.data.passed
     );
     return;
@@ -6262,7 +6263,7 @@ window.addEventListener("message", (event) => {
     if (page) {
       handlePageClick(page);
     } else {
-      showStageBanner(`<span>Keine passende Next.js Page für Route <code>${escapeHtml(event.data.route)}</code> gefunden.</span>`);
+      showStageBanner(`<span>No matching Next.js page found for route <code>${escapeHtml(event.data.route)}</code>.</span>`);
     }
     return;
   }
@@ -6317,7 +6318,7 @@ btnSnapshot.addEventListener("click", async () => {
     if (res.ok && !data.error) {
       engineState = data;
       renderHeaderAndDiagnostics();
-      showStageBanner("<strong>auon.snapshot.json</strong> aktualisiert und gesperrt.");
+      showStageBanner("<strong>auon.snapshot.json</strong> updated and locked.");
     }
   } finally {
     btnSnapshot.disabled = false;

@@ -1,4 +1,4 @@
-// Dogfooding (P7): Die Verification Engine verifiziert die Contracts ihrer eigenen Workbench!
+// Dogfooding (P7): Auon verifies the contracts of its own Workbench!
 
 export type WorkbenchActionResult =
   | { kind: "ok"; passedBranches: number }
@@ -6,7 +6,7 @@ export type WorkbenchActionResult =
   | { kind: "build_error"; message: string };
 
 /**
- * Zustand der Verification Workbench UI.
+ * State of the Verification Workbench UI.
  *
  * @state WorkbenchState
  * @always paused => pendingIntercept != null
@@ -23,7 +23,7 @@ export interface WorkbenchState {
 }
 
 /**
- * Startet die vollständige Headless-Branch-Verifikation über `/api/verify`.
+ * Starts full headless branch verification via `/api/verify`.
  *
  * @http POST /api/verify within 10s
  *   ok: status 200, fields { overall_passed, model_report }
@@ -43,7 +43,7 @@ export async function verifyAllBranches(): Promise<WorkbenchActionResult> {
     driver_report?: { passed_branches?: number };
   };
   if (data.model_report && !data.model_report.spec_valid) {
-    return { kind: "spec_defect", message: "Spec-Prüfung fehlgeschlagen" };
+    return { kind: "spec_defect", message: "Spec check failed" };
   }
   return {
     kind: "ok",
@@ -52,7 +52,7 @@ export async function verifyAllBranches(): Promise<WorkbenchActionResult> {
 }
 
 /**
- * Lädt Analyse & Sandbox-Bundle über `/api/reanalyze` neu.
+ * Reloads analysis & sandbox bundle via `/api/reanalyze`.
  *
  * @http POST /api/reanalyze within 5s
  *   ok: status 200, fields { spec, manifest }
@@ -71,7 +71,7 @@ export async function reanalyzeProject(): Promise<WorkbenchActionResult> {
 }
 
 /**
- * Liefert den aktuellen Engine-Zustand über `/api/state`.
+ * Returns the current engine state via `/api/state`.
  *
  * @http GET /api/state within 1s
  *   ok: status 200, fields { spec, model_report, manifest }

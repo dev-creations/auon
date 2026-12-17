@@ -32,7 +32,7 @@ export const webkitAdapter = {
     const exe = findExactWebKitExe(pw);
     if (!exe) {
       throw new Error(
-        `Kompatibles Playwright WebKit (Safari)-Binary nicht installiert (erwartet: ${pw.webkit.executablePath()}). Installiere es mit: ${this.installHint}`
+        `Compatible Playwright WebKit (Safari) binary not installed (expected: ${pw.webkit.executablePath()}). Install it with: ${this.installHint}`
       );
     }
     const browser = await pw.webkit.launch({

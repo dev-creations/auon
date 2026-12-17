@@ -47,7 +47,7 @@ export function readProjectEnv(projectRoot) {
 }
 
 /**
- * Resolves credentials strictly from the account's declared `.env` keys in `ve.config.json`.
+ * Resolves credentials strictly from the account's declared `.env` keys in `auon.config.json`.
  * Never hardcodes project-specific env variable names in the engine!
  */
 export function resolveAccountEnvCredentials(projectRoot, account) {

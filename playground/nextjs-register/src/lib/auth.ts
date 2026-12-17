@@ -5,7 +5,7 @@ export type RegisterResult =
   | { kind: "network_error" };
 
 /**
- * Registriert einen neuen Benutzer über die Auth-API.
+ * Registers a new user via the Auth API.
  *
  * @param email    valid email
  * @param password length >= 8
@@ -24,10 +24,10 @@ export async function registerUser(
   password: string
 ): Promise<RegisterResult> {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    throw new Error("Ungültige E-Mail-Adresse");
+    throw new Error("Invalid email address");
   }
   if (password.length < 8) {
-    throw new Error("Passwort muss mindestens 8 Zeichen lang sein");
+    throw new Error("Password must be at least 8 characters long");
   }
 
   try {
@@ -45,7 +45,7 @@ export async function registerUser(
       const data = (await response.json()) as { reason?: string };
       return {
         kind: "weak_password",
-        reason: data.reason ?? "Passwort erfüllt nicht die Sicherheitsregeln",
+        reason: data.reason ?? "Password does not meet security requirements",
       };
     }
     if (response.status === 409) {
