@@ -1,68 +1,71 @@
-# Auon (`auon`) — Architektur
+# Auon — Architecture
 
-`auon` ist eine **End-to-End-Verifikations-Engine** (Kern in **Rust**, primäres UI-Target **Next.js / React**), die Spezifikation, UI-Struktur, Business-Logik, HTTP-APIs, echte Browser-E2E-Tests (inkl. co-located `@story` & `@cleanup`) und Live-Laufzeit-Traces über **eine einzige kanonische Zwischenrepräsentation (`SpecIR`)** und ein **einheitliches JSON-RPC-2.0-Driver-Protokoll (`ve-driver-v1`)** zusammenführt.
-
----
-
-## 1. Grundprinzip: 4 Ebenen statt 5 getrennter Sichten
-
-Statt Dokumentation, Unit-Tests, E2E-Tests, Code und Laufzeit als fünf unverbundene Wahrheiten zu pflegen, arbeitet `auon` mit 4 orthogonalen Ebenen:
-
-1. **Verhaltens-Contracts im Code (JSDoc + echte TS-Typen + optionale nicht-invasive Overlays):**
-   - Verträge stehen direkt über den echten Funktionen, Server Actions, API-Routen, Typen und UI-Komponenten (auch an leeren Stubs *vor* der Implementierung) — oder nicht-invasiv in einer externen Overlay-Datei (`--overlay`) für unveränderte Drittprojekte.
-   - **Contract Snapshots (`auon.snapshot.json`)** serialisieren nur die normalisierte Semantik ohne Zeilennummern/Pfade und stoppen stilles Aufweichen als `SNAPSHOT_DRIFT`.
-2. **UI- & API-Projektion (HTML/JSX & Next.js App Router → Rust `oxc`):**
-   - Extrahiert App-Router-Pages unter `app/` **und** `src/app/` (inkl. Route-Groups `(auth)` und dynamischer Parameter `[lang]`), `app/api/**/route.ts`-Handler (Methoden, Statuscodes, Fehlercodes), `<form>`, `<input>`, `react-hook-form` `<FormField>`, `<Alert>`, `role="alert"`, `fetch(...)`, tiefe Client-Proxy-Aufrufe (`authClient.signIn.email`), `next/dynamic` und Komponenten-Props.
-3. **Implementierung (Next.js / TypeScript / beliebige Backends):**
-   - Normaler Produktionscode. Externe Effekte werden vom `Code-UI-Driver` an Modul-, Proxy- oder `fetch`-Grenzen deterministisch abgefangen.
-4. **Austauschbare Driver (`ve-driver-v1`):**
-   - **Model-Driver (`auon-model-checker`):** Reiner Rust-SAT-/Domain-Checker prüft Contracts formal in sich selbst (`VE001`–`VE012`: Exhaustiveness, widersprüchliche `@always`-Invarianten, `@param`/`@throws`-Widersprüche, Branch-Invarianten-Verletzungen, API-Route-Konsistenz) sowie statisch gegen JSX (`VE101`–`VE106`).
-   - **Code-UI-Driver (`runtimes/code-ui-driver`):** Deterministische Next.js-Webanwendung ohne Backend (RSC-sicheres komponenten-skaliertes Bundling, typ-synthetisierte Props, isolierter Temp-Cache, Single-React-Auflösung, Next.js-Shims, Tailwind-v4-Resilienz, P6-Race-Condition-Check, interaktive Auon Workbench).
-   - **HTTP/API-Driver (`auon-driver-http`):** Nativer Rust HTTP/1.1-„curl“-Driver prüft `@http`-Contracts (Status, `within`-Latenz, Body & JSON-Felder) gegen reale Server → `BACKEND_DEFECT`.
-   - **Browser-Driver (`runtimes/browser-driver`):** Echter Headless-Chromium/Playwright-Driver über `ve-driver-v1` Stdio-JSON-RPC → `BROWSER_DEFECT`.
-   - **Runtime-Trace-Driver (`auon-driver-runtime` + `runtimes/trace-sdk`):** Verifiziert korrelierte `flow_id`-JSONL-Laufzeit-Traces, trennt `ENVIRONMENT_DRIFT` von `RUNTIME_BUG` und exportiert minimale Repro-Szenarien.
-   - **Externe Custom Driver (`--external-driver`):** Beliebige Out-of-Process-Driver (z. B. Unity C#-Bridge) über `ve-driver-v1` Stdio-JSON-RPC (siehe [DRIVER_PROTOCOL.md](DRIVER_PROTOCOL.md)).
+`auon` is an **end-to-end verification engine** (core written in **Rust**, with modular runtime and browser plugins) that unifies specifications, UI structure, pure business logic, HTTP APIs, real browser E2E user stories (including co-located `@story` & `@cleanup`), and live runtime traces over a **single canonical intermediate representation (`SpecIR`)** and a **unified JSON-RPC 2.0 driver protocol (`auon-driver-v1`)**.
 
 ---
 
-## 2. Datenfluss
+## 1. Core Principle: 4 Orthogonal Layers
+
+Instead of maintaining documentation, unit tests, E2E tests, implementation, and runtime telemetry as five disconnected truths, `auon` operates across 4 orthogonal layers:
+
+1. **Behavioral Contracts in Code (JSDoc + Real TypeScript Types + Optional Overlays):**
+   - Contracts live directly above real functions, Server Actions, API routes, types, and UI components (even on empty stubs *before* implementation) — or non-invasively in an external overlay file (`--overlay`) for untouched third-party codebases.
+   - **Contract Snapshots (`auon.snapshot.json`)** serialize only normalized semantics (without line numbers or file paths) and catch silent specification weakening as `SNAPSHOT_DRIFT`.
+2. **Modular Runtime & UI/API Projection (`auon-analyzer`):**
+   - Pluggable runtime adapters auto-detect and extract routes, APIs, and framework conventions for **Next.js App Router** (`app/` and `src/app/`, route groups `(auth)`, dynamic parameters `[lang]`, `app/api/**/route.ts`), **Python (FastAPI / Django)**, **PHP (Laravel)**, and **Generic TypeScript**.
+   - Native Rust AST analysis (`oxc_parser`) extracts `<form>`, `<input>`, `react-hook-form` `<FormField>`, `<Alert>`, `role="alert"`, `fetch(...)`, deep client proxy calls (`authClient.signIn.email`), `next/dynamic`, and component props.
+3. **Production Implementation:**
+   - Standard application code. External effects are deterministically intercepted by the `code-ui-driver` at module, proxy, or `fetch` boundaries during isolated sandbox runs.
+4. **Pluggable Engines & Drivers (`EngineRegistry` + `auon-driver-v1`):**
+   - **Model Checker (`auon-model-checker`):** Pure Rust SAT/domain checker formally verifies contracts for internal consistency (`AUON001`–`AUON012`: exhaustiveness, contradictory `@always` invariants, `@param`/`@throws` conflicts, branch invariant violations, API route consistency) and statically against JSX (`AUON101`–`AUON106`).
+   - **Code-UI Driver (`runtimes/code-ui-driver`):** Deterministic React/Next.js sandbox without a backend (RSC-safe component-scoped bundling, type-synthesized props, isolated temp cache, single-React resolution, Next.js shims, Tailwind v4 resilience, double-click race-condition detection, interactive Auon Workbench).
+   - **HTTP/API Driver (`auon-driver-http`):** Native Rust HTTP/1.1 driver verifying `@http` contracts (status, `within` latency, body & JSON fields) against live servers → `BACKEND_DEFECT`.
+   - **Browser Driver (`runtimes/browser-driver`):** Modular Playwright driver supporting **Chromium**, **Firefox**, and **WebKit (Safari)** over `auon-driver-v1` stdio JSON-RPC → `BROWSER_DEFECT`.
+   - **Runtime Trace Driver (`auon-driver-runtime` + `runtimes/trace-sdk`):** Verifies correlated `flow_id` JSONL runtime traces, separates `ENVIRONMENT_DRIFT` from `RUNTIME_BUG`, and exports minimal reproduction scenarios.
+   - **External Custom Drivers (`--external-driver`):** Any out-of-process driver (e.g., Unity C# bridge, mobile harness) speaking `auon-driver-v1` over stdio JSON-RPC (see [DRIVER_PROTOCOL.md](DRIVER_PROTOCOL.md)).
+
+---
+
+## 2. Data Flow
 
 ```text
-  Next.js Projekt (TS/TSX + JSDoc) [+ optional --overlay]
+  Application Codebase (Next.js / Python / Laravel / TS + JSDoc) [+ optional --overlay]
                │
-               ▼  (nativ Rust: oxc_parser + JSDoc/App-Router/API-Extraktor)
+               ▼  (native Rust: oxc_parser + RuntimePlugin registry + JSDoc extractor)
       ┌─────────────────┐
-      │  auon-analyzer  │  ──► TS-Typen, Contracts, JSX-UI-Map, Props, API-Routen
+      │  auon-analyzer  │  ──► TS types, contracts, JSX UI map, props, pages & API routes
       └────────┬────────┘
                ▼
       ┌─────────────────┐
-      │     auon-ir     │  ──► kanonische SpecIR + Contract-Snapshot (auon.snapshot.json)
+      │     auon-ir     │  ──► canonical SpecIR + Contract Snapshot (auon.snapshot.json)
       └────────┬────────┘
                │
        ┌───────┼───────────────┬───────────────────────┬──────────────────────┐
        ▼       ▼               ▼                       ▼                      ▼
 ┌────────────┐ ┌─────────────┐ ┌──────────────┐ ┌──────────────┐ ┌───────────────────┐
-│ auon-model-│ │ Code-UI-    │ │ auon-driver- │ │ Browser /    │ │auon-driver-runtime│
+│ auon-model-│ │ Code-UI     │ │ auon-driver- │ │ Browser /    │ │auon-driver-runtime│
 │ checker    │ │ Driver +    │ │ http         │ │ External RPC │ │ (JSONL + flow_id) │
-│ (SAT/OXC)  │ │ Workbench   │ │ (Rust HTTP)  │ │ (Playwright/ │ │ Drift vs. Bug +   │
-│            │ │             │ │              │ │  Unity SDK)  │ │ Repro-Export      │
+│ (SAT/OXC)  │ │ Workbench   │ │ (Rust HTTP)  │ │ (Chromium /  │ │ Drift vs. Bug +   │
+│            │ │             │ │              │ │  Firefox /   │ │ Repro Export      │
+│            │ │             │ │              │ │  WebKit / …) │ │                   │
 └─────┬──────┘ └──────┬──────┘ └──────┬───────┘ └──────┬───────┘ └─────────┬─────────┘
       └───────────────┴───────────────┴────────────────┴───────────────────┘
                                       ▼
-                       ┌─────────────────────────────┐
-                       │ auon-engine Blame-Pipeline  │
-                       │ + DocGen + CLI (`auon`)     │
-                       └─────────────────────────────┘
+                       ┌──────────────────────────────────────┐
+                       │ auon-engine Blame Pipeline           │
+                       │ + EngineRegistry + SQLite History    │
+                       │ + AI Logs (.auon/logs/) + DocGen/CLI │
+                       └──────────────────────────────────────┘
 ```
 
 ---
 
-## 3. Contract-Syntax (Kurzreferenz)
+## 3. Contract Syntax (Quick Reference)
 
-### Funktionen, Effekte & Client-Proxies
+### Functions, Effects & Client Proxies
 ```ts
 /**
- * Registriert einen neuen Benutzer.
+ * Registers a new user account.
  *
  * @param email    valid email
  * @param password length >= 8
@@ -76,9 +79,9 @@ Statt Dokumentation, Unit-Tests, E2E-Tests, Code und Laufzeit als fünf unverbun
  */
 export async function registerUser(email: string, password: string): Promise<RegisterResult> { ... }
 ```
-Für `fetch`- oder Client-Proxy-Grenzen zusätzlich `@effect POST /api/newsletter` oder `@effect authClient.signIn.email`.
+For `fetch` or client-proxy boundaries, annotate `@effect POST /api/newsletter` or `@effect authClient.signIn.email`.
 
-### UI-Komponenten (inkl. Multi-Step-Sequenzen)
+### UI Components (Including Multi-Step Sequences)
 ```tsx
 /**
  * @ui.action submit -> authClient.signIn.email
@@ -89,7 +92,7 @@ Für `fetch`- oder Client-Proxy-Grenzen zusätzlich `@effect POST /api/newslette
  */
 ```
 
-### HTTP-Endpoints & System-Invarianten
+### HTTP Endpoints & System Invariants
 ```ts
 /**
  * @http POST /api/newsletter within 2s
@@ -105,14 +108,14 @@ Für `fetch`- oder Client-Proxy-Grenzen zusätzlich `@effect POST /api/newslette
 
 ---
 
-## 4. Strikte Fehler-Attribution (Blame-Pipeline)
+## 4. Strict Failure Attribution (Blame Pipeline)
 
-Jeder Fehler wird eindeutig seiner Ursache zugeordnet (ein vorgelagerter `SPEC_DEFECT` blockiert nachgelagerte Driver):
+Every failure is attributed unambiguously to its root layer (an upstream `SPEC_DEFECT` blocks downstream drivers):
 
-1. **`SPEC_DEFECT`** — Widersprüchliche `@always`-Invarianten (`VE008`), unerfüllbare `@param`/`@throws` (`VE009`), Invarianten-brechender Branch (`VE010`), fehlende Union-/Outcome-Abdeckung (`VE001`–`VE007`, `VE011`).
-2. **`SNAPSHOT_DRIFT`** — Semantische Abweichung vom freigegebenen `auon.snapshot.json`.
-3. **`UI_STATIC_DEFECT`** — Statische OXC-Analyse meldet fehlenden Trigger, Effekt-Aufruf, Branch-Behandlung, Alert-Slot oder Router (`VE101`–`VE106`).
-4. **`UI_RUNTIME_DEFECT`** — Deterministischer Code-UI-Driver meldet Orakel-Verletzung, hängenden Submit-Zustand oder Doppelklick-Race-Condition.
-5. **`BACKEND_DEFECT`** — `auon-driver-http` meldet fehlerhaften Status, Latenz-Überschreitung oder fehlende JSON-Felder.
-6. **`BROWSER_DEFECT`** — Echter Playwright/Chromium Browser-Driver meldet Integrations-/Hydration-/Routing-Defekt.
-7. **`ENVIRONMENT_DRIFT` vs. `RUNTIME_BUG`** — `auon-driver-runtime` trennt externe SLA-/Annahmen-Brüche von echten Laufzeit-Invarianten-Fehlern und exportiert minimale Repro-Szenarien.
+1. **`SPEC_DEFECT`** — Contradictory `@always` invariants (`AUON008`), unsatisfiable `@param`/`@throws` (`AUON009`), invariant-violating branch (`AUON010`), or missing union/outcome coverage (`AUON001`–`AUON007`, `AUON011`).
+2. **`SNAPSHOT_DRIFT`** — Semantic deviation from the approved `auon.snapshot.json`.
+3. **`UI_STATIC_DEFECT`** — Static OXC analysis detects a missing trigger, effect call, branch handling, alert slot, or router (`AUON101`–`AUON106`).
+4. **`UI_RUNTIME_DEFECT`** — Deterministic Code-UI driver detects an oracle violation, stuck submitting state, or double-click race condition.
+5. **`BACKEND_DEFECT`** — `auon-driver-http` detects an unexpected status code, latency violation, or missing JSON fields.
+6. **`BROWSER_DEFECT`** — Real Playwright browser driver (Chromium/Firefox/WebKit) detects an integration, hydration, console, layout, `@story`, or routing defect.
+7. **`ENVIRONMENT_DRIFT` vs. `RUNTIME_BUG`** — `auon-driver-runtime` separates external SLA/assumption violations from true runtime invariant bugs and exports minimal reproduction scenarios.

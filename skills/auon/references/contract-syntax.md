@@ -148,7 +148,7 @@ Supported `@ui.action` branch effects:
     }
   },
   "accounts": [
-    { "id": "guest", "label": "Guest (Anonym)", "role": "guest", "auth": "none" },
+    { "id": "guest", "label": "Guest (Anonymous)", "role": "guest", "auth": "none" },
     { "id": "admin", "label": "Admin", "role": "admin", "auth": "env", "email_env": "AUON_ADMIN_EMAIL", "password_env": "AUON_ADMIN_PASSWORD" }
   ]
 }

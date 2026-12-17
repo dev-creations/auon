@@ -10,7 +10,7 @@ Auon turns **co-located JSDoc contracts** inside your production TypeScript/Next
 1. **Pure Business Logic (`@case`)** — directly above domain functions (`lib/**`, `services/**`).
 2. **HTTP / API Contracts (`@http`)** — directly above Next.js Route Handlers (`app/api/**/route.ts`).
 3. **Deterministic UI Branch Contracts (`@ui.action`)** — directly above interactive Client Components (`"use client"`) to verify error/loading/race states without a backend.
-4. **Real Browser E2E User Stories (`@story` + `@cleanup`)** — co-located directly on Next.js `page.tsx` files, executed in real Playwright Chromium against the live app.
+4. **Real Browser E2E User Stories (`@story` + `@cleanup`)** — co-located directly on Next.js `page.tsx` files, executed in real Playwright browsers (Chromium, Firefox, WebKit/Safari) against the live app.
 
 > Read `references/contract-syntax.md` for the complete tag, assertion, config, and CLI reference.
 
@@ -161,7 +161,7 @@ Auon attributes every defect to a strict layer — fix upstream defects first:
 3. **`UI_STATIC_DEFECT`**: Component JSX is missing a trigger, alert slot, effect call, or branch handling declared in `@ui.action`.
 4. **`UI_RUNTIME_DEFECT`**: Sandbox execution detected a wrong DOM outcome, stuck loading state, or double-click race condition.
 5. **`BACKEND_DEFECT`**: Live HTTP/API route returned an unexpected status, exceeded `within`, or missed declared JSON fields.
-6. **`BROWSER_DEFECT`**: Real Chromium run detected a failed `@story` assertion, uncaught JS exception, `console.error` (e.g., Next.js `<Suspense>` boundary missing around runtime `params`/`cookies()`/`headers()`), 5xx response, horizontal overflow, or stalled loading skeletons.
+6. **`BROWSER_DEFECT`**: Real browser run (Chromium, Firefox, or WebKit/Safari) detected a failed `@story` assertion, uncaught JS exception, `console.error` (e.g., Next.js `<Suspense>` boundary missing around runtime `params`/`cookies()`/`headers()`), 5xx response, horizontal overflow, or stalled loading skeletons.
 
 ---
 
