@@ -35,7 +35,9 @@ Auon turns your codebase into a single, executable source of truth:
 - **Rust** (1.78+ / Cargo) — [rustup.rs](https://rustup.rs)
 - **Node.js** (18+ / npm) — required for the Code-UI and Playwright Browser drivers
 
-### 1. Clone & Build the `auon` CLI
+### 1. Install the `auon` CLI
+
+Download a prebuilt binary for Linux, macOS, or Windows from [GitHub Releases](https://github.com/dev-creations/auon/releases), or build from source:
 
 ```bash
 git clone https://github.com/dev-creations/auon.git
@@ -289,6 +291,13 @@ Create an `auon.config.json` in your project root (or configure it directly from
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Driver Protocol (`auon-driver-v1`) & SDK](docs/DRIVER_PROTOCOL.md)
 - [Contract & CLI Reference](skills/auon/references/contract-syntax.md)
+
+## Versioning & Releases
+
+Auon follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/). Releases are automated via [Release Please](https://github.com/googleapis/release-please):
+
+- Pushing `fix:`, `feat:`, or `BREAKING CHANGE` commits to `main` automatically opens/updates a Release PR that bumps `Cargo.toml` (all workspace crates), `runtimes/*/package.json`, `version.txt`, and `CHANGELOG.md`.
+- Merging the Release PR creates a `vX.Y.Z` Git tag, publishes the GitHub Release, and builds + attaches cross-platform `auon` CLI binaries (Linux, macOS, Windows) with SHA-256 checksums.
 
 ## License
 
