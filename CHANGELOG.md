@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/dev-creations/auon/compare/v1.0.0...v1.1.0) (2026-12-19)
+
+
+### Features
+
+* **analyzer:** add Go HTTP and Elixir Phoenix runtime plugins ([5e9184d](https://github.com/dev-creations/auon/commit/5e9184d2f682a04757709fbba2d7b66a7d6fcb23))
+* **workbench:** redesign UI with clean light layout and progressive disclosure ([016a056](https://github.com/dev-creations/auon/commit/016a0567a65402cc37a41105c788e11aecbabac9))
+
 ## 1.0.0 (2026-12-17)
 
 
