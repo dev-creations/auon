@@ -10,5 +10,5 @@
     "noImplicitAny": false,
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["types.d.ts", "modules/**/*.js"]
+  "include": ["types.d.ts", "workbench.js", "modules/**/*.js"]
 }

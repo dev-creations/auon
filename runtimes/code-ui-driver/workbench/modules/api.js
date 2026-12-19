@@ -1,45 +1,150 @@
 // @ts-check
 
-/**
- * Fetches the list of modular browser adapters (Chromium, Firefox, WebKit) and their local install status.
- * @returns {Promise<import("../types.d.ts").BrowserAdapterInfo[]>}
- */
-export async function fetchBrowserEngines() {
+/** @param {string} url @param {RequestInit} [opts] */
+async function fetchJson(url, opts) {
+  const res = await fetch(url, opts);
+  const text = await res.text();
+  let data = null;
   try {
-    const res = await fetch("/api/browser/engines");
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.browsers) ? data.browsers : [];
+    data = text ? JSON.parse(text) : {};
   } catch {
-    return [];
+    data = { raw: text };
   }
+  return { ok: res.ok && !data?.error, status: res.status, data };
 }
 
-/**
- * Fetches the latest configured AI agent logs (`last-run.json` & `failures.md`).
- * @returns {Promise<{ storage?: import("../types.d.ts").StorageConfig, logs_dir?: string, failures_md_path?: string, last_run_json_path?: string, failures_md?: string | null, last_run?: Record<string, any> | null } | null>}
- */
-export async function fetchLatestAgentLogs() {
-  try {
-    const res = await fetch("/api/logs/latest");
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
+export async function fetchState() {
+  const r = await fetchJson("/api/state");
+  return r.data;
 }
 
-/**
- * Persists `auon.config.json` via the Workbench backend.
- * @param {import("../types.d.ts").AuonProjectConfig} config
- * @returns {Promise<{ ok: boolean, data: any }>}
- */
+export async function fetchConfigBundle() {
+  const r = await fetchJson("/api/config");
+  return r.data || {};
+}
+
+/** @param {any} config */
 export async function postAuonConfig(config) {
-  const res = await fetch("/api/config", {
+  return fetchJson("/api/config", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(config),
   });
-  const data = await res.json();
-  return { ok: res.ok && !data.error, data };
+}
+
+export async function fetchBrowserEngines() {
+  const r = await fetchJson("/api/browser/engines");
+  return Array.isArray(r.data?.browsers) ? r.data.browsers : [];
+}
+
+export async function fetchLatestAgentLogs() {
+  const r = await fetchJson("/api/logs/latest");
+  return r.ok ? r.data : null;
+}
+
+export async function fetchHistory(limit = 15) {
+  const r = await fetchJson(`/api/history?limit=${limit}`);
+  return r.data || { runs: [] };
+}
+
+export async function fetchCoverage() {
+  const r = await fetchJson("/api/coverage");
+  return r.data || null;
+}
+
+export async function fetchWatchStatus() {
+  const r = await fetchJson("/api/watch/status");
+  return r.data || { enabled: false };
+}
+
+/** @param {boolean} enabled */
+export async function toggleWatch(enabled) {
+  const r = await fetchJson("/api/watch/toggle", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  return r.data || { enabled };
+}
+
+/** @param {Record<string, any>} payload */
+export async function startVerify(payload = {}) {
+  return fetchJson("/api/verify/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchVerifyStatus() {
+  const r = await fetchJson("/api/verify/status");
+  return r.data || { job: { running: false } };
+}
+
+/** @param {Record<string, any>} payload */
+export async function startBrowserRun(payload) {
+  return fetchJson("/api/browser/run/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** @param {string} jobId */
+export async function fetchBrowserRunStatus(jobId) {
+  const r = await fetchJson(`/api/browser/run/status?id=${encodeURIComponent(jobId)}`);
+  return r.data || null;
+}
+
+/** @param {Record<string, any>} payload */
+export async function verifyApiRoute(payload) {
+  return fetchJson("/api/verify-api-route", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** @param {Record<string, any>} payload */
+export async function invokeApiRoute(payload) {
+  return fetchJson("/api/invoke-api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reanalyzeProject() {
+  return fetchJson("/api/reanalyze", { method: "POST" });
+}
+
+export async function saveSnapshot() {
+  return fetchJson("/api/snapshot", { method: "POST" });
+}
+
+/** @param {Record<string, string>} overrides */
+export async function saveEnvOverrides(overrides) {
+  return fetchJson("/api/env", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ overrides }),
+  });
+}
+
+/** @param {string} name @param {string} file */
+export async function selectSandboxComponent(name, file) {
+  return fetchJson("/api/select-component", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ component: name, file }),
+  });
+}
+
+/** @param {string} accountId @param {string} baseUrl */
+export async function testAccountLogin(accountId, baseUrl) {
+  return fetchJson("/api/live-auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account_id: accountId, base_url: baseUrl, use_env: true }),
+  });
 }
