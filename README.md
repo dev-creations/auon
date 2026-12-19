@@ -17,7 +17,7 @@ Auon turns your codebase into a single, executable source of truth:
   - `@ui.action` & `@effect` — Deterministic UI branch & race-condition contracts above interactive client components (no backend required).
   - `@story` & `@cleanup` — Real end-to-end user journeys co-located on page components, executed in real browsers with guaranteed `try / finally` cleanup and variable capture.
 - **Modular Architecture:**
-  - **Runtime Plugins:** Auto-detects **Next.js (App Router)**, **Python (FastAPI / Django)**, **PHP (Laravel)**, and **Generic TypeScript** — overridable via `auon.config.json`.
+  - **Runtime Plugins:** Auto-detects **Next.js (App Router)**, **Go (net/http / Gin / Chi)**, **Elixir (Phoenix / LiveView)**, **Python (FastAPI / Django)**, **PHP (Laravel)**, and **Generic TypeScript** — overridable via `auon.config.json`.
   - **Browser Matrix:** Pluggable Playwright adapters for **Chromium**, **Firefox**, and **WebKit (Safari)** with live screencast, network inspection, console/hydration checks, and layout overflow detection.
   - **Extensible Engines & Protocol:** Built-in engines (`auon-core`, `http-api`, `browser-e2e`) plus an open JSON-RPC 2.0 protocol (`auon-driver-v1`) for custom external drivers (e.g., Unity, mobile, or custom harnesses).
 - **Strict Blame Attribution:** Every failure is attributed to an exact layer (`SPEC_DEFECT` → `SNAPSHOT_DRIFT` → `UI_STATIC_DEFECT` → `UI_RUNTIME_DEFECT` → `BACKEND_DEFECT` → `BROWSER_DEFECT` → `ENVIRONMENT_DRIFT` / `RUNTIME_BUG`).
@@ -268,7 +268,7 @@ Create an `auon.config.json` in your project root (or configure it directly from
 
 - `crates/` — Rust workspace (8 crates):
   - `auon-ir` — Canonical `SpecIR`, diagnostics, blame layers, dynamic route matching, config (`auon.config.json`), and contract snapshots (`auon.snapshot.json`)
-  - `auon-analyzer` — Native Rust TS/TSX parser (`oxc_parser`), JSDoc contract parser, modular runtime plugins (`nextjs-app-router`, `python-fastapi-django`, `php-laravel`, `generic-ts`), and overlay merger
+  - `auon-analyzer` — Native Rust TS/TSX parser (`oxc_parser`), JSDoc contract parser, modular runtime plugins (`nextjs-app-router`, `go-http`, `elixir-phoenix`, `python-fastapi-django`, `php-laravel`, `generic-ts`), and overlay merger
   - `auon-model-checker` — Pure Rust SAT/domain model checker (`AUON001`–`AUON012`, `AUON101`–`AUON106`) and reusable expression evaluator
   - `auon-driver-proto` — Unified JSON-RPC 2.0 protocol (`auon-driver-v1`), `VerificationDriver` trait, and `StdioJsonRpcDriver`
   - `auon-driver-http` — Native Rust HTTP/1.1 API driver (`BACKEND_DEFECT`)

@@ -361,6 +361,11 @@ fn is_ignored_dir(name: &str) -> bool {
             | "public"
             | "scripts"
             | "load-tests"
+            | "_build"
+            | "deps"
+            | "vendor"
+            | ".elixir_ls"
+            | "e2e"
     )
 }
 

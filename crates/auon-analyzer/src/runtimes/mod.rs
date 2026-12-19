@@ -1,5 +1,7 @@
+pub mod go;
 pub mod laravel;
 pub mod nextjs;
+pub mod phoenix;
 pub mod python;
 
 use std::collections::BTreeMap;
@@ -65,6 +67,8 @@ pub trait RuntimePlugin: Send + Sync {
 pub fn all_runtime_plugins() -> Vec<Box<dyn RuntimePlugin>> {
     vec![
         Box::new(nextjs::NextJsRuntimePlugin),
+        Box::new(phoenix::PhoenixRuntimePlugin),
+        Box::new(go::GoRuntimePlugin),
         Box::new(python::PythonRuntimePlugin),
         Box::new(laravel::LaravelRuntimePlugin),
         Box::new(GenericTsRuntimePlugin),
@@ -79,6 +83,8 @@ pub fn classify_watch_change(runtime_id: &str, rel_path: &str) -> WatchImpact {
         || low.starts_with("next.config.")
         || low == "pyproject.toml"
         || low == "composer.json"
+        || low == "go.mod"
+        || low.ends_with("mix.exs")
     {
         return WatchImpact {
             rule: "Configuration changed".to_string(),

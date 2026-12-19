@@ -111,11 +111,22 @@ pub fn serve_workbench_with_options(
 
     let init_key = bundle_cache_key(&initial_state.manifest);
     let init_out = base_cache_dir.join("wb_bundles").join(&init_key);
-    let initial_cache_dir = driver_runner::build_deterministic_bundle_in_dir(
-        runtime_dir,
-        &initial_state.manifest,
-        &init_out,
-    )?;
+    let initial_cache_dir = if initial_state.manifest.components.is_empty() {
+        let _ = std::fs::create_dir_all(&init_out);
+        init_out.clone()
+    } else {
+        match driver_runner::build_deterministic_bundle_in_dir(
+            runtime_dir,
+            &initial_state.manifest,
+            &init_out,
+        ) {
+            Ok(dir) => dir,
+            Err(_) => {
+                let _ = std::fs::create_dir_all(&init_out);
+                init_out.clone()
+            }
+        }
+    };
 
     let mut initial_bundle_cache = HashMap::new();
     initial_bundle_cache.insert(init_key, initial_cache_dir.clone());
@@ -404,9 +415,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
         }
         (Method::Get, "/api/config") => {
             let cfg = shared.state.read().unwrap().config.clone();
+            let available_runtimes: Vec<serde_json::Value> = auon_analyzer::runtimes::all_runtime_plugins()
+                .into_iter()
+                .map(|p| serde_json::json!({ "id": p.id(), "name": p.name() }))
+                .collect();
             let payload = serde_json::json!({
                 "config": cfg,
                 "live_auth": live_auth_status_json(shared),
+                "available_runtimes": available_runtimes,
             });
             respond_json(request, 200, payload.to_string());
         }

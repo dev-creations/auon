@@ -564,13 +564,18 @@ fn main() -> ExitCode {
 fn print_discovery_report(res: &FullCheckResult) {
     let spec = &res.spec;
     println!("=== Auon Discovery: {} ===", spec.project_name);
-    println!("  Pages (App Router):   {}", spec.pages.len());
+    if let Some(rt) = &spec.runtime {
+        let ver = rt.version.as_deref().map(|v| format!(" ({v})")).unwrap_or_default();
+        println!("  Runtime:              {}{}", rt.name, ver);
+    }
+    println!("  Pages:                {}", spec.pages.len());
     println!("  API Routes:           {}", spec.api_routes.len());
+    println!("  User Flows (@story):  {}", spec.stories.len());
+    println!("  Logic Rules (@case):  {}", spec.logic_cases.len());
     println!("  UI Components:        {} (client: {})",
         spec.ui_components.len(),
         spec.ui_components.iter().filter(|c| c.is_client).count()
     );
-    println!("  Stylesheets:          {}", spec.stylesheets.len());
     println!("  Contracts:            {} functions | {} HTTP | {} invariants",
         spec.functions.len(),
         spec.http_contracts.len(),
