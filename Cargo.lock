@@ -79,7 +79,7 @@ checksum = "d92bec98840b8f03a5ff5413de5293bfcd8bf96467cf5452609f939ec6f5de16"
 
 [[package]]
 name = "auon-analyzer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "auon-ir",
  "oxc_allocator",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "auon-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "auon-engine",
  "auon-ir",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "auon-driver-http"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "auon-driver-proto",
  "auon-ir",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "auon-driver-proto"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "auon-ir",
  "serde",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "auon-driver-runtime"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "auon-driver-proto",
  "auon-ir",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "auon-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "auon-analyzer",
  "auon-driver-http",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "auon-ir"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "hex",
  "serde",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "auon-model-checker"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "auon-ir",
  "serde",
