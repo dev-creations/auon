@@ -129,7 +129,18 @@ pub fn analyze_and_check_with_options(
     project_root: &Path,
     opts: &RunOptions,
 ) -> Result<FullCheckResult, EngineError> {
-    let config = config_store::load_config(project_root)?;
+    let mut config = config_store::load_config(project_root)?;
+    if let Some(ref base_url) = opts.base_url {
+        let trimmed = base_url.trim();
+        if !trimmed.is_empty() {
+            for eng in &mut config.plugins.engines {
+                if eng.kind == "browser" || eng.kind == "http-api" {
+                    eng.base_url = Some(trimmed.to_string());
+                }
+            }
+            config.plugins.auth.base_url = trimmed.to_string();
+        }
+    }
     let runtime_opts = auon_analyzer::runtimes::RuntimeOptions::from_config(&config.plugins.runtime);
     let spec = auon_analyzer::analyze_project_with_runtime(project_root, &opts.overlays, &runtime_opts)?;
     let enforce_snapshot = opts.enforce_snapshot;

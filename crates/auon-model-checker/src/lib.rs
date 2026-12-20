@@ -778,7 +778,9 @@ fn check_http_contract(
                 );
             }
             for case in &hc.cases {
-                if !api_route.observed_statuses.contains(&case.expected_status) {
+                if !api_route.observed_statuses.is_empty()
+                    && !api_route.observed_statuses.contains(&case.expected_status)
+                {
                     diagnostics.push(
                         Diagnostic::warning(
                             "AUON012",
