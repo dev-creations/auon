@@ -1,5 +1,13 @@
 // @ts-check
-import { esc, formatMs, formatTimestamp, classifyBrowserItem } from "./formatters.js";
+import {
+  esc,
+  formatMs,
+  formatTimestamp,
+  classifyBrowserItem,
+  extractBrowserResults,
+  extractApiResults,
+  extractUiResults,
+} from "./formatters.js";
 
 /**
  * Computes calm, high-signal health summary stats across all active verification surfaces.
@@ -13,11 +21,10 @@ export function computeHealthSummary(state) {
   const logic = Array.isArray(spec.logic_cases) ? spec.logic_cases : [];
   const components = Array.isArray(spec.ui_components) ? spec.ui_components : [];
 
-  const browserPages = Array.isArray(state?.browser_report?.pages) ? state.browser_report.pages : [];
-  const browserStories = Array.isArray(state?.browser_report?.stories) ? state.browser_report.stories : [];
-  const apiResults = Array.isArray(state?.api_report?.results) ? state.api_report.results : [];
+  const { pages: browserPages, stories: browserStories } = extractBrowserResults(state);
+  const apiResults = extractApiResults(state);
   const logicResults = Array.isArray(state?.logic_report?.results) ? state.logic_report.results : [];
-  const uiChecks = Array.isArray(state?.driver_report?.checks) ? state.driver_report.checks : [];
+  const uiChecks = extractUiResults(state);
 
   /** @type {Array<{ kind: "flows"|"pages"|"apis"|"logic"|"components", id: string, title: string, reason: string, severity: "fail"|"warn" }>} */
   const attention = [];
@@ -33,17 +40,17 @@ export function computeHealthSummary(state) {
         kind: "pages",
         id: r.route_pattern || r.route || "/",
         title: r.route || r.route_pattern || "/",
-        reason: bad?.detail || bad?.name || r.error || "Page check failed",
+        reason: bad?.detail || bad?.label || bad?.name || r.error || "Page check failed",
         severity: "fail",
       });
     } else if (cls === "warn") {
       pagesWarn++;
-      const w = (r.checks || []).find((c) => c.warning || String(c.name || "").toLowerCase().includes("warning"));
+      const w = (r.checks || []).find((c) => c.warning || String(c.label || c.name || "").toLowerCase().includes("warning"));
       attention.push({
         kind: "pages",
         id: r.route_pattern || r.route || "/",
         title: r.route || r.route_pattern || "/",
-        reason: w?.detail || w?.name || "Runtime warning",
+        reason: w?.detail || w?.label || w?.name || "Runtime warning",
         severity: "warn",
       });
     } else {
@@ -62,7 +69,7 @@ export function computeHealthSummary(state) {
         kind: "flows",
         id: r.id || r.story_id || "",
         title: r.title || r.id || "User Flow",
-        reason: bad?.detail || bad?.name || r.error || "Flow step failed",
+        reason: bad?.detail || bad?.label || bad?.name || r.error || "Flow step failed",
         severity: "fail",
       });
     } else if (cls === "warn") {
@@ -161,6 +168,8 @@ export function renderOverview(root, ctx) {
   let verdictTitle = "Ready to verify your application";
   let verdictSub = `${h.totalDiscovered} checks discovered. Click Run Checks to verify your app.`;
 
+  const waiting = Math.max(0, h.totalDiscovered - h.totalChecked);
+
   if (running) {
     verdictDot = "dot-warn";
     verdictTitle = "Verification in progress…";
@@ -169,11 +178,15 @@ export function renderOverview(root, ctx) {
     if (h.totalFailed > 0) {
       verdictDot = "dot-fail";
       verdictTitle = `${h.totalFailed} check${h.totalFailed === 1 ? " needs" : "s need"} attention`;
-      verdictSub = `${h.totalPassed} passed · ${h.totalFailed} failed${h.totalWarn ? ` · ${h.totalWarn} warnings` : ""}`;
+      verdictSub = `${h.totalPassed} passed · ${h.totalFailed} failed${h.totalWarn ? ` · ${h.totalWarn} warnings` : ""}${waiting ? ` · ${waiting} not run yet` : ""}`;
     } else if (h.totalWarn > 0) {
       verdictDot = "dot-warn";
       verdictTitle = "App healthy with minor warnings";
-      verdictSub = `${h.totalPassed} passed · ${h.totalWarn} warning${h.totalWarn === 1 ? "" : "s"} · 0 failures`;
+      verdictSub = `${h.totalPassed} passed · ${h.totalWarn} warning${h.totalWarn === 1 ? "" : "s"} · 0 failures${waiting ? ` · ${waiting} not run yet` : ""}`;
+    } else if (waiting > 0) {
+      verdictDot = "dot-pass";
+      verdictTitle = `${h.totalPassed} of ${h.totalDiscovered} checks passing`;
+      verdictSub = `${h.totalPassed} verified with zero errors · ${waiting} waiting (click Run Checks to verify all)`;
     } else {
       verdictDot = "dot-pass";
       verdictTitle = "All checks passing";
@@ -186,11 +199,11 @@ export function renderOverview(root, ctx) {
   }
 
   // Segmented pulse bar percentages
-  const denom = Math.max(h.totalChecked, 1);
+  const denom = Math.max(h.totalDiscovered, h.totalChecked, 1);
   const pctPass = h.totalChecked ? (h.totalPassed / denom) * 100 : 0;
   const pctWarn = h.totalChecked ? (h.totalWarn / denom) * 100 : 0;
   const pctFail = h.totalChecked ? (h.totalFailed / denom) * 100 : 0;
-  const pctIdle = h.totalChecked ? 0 : 100;
+  const pctIdle = h.totalChecked ? (waiting / denom) * 100 : 100;
 
   const progressWidth = running ? Math.min(96, Math.max(8, Number(verifyJob?.percent || 12))) : 0;
 
@@ -208,15 +221,18 @@ export function renderOverview(root, ctx) {
   const surfaceCardsHtml = surfaces
     .map((s) => {
       const dot = s.fail > 0 ? "dot-fail" : s.warn > 0 ? "dot-warn" : s.checked > 0 ? "dot-pass" : "dot-idle";
-      const valText = s.checked > 0 ? `${s.pass}/${s.checked}` : `${s.count}`;
+      const totalSurface = Math.max(s.count, s.checked);
+      const valText = s.checked > 0 ? `${s.pass}/${totalSurface}` : `${s.count}`;
       const subText =
         s.fail > 0
           ? `${s.fail} failed`
           : s.warn > 0
             ? `${s.warn} warning${s.warn === 1 ? "" : "s"}`
-            : s.checked > 0
-              ? "All passing"
-              : `${s.count} discovered`;
+            : s.checked > 0 && s.checked < s.count
+              ? `${s.pass} passed · ${s.count - s.checked} waiting`
+              : s.checked > 0
+                ? "All passing"
+                : `${s.count} discovered`;
       return `
         <button type="button" class="surface-card" data-nav-view="${esc(s.view)}">
           <div class="surface-card-head">
@@ -358,7 +374,7 @@ export function renderOverview(root, ctx) {
         ${pctPass > 0 ? `<div class="pulse-seg pass" style="width:${pctPass.toFixed(1)}%"></div>` : ""}
         ${pctWarn > 0 ? `<div class="pulse-seg warn" style="width:${pctWarn.toFixed(1)}%"></div>` : ""}
         ${pctFail > 0 ? `<div class="pulse-seg fail" style="width:${pctFail.toFixed(1)}%"></div>` : ""}
-        ${pctIdle > 0 ? `<div class="pulse-seg idle" style="width:100%"></div>` : ""}
+        ${pctIdle > 0 ? `<div class="pulse-seg idle" style="width:${pctIdle.toFixed(1)}%"></div>` : ""}
       </div>
 
       <div class="pulse-legend">
@@ -366,7 +382,7 @@ export function renderOverview(root, ctx) {
           <span class="legend-item"><span class="status-dot dot-pass"></span> ${h.totalPassed} passed</span>
           ${h.totalWarn ? `<span class="legend-item"><span class="status-dot dot-warn"></span> ${h.totalWarn} warnings</span>` : ""}
           ${h.totalFailed ? `<span class="legend-item"><span class="status-dot dot-fail"></span> ${h.totalFailed} failed</span>` : ""}
-          ${h.totalChecked === 0 ? `<span class="legend-item"><span class="status-dot dot-idle"></span> ${h.totalDiscovered} waiting</span>` : ""}
+          ${waiting > 0 ? `<span class="legend-item"><span class="status-dot dot-idle"></span> ${waiting} waiting</span>` : ""}
         </div>
         <span class="mono-sm muted">${esc(state?.spec?.runtime?.name || "Auto")}</span>
       </div>

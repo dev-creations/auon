@@ -216,6 +216,7 @@ export interface FullCheckResult {
   config: AuonProjectConfig;
   logic_report?: DriverVerificationReport | null;
   api_report?: DriverVerificationReport | null;
+  http_report?: DriverVerificationReport | null;
   story_report?: DriverVerificationReport | null;
   driver_report?: DriverVerificationReport | null;
   browser_report?: DriverVerificationReport | null;

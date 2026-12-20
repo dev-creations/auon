@@ -124,6 +124,211 @@ pub(super) fn merge_browser_reports(
     }
 }
 
+/// Converts a single interactive browser check JSON result (`verify-browser.mjs --single`)
+/// into a canonical `BranchExecutionResult` matching full-suite runs so Overview, Sidebar,
+/// Living Docs, Coverage, and SQLite hydration stay 100% consistent.
+pub(super) fn single_browser_result_to_branch(
+    val: &serde_json::Value,
+    story_id: Option<&str>,
+    story_title: Option<&str>,
+    route_pattern: &str,
+    fallback_route: &str,
+    fallback_account: &str,
+    fallback_browser: &str,
+) -> auon_driver_proto::BranchExecutionResult {
+    let passed = val.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
+    let warning = val.get("warning").and_then(|v| v.as_bool()).unwrap_or(false);
+    let duration_ms = val.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+    let status = val.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+    let account_id = val
+        .get("account_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_account)
+        .to_string();
+    let browser_label = val
+        .get("browser")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_browser)
+        .to_string();
+    let browser_id = val
+        .get("browser_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("chromium")
+        .to_string();
+    let url = val
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or(fallback_route)
+        .to_string();
+    let final_url = val
+        .get("final_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&url)
+        .to_string();
+    let resolved_route = if !fallback_route.is_empty() {
+        fallback_route.to_string()
+    } else if !route_pattern.is_empty() {
+        route_pattern.to_string()
+    } else {
+        "/".to_string()
+    };
+    let effective_route_pattern = if !route_pattern.is_empty() {
+        route_pattern.to_string()
+    } else {
+        resolved_route.clone()
+    };
+
+    let checks: Vec<auon_driver_proto::OracleCheck> = val
+        .get("checks")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|c| auon_driver_proto::OracleCheck {
+                    label: c
+                        .get("label")
+                        .or_else(|| c.get("name"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Check")
+                        .to_string(),
+                    passed: c.get("passed").and_then(|v| v.as_bool()).unwrap_or(false),
+                    detail: c
+                        .get("detail")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let error_text = val
+        .get("error")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            val.get("page_errors")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        });
+    let uncaught_error = val
+        .get("page_errors")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .filter(|s| !s.is_empty());
+
+    let is_story = story_id.is_some();
+    let scenario_id = match story_id {
+        Some(sid) => format!("browser_story::{sid}"),
+        None => format!("browser::{effective_route_pattern}::{account_id}"),
+    };
+    let component = match story_id {
+        Some(sid) => format!("▶ {}", story_title.unwrap_or(sid)),
+        None => resolved_route.clone(),
+    };
+    let outcome = if is_story {
+        if warning {
+            format!("E2E Story · {browser_label} ({account_id} · ⚠ Warning)")
+        } else {
+            format!("E2E Story · {browser_label} ({account_id})")
+        }
+    } else if warning {
+        format!("{browser_label} ({account_id} · ⚠ Warning)")
+    } else {
+        format!("{browser_label} ({account_id})")
+    };
+
+    let trace_data = serde_json::json!({
+        "kind": if is_story { "story" } else { "page" },
+        "story_id": story_id,
+        "route_pattern": effective_route_pattern,
+        "resolved_url": resolved_route,
+        "warning": warning,
+        "browser": browser_label,
+        "browser_id": browser_id,
+        "url": url,
+        "final_url": final_url,
+        "status": status,
+        "account_id": account_id,
+        "layout": val.get("layout").cloned().unwrap_or(serde_json::Value::Null),
+        "screenshot_file": val.get("screenshot_file").cloned().unwrap_or(serde_json::Value::Null),
+        "screenshot_url": val.get("screenshot_url").cloned().unwrap_or(serde_json::Value::Null),
+        "console_logs": val.get("console_logs").cloned().unwrap_or_else(|| serde_json::json!([])),
+        "network_requests": val.get("network_requests").cloned().unwrap_or_else(|| serde_json::json!([])),
+    });
+
+    auon_driver_proto::BranchExecutionResult {
+        scenario_id,
+        flow_id: story_id.unwrap_or("").to_string(),
+        component,
+        outcome,
+        passed,
+        blame: if passed {
+            None
+        } else {
+            Some(auon_ir::BlameLayer::BrowserDefect)
+        },
+        duration_ms,
+        observed: auon_driver_proto::ObservedUiState {
+            route: effective_route_pattern,
+            sync_submitting: false,
+            final_submitting: false,
+            error_text,
+            body_text: val
+                .get("layout")
+                .and_then(|l| l.get("bodyPreview"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            slots: std::collections::BTreeMap::new(),
+            called_effects: Vec::new(),
+            navigation_events: vec![final_url.clone()],
+            uncaught_error,
+        },
+        checks,
+        trace: vec![auon_driver_proto::TraceEvent {
+            at_ms: duration_ms,
+            flow_id: story_id.map(str::to_string),
+            phase: "async".to_string(),
+            kind: "browser_run".to_string(),
+            message: format!("{browser_label} · {final_url} -> HTTP {status} ({duration_ms}ms)"),
+            data: Some(trace_data),
+        }],
+    }
+}
+
+pub(super) fn merge_single_browser_result_into_state(
+    st: &mut crate::FullCheckResult,
+    res: auon_driver_proto::BranchExecutionResult,
+) {
+    let passed = res.passed;
+    let delta = DriverVerificationReport {
+        driver: "browser-e2e".to_string(),
+        passed,
+        total_branches: 1,
+        passed_branches: usize::from(passed),
+        failed_branches: usize::from(!passed),
+        results: vec![res],
+    };
+    st.browser_report = merge_browser_reports(st.browser_report.take(), Some(delta));
+    st.coverage = Some(crate::coverage::compute_coverage(
+        &st.spec,
+        st.logic_report.as_ref(),
+        st.api_report.as_ref(),
+        st.story_report.as_ref(),
+        st.driver_report.as_ref(),
+        st.browser_report.as_ref(),
+    ));
+}
+
 pub(super) fn start_background_verification_targeted(
     shared: &Arc<WorkbenchShared>,
     req: TargetedVerifyRequest,
@@ -448,5 +653,157 @@ pub(super) fn start_background_verification_targeted(
     });
 
     snap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn merges_manual_single_story_run_into_browser_report_and_coverage() {
+        let spec = auon_ir::ProjectSpec {
+            project_name: "demo".into(),
+            root_dir: ".".into(),
+            types: BTreeMap::new(),
+            states: vec![],
+            functions: vec![],
+            ui_components: vec![],
+            pages: vec![auon_ir::PageRoute {
+                route: "/".into(),
+                file_path: "main.go".into(),
+                component_name: None,
+                imported_components: vec![],
+                dynamic_imports: vec![],
+                dynamic_params: vec![],
+                is_async_rsc: false,
+                is_client: false,
+            }],
+            stylesheets: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            env_vars: vec![],
+            stories: vec![auon_ir::UserStorySpec {
+                id: "story_guest_auth".into(),
+                title: "Guest sees auth screen".into(),
+                feature: "Authentication".into(),
+                description: None,
+                target_kind: "page".into(),
+                target: "/".into(),
+                target_file: Some("main.go".into()),
+                props_json: None,
+                role: Some("guest".into()),
+                env_overrides: BTreeMap::new(),
+                steps: vec![],
+                cleanup: vec![],
+                location: auon_ir::SourceLocation {
+                    file: "main.go".into(),
+                    line: 10,
+                    col: 1,
+                },
+            }],
+            logic_cases: vec![],
+            runtime: None,
+            skipped_files: vec![],
+        };
+        let snapshot = auon_ir::ContractSnapshot::from_spec(&spec);
+        let mut st = crate::FullCheckResult {
+            spec,
+            model_report: auon_model_checker::ModelCheckReport {
+                spec_valid: true,
+                ui_static_valid: true,
+                checked_functions: 0,
+                checked_ui_components: 0,
+                checked_invariants: 0,
+                checked_http_contracts: 0,
+                checked_api_routes: 0,
+                diagnostics: vec![],
+            },
+            snapshot,
+            snapshot_diff: None,
+            manifest: auon_driver_proto::BranchManifest {
+                project_name: "demo".into(),
+                root_dir: ".".into(),
+                default_route: "/".into(),
+                selected_page: None,
+                routes: vec![],
+                components: vec![],
+                stylesheets: vec![],
+                effects: vec![],
+                scenarios: vec![],
+                stories: vec![],
+                logic_cases: vec![],
+                api_routes: vec![],
+                http_contracts: vec![],
+                env_vars: BTreeMap::new(),
+                config: None,
+                runtime: None,
+            },
+            config: auon_ir::AuonProjectConfig::default(),
+            active_env: BTreeMap::new(),
+            driver_report: None,
+            logic_report: None,
+            story_report: None,
+            api_report: None,
+            http_report: None,
+            browser_report: None,
+            external_report: None,
+            coverage: None,
+            overall_passed: true,
+            primary_blame: None,
+        };
+
+        let single_json = serde_json::json!({
+            "passed": true,
+            "warning": false,
+            "status": 200,
+            "duration_ms": 420,
+            "account_id": "guest",
+            "browser": "Chromium",
+            "browser_id": "chromium",
+            "url": "http://localhost:8080/",
+            "final_url": "http://localhost:8080/",
+            "screenshot_url": "/api/browser-screenshot/story_guest_auth.png",
+            "checks": [
+                { "label": "1. assert", "passed": true, "detail": "visible" }
+            ],
+            "console_logs": [],
+            "network_requests": []
+        });
+
+        let branch = single_browser_result_to_branch(
+            &single_json,
+            Some("story_guest_auth"),
+            Some("Guest sees auth screen"),
+            "/",
+            "/",
+            "guest",
+            "Chromium",
+        );
+        merge_single_browser_result_into_state(&mut st, branch);
+
+        let br = st.browser_report.as_ref().expect("browser_report populated");
+        assert!(br.passed);
+        assert_eq!(br.total_branches, 1);
+        assert_eq!(br.passed_branches, 1);
+        assert_eq!(br.results[0].scenario_id, "browser_story::story_guest_auth");
+        let data = br.results[0].trace[0].data.as_ref().expect("trace data");
+        assert_eq!(data["kind"], "story");
+        assert_eq!(data["story_id"], "story_guest_auth");
+        assert_eq!(br.results[0].checks[0].label, "1. assert");
+
+        // Re-running the same story replaces instead of duplicating
+        let branch2 = single_browser_result_to_branch(
+            &single_json,
+            Some("story_guest_auth"),
+            Some("Guest sees auth screen"),
+            "/",
+            "/",
+            "guest",
+            "Chromium",
+        );
+        merge_single_browser_result_into_state(&mut st, branch2);
+        assert_eq!(st.browser_report.as_ref().unwrap().results.len(), 1);
+    }
 }
 

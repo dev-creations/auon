@@ -110,7 +110,7 @@ export function renderFlowDetail(root, ctx) {
 
   const stepRowsHtml = steps
     .map((step, idx) => {
-      const check = resultChecks.find((c) => String(c.name || "").startsWith(`${idx + 1}.`));
+      const check = resultChecks.find((c) => String(c.label || c.name || "").startsWith(`${idx + 1}.`));
       const rowCls = check ? (check.passed ? "step-pass" : "step-fail") : "";
       const marker = check ? (check.passed ? "✓" : "✗") : String(idx + 1);
       return `
@@ -193,7 +193,7 @@ export function renderFlowDetail(root, ctx) {
                        <div class="check-row-main">
                          <span class="status-dot ${c.passed ? (c.warning ? "dot-warn" : "dot-pass") : "dot-fail"}" style="margin-top:6px"></span>
                          <div class="check-row-copy">
-                           <div class="check-row-title">${esc(c.name)}</div>
+                           <div class="check-row-title">${esc(c.label || c.name || "Check")}</div>
                            ${c.detail ? `<div class="check-row-detail">${esc(c.detail)}</div>` : ""}
                          </div>
                        </div>
@@ -261,27 +261,27 @@ export function renderPageDetail(root, ctx) {
   const checks = Array.isArray(result?.checks) ? result.checks : [];
   const checksHtml = checks.length
     ? `<div class="card">
-         <div class="card-head">
-           <h2 class="card-title">Health Checks</h2>
-           <span class="mono-sm muted">${result?.http_status ? `HTTP ${esc(result.http_status)}` : ""} ${result?.duration_ms ? `· ${formatMs(result.duration_ms)}` : ""}</span>
-         </div>
-         <div class="check-list">
-           ${checks
-             .map((c) => {
-               const dot = !c.passed ? "dot-fail" : c.warning ? "dot-warn" : "dot-pass";
-               return `
-                 <div class="check-row">
-                   <div class="check-row-main">
-                     <span class="status-dot ${dot}" style="margin-top:6px"></span>
-                     <div class="check-row-copy">
-                       <div class="check-row-title">${esc(c.name)}</div>
-                       ${c.detail ? `<div class="check-row-detail">${esc(c.detail)}</div>` : ""}
+           <div class="card-head">
+             <h2 class="card-title">Health Checks</h2>
+             <span class="mono-sm muted">${(result?.http_status ?? result?.status) ? `HTTP ${esc(result?.http_status ?? result?.status)}` : ""} ${result?.duration_ms ? `· ${formatMs(result.duration_ms)}` : ""}</span>
+           </div>
+           <div class="check-list">
+             ${checks
+               .map((c) => {
+                 const dot = !c.passed ? "dot-fail" : c.warning ? "dot-warn" : "dot-pass";
+                 return `
+                   <div class="check-row">
+                     <div class="check-row-main">
+                       <span class="status-dot ${dot}" style="margin-top:6px"></span>
+                       <div class="check-row-copy">
+                         <div class="check-row-title">${esc(c.label || c.name || "Check")}</div>
+                         ${c.detail ? `<div class="check-row-detail">${esc(c.detail)}</div>` : ""}
+                       </div>
                      </div>
-                   </div>
-                 </div>`;
-             })
-             .join("")}
-         </div>
+                   </div>`;
+               })
+               .join("")}
+           </div>
        </div>`
     : "";
 

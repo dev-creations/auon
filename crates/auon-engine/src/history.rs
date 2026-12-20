@@ -488,27 +488,39 @@ impl HistoryStore {
     }
 
     pub fn load_single_runs(&self) -> Result<serde_json::Map<String, serde_json::Value>, EngineError> {
+        let mut map = serde_json::Map::new();
+        for (key, _kind, _ts, val) in self.load_single_runs_with_meta()? {
+            map.insert(key, val);
+        }
+        Ok(map)
+    }
+
+    pub fn load_single_runs_with_meta(
+        &self,
+    ) -> Result<Vec<(String, String, i64, serde_json::Value)>, EngineError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
-            .prepare("SELECT target_key, result_json FROM single_runs ORDER BY updated_at_ms DESC LIMIT 200")
+            .prepare("SELECT target_key, kind, updated_at_ms, result_json FROM single_runs ORDER BY updated_at_ms ASC LIMIT 200")
             .map_err(|e| EngineError::Driver(format!("SQLite single_runs query failed: {e}")))?;
         let mut rows = stmt
             .query([])
             .map_err(|e| EngineError::Driver(format!("SQLite query failed: {e}")))?;
-        let mut map = serde_json::Map::new();
+        let mut out = Vec::new();
         while let Some(row) = rows
             .next()
             .map_err(|e| EngineError::Driver(format!("SQLite row error: {e}")))?
         {
             let key: String = row.get(0).unwrap_or_default();
-            let raw: String = row.get(1).unwrap_or_default();
+            let kind: String = row.get(1).unwrap_or_default();
+            let updated_at_ms: i64 = row.get(2).unwrap_or(0);
+            let raw: String = row.get(3).unwrap_or_default();
             if !key.is_empty() {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    map.insert(key, val);
+                    out.push((key, kind, updated_at_ms, val));
                 }
             }
         }
-        Ok(map)
+        Ok(out)
     }
 
     pub fn list_runs(&self, limit: usize) -> Result<HistoryOverview, EngineError> {

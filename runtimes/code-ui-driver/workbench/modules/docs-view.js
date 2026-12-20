@@ -1,5 +1,5 @@
 // @ts-check
-import { esc, formatStepHuman, classifyBrowserItem } from "./formatters.js";
+import { esc, formatStepHuman, classifyBrowserItem, extractBrowserResults } from "./formatters.js";
 
 /**
  * Renders Living Product Documentation cleanly in the editorial light layout.
@@ -14,7 +14,7 @@ export function renderDocsView(root, state, opts) {
   const logicCases = Array.isArray(spec.logic_cases) ? spec.logic_cases : [];
 
   const storyResults = new Map();
-  for (const s of state?.browser_report?.stories || []) {
+  for (const s of extractBrowserResults(state).stories) {
     storyResults.set(s.id || s.story_id, s);
   }
 

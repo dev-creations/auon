@@ -28,7 +28,8 @@ use http_util::{
     validate_target_base_url, validate_workbench_request, write_or_recover, MAX_JSON_BODY_BYTES,
 };
 use verify::{
-    build_failed_only_verify_request, start_background_verification_targeted,
+    build_failed_only_verify_request, merge_single_browser_result_into_state,
+    single_browser_result_to_branch, start_background_verification_targeted,
     TargetedVerifyRequest, VerifyJobState,
 };
 use watch::{build_watch_state_from_runtime, scan_watched_files, spawn_runtime_watcher_thread, WatchState};
@@ -94,21 +95,72 @@ pub fn serve_workbench_with_options(
     // Hydrate latest persisted verification run from configured project-local SQLite (default: .auon/history.sqlite)
     let history = match crate::history::HistoryStore::open_with_storage(project_root, &initial_state.config.storage) {
         Ok(store) => {
+            let mut latest_run_ms: i64 = 0;
             if let Ok(Some(latest)) = store.load_latest_reports() {
+                latest_run_ms = latest.created_at_ms;
                 initial_state.logic_report = latest.logic_report;
                 initial_state.api_report = latest.api_report;
                 initial_state.story_report = latest.story_report;
                 initial_state.driver_report = latest.driver_report;
                 initial_state.browser_report = latest.browser_report;
-                initial_state.coverage = Some(crate::coverage::compute_coverage(
-                    &initial_state.spec,
-                    initial_state.logic_report.as_ref(),
-                    initial_state.api_report.as_ref(),
-                    initial_state.story_report.as_ref(),
-                    initial_state.driver_report.as_ref(),
-                    initial_state.browser_report.as_ref(),
-                ));
             }
+            // Also hydrate manual single-flow / single-page runs performed after the last full run
+            if let Ok(singles) = store.load_single_runs_with_meta() {
+                for (target_key, kind, updated_at_ms, val) in singles {
+                    if updated_at_ms < latest_run_ms {
+                        continue;
+                    }
+                    if kind != "browser_story" && kind != "browser_page" {
+                        continue;
+                    }
+                    let story_id_owned = if kind == "browser_story" {
+                        val.get("story_id")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .or_else(|| target_key.strip_prefix("story::").map(|s| s.to_string()))
+                    } else {
+                        None
+                    };
+                    let story_title = story_id_owned.as_deref().and_then(|sid| {
+                        initial_state
+                            .spec
+                            .stories
+                            .iter()
+                            .find(|s| s.id == sid)
+                            .map(|s| s.title.clone())
+                    });
+                    let route_pattern = val
+                        .get("route_pattern")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| val.get("route").and_then(|v| v.as_str()))
+                        .unwrap_or_else(|| {
+                            if kind == "browser_page" {
+                                target_key.as_str()
+                            } else {
+                                "/"
+                            }
+                        })
+                        .to_string();
+                    let branch = single_browser_result_to_branch(
+                        &val,
+                        story_id_owned.as_deref(),
+                        story_title.as_deref(),
+                        &route_pattern,
+                        &route_pattern,
+                        "guest",
+                        "Chromium",
+                    );
+                    merge_single_browser_result_into_state(&mut initial_state, branch);
+                }
+            }
+            initial_state.coverage = Some(crate::coverage::compute_coverage(
+                &initial_state.spec,
+                initial_state.logic_report.as_ref(),
+                initial_state.api_report.as_ref(),
+                initial_state.story_report.as_ref(),
+                initial_state.driver_report.as_ref(),
+                initial_state.browser_report.as_ref(),
+            ));
             Some(store)
         }
         Err(_) => None,
@@ -1131,22 +1183,52 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 jobs.insert(job_id.clone(), initial_job.clone());
             }
 
+            // Also support legacy `{ story: { id, ... } }` payload by hoisting `story_id`
+            if parsed.get("story_id").and_then(|v| v.as_str()).is_none() {
+                if let Some(sid) = parsed
+                    .get("story")
+                    .and_then(|s| s.get("id"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                {
+                    if let Some(obj) = parsed.as_object_mut() {
+                        obj.insert("story_id".to_string(), serde_json::Value::String(sid));
+                    }
+                }
+            }
+            let story_id_bg = parsed
+                .get("story_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            let story_title_bg = story_id_bg.as_deref().and_then(|sid| {
+                let st = read_or_recover(&shared.state);
+                st.spec
+                    .stories
+                    .iter()
+                    .find(|s| s.id == sid)
+                    .map(|s| s.title.clone())
+            });
+            let route_pattern_bg = parsed
+                .get("route_pattern")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| req_route.clone());
             let target_key_bg = parsed
                 .get("target_key")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
-                .or_else(|| {
-                    parsed
-                        .get("story_id")
-                        .and_then(|v| v.as_str())
-                        .map(|s| format!("story::{s}"))
-                })
-                .unwrap_or_else(|| req_route.clone());
-            let single_kind_bg = if parsed.get("story_id").is_some() {
+                .or_else(|| story_id_bg.as_ref().map(|s| format!("story::{s}")))
+                .unwrap_or_else(|| route_pattern_bg.clone());
+            let single_kind_bg = if story_id_bg.is_some() {
                 "browser_story".to_string()
             } else {
                 "browser_page".to_string()
             };
+            let account_id_bg = account_id.clone();
+            let req_route_bg = req_route.clone();
+            let req_browser_bg = req_browser_lbl.to_string();
             let final_json = parsed.to_string();
             let shared_bg = Arc::clone(shared);
             let job_id_bg = job_id.clone();
@@ -1195,19 +1277,49 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     Some(&job_id_bg),
                     Some(&on_live),
                 );
+                // Merge into shared.state & SQLite BEFORE marking job.running = false
+                // so the UI's immediate refreshAllData() always reads the updated browser_report!
+                let prepared_ok = match res {
+                    Ok(mut val) => {
+                        if let Some(obj) = val.as_object_mut() {
+                            if let Some(ref sid) = story_id_bg {
+                                obj.entry("story_id".to_string())
+                                    .or_insert_with(|| serde_json::Value::String(sid.clone()));
+                            }
+                            obj.entry("route_pattern".to_string())
+                                .or_insert_with(|| serde_json::Value::String(route_pattern_bg.clone()));
+                        }
+                        let branch = single_browser_result_to_branch(
+                            &val,
+                            story_id_bg.as_deref(),
+                            story_title_bg.as_deref(),
+                            &route_pattern_bg,
+                            &req_route_bg,
+                            &account_id_bg,
+                            &req_browser_bg,
+                        );
+                        if let Some(hist) = &shared_bg.history {
+                            let passed = val.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
+                            let warn = val.get("warning").and_then(|v| v.as_bool()).unwrap_or(false);
+                            let status = if !passed { "fail" } else if warn { "warn" } else { "pass" };
+                            let _ = hist.record_single_run(&target_key_bg, &single_kind_bg, status, &val);
+                        }
+                        {
+                            let mut st = write_or_recover(&shared_bg.state);
+                            merge_single_browser_result_into_state(&mut st, branch);
+                        }
+                        Ok(val)
+                    }
+                    Err(err) => Err(err),
+                };
+
                 let mut jobs = lock_or_recover(&shared_bg.browser_jobs);
                 if let Some(j) = jobs.get_mut(&job_id_bg) {
                     j.running = false;
                     j.finished = true;
                     j.elapsed_ms = now_epoch_ms().saturating_sub(j.started_at_ms);
-                    match res {
+                    match prepared_ok {
                         Ok(val) => {
-                            if let Some(hist) = &shared_bg.history {
-                                let passed = val.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
-                                let warn = val.get("warning").and_then(|v| v.as_bool()).unwrap_or(false);
-                                let status = if !passed { "fail" } else if warn { "warn" } else { "pass" };
-                                let _ = hist.record_single_run(&target_key_bg, &single_kind_bg, status, &val);
-                            }
                             j.phase = "Completed".to_string();
                             j.result = Some(val);
                         }
@@ -1320,6 +1432,34 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 }
             }
 
+            if parsed.get("story_id").and_then(|v| v.as_str()).is_none() {
+                if let Some(sid) = parsed
+                    .get("story")
+                    .and_then(|s| s.get("id"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                {
+                    if let Some(obj) = parsed.as_object_mut() {
+                        obj.insert("story_id".to_string(), serde_json::Value::String(sid));
+                    }
+                }
+            }
+            let sync_story_id = parsed
+                .get("story_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            let sync_route = parsed
+                .get("route")
+                .and_then(|v| v.as_str())
+                .unwrap_or("/")
+                .to_string();
+            let sync_route_pattern = parsed
+                .get("route_pattern")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&sync_route)
+                .to_string();
             let final_json = parsed.to_string();
             match driver_runner::run_single_browser_check(
                 &shared.project_root,
@@ -1328,6 +1468,46 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 &final_json,
             ) {
                 Ok(mut val) => {
+                    if let Some(obj) = val.as_object_mut() {
+                        if let Some(ref sid) = sync_story_id {
+                            obj.entry("story_id".to_string())
+                                .or_insert_with(|| serde_json::Value::String(sid.clone()));
+                        }
+                        obj.entry("route_pattern".to_string())
+                            .or_insert_with(|| serde_json::Value::String(sync_route_pattern.clone()));
+                    }
+                    let story_title = sync_story_id.as_deref().and_then(|sid| {
+                        let st = read_or_recover(&shared.state);
+                        st.spec.stories.iter().find(|s| s.id == sid).map(|s| s.title.clone())
+                    });
+                    let branch = single_browser_result_to_branch(
+                        &val,
+                        sync_story_id.as_deref(),
+                        story_title.as_deref(),
+                        &sync_route_pattern,
+                        &sync_route,
+                        &account_id,
+                        "Chromium",
+                    );
+                    if let Some(hist) = &shared.history {
+                        let passed = val.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let warn = val.get("warning").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let status = if !passed { "fail" } else if warn { "warn" } else { "pass" };
+                        let tkey = sync_story_id
+                            .as_ref()
+                            .map(|s| format!("story::{s}"))
+                            .unwrap_or_else(|| sync_route_pattern.clone());
+                        let skind = if sync_story_id.is_some() {
+                            "browser_story"
+                        } else {
+                            "browser_page"
+                        };
+                        let _ = hist.record_single_run(&tkey, skind, status, &val);
+                    }
+                    {
+                        let mut st = write_or_recover(&shared.state);
+                        merge_single_browser_result_into_state(&mut st, branch);
+                    }
                     if let Some(obj) = val.as_object_mut() {
                         obj.insert("live_auth".to_string(), live_auth_status_json(shared));
                     }
@@ -1363,9 +1543,31 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                             return;
                         }
                     };
-                    let body =
-                        serde_json::to_string(&new_state).unwrap_or_else(|_| "{}".to_string());
-                    *write_or_recover(&shared.state) = new_state;
+                    let body = {
+                        let mut st = write_or_recover(&shared.state);
+                        let kept_driver = st.driver_report.clone();
+                        let kept_logic = st.logic_report.clone();
+                        let kept_story = st.story_report.clone();
+                        let kept_api = st.api_report.clone();
+                        let kept_http = st.http_report.clone();
+                        let kept_browser = st.browser_report.clone();
+                        *st = new_state;
+                        st.driver_report = kept_driver;
+                        st.logic_report = kept_logic;
+                        st.story_report = kept_story;
+                        st.api_report = kept_api;
+                        st.http_report = kept_http;
+                        st.browser_report = kept_browser;
+                        st.coverage = Some(crate::coverage::compute_coverage(
+                            &st.spec,
+                            st.logic_report.as_ref(),
+                            st.api_report.as_ref(),
+                            st.story_report.as_ref(),
+                            st.driver_report.as_ref(),
+                            st.browser_report.as_ref(),
+                        ));
+                        serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
+                    };
                     *write_or_recover(&shared.cache_dir) = new_cache;
                     respond_json(request, 200, body);
                 }

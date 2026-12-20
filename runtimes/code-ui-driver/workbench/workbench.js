@@ -18,7 +18,13 @@ import {
   saveSnapshot,
   selectSandboxComponent,
 } from "./modules/api.js";
-import { esc, classifyBrowserItem, resolveRoutePath } from "./modules/formatters.js";
+import {
+  esc,
+  classifyBrowserItem,
+  resolveRoutePath,
+  extractBrowserResults,
+  extractApiResults,
+} from "./modules/formatters.js";
 import { computeHealthSummary, renderOverview } from "./modules/overview.js";
 import {
   renderFlowDetail,
@@ -166,7 +172,7 @@ function updateTopbarAndRailCounts() {
     ovDot.className = `status-dot ${h.totalFailed > 0 ? "dot-fail" : h.totalWarn > 0 ? "dot-warn" : h.totalChecked > 0 ? "dot-pass" : "dot-idle"}`;
   }
   if (ovBadge) {
-    ovBadge.textContent = h.totalChecked > 0 ? `${h.totalPassed}/${h.totalChecked}` : "—";
+    ovBadge.textContent = h.totalChecked > 0 ? `${h.totalPassed}/${Math.max(h.totalDiscovered, h.totalChecked)}` : "—";
   }
 
   // Show ONLY categories that actually exist in this project
@@ -215,7 +221,7 @@ function updateTopbarAndRailCounts() {
 function getItemsForActiveCategory() {
   const spec = state?.spec || {};
   if (activeView === "flows") {
-    const resMap = new Map((state?.browser_report?.stories || []).map((r) => [r.id || r.story_id, r]));
+    const resMap = new Map(extractBrowserResults(state).stories.map((r) => [r.id || r.story_id, r]));
     return (spec.stories || []).map((s) => {
       const r = resMap.get(s.id);
       return {
@@ -229,7 +235,7 @@ function getItemsForActiveCategory() {
     });
   }
   if (activeView === "pages") {
-    const resMap = new Map((state?.browser_report?.pages || []).map((r) => [r.route_pattern || r.route, r]));
+    const resMap = new Map(extractBrowserResults(state).pages.map((r) => [r.route_pattern || r.route, r]));
     return (spec.pages || []).map((p) => {
       const r = resMap.get(p.route);
       const seg = p.route.split("/").filter(Boolean)[0] || "Root";
@@ -246,7 +252,7 @@ function getItemsForActiveCategory() {
   if (activeView === "apis") {
     /** @type {Map<string, any>} */
     const resMap = new Map();
-    for (const r of state?.api_report?.results || []) {
+    for (const r of extractApiResults(state)) {
       const compStr = String(r.component || "").trim();
       const routeKey = compStr.includes(" ") ? compStr.split(/\s+/).slice(1).join(" ") : (r.route || compStr);
       const prev = resMap.get(routeKey);
@@ -365,7 +371,7 @@ function renderMainView() {
     const stories = state.spec?.stories || [];
     const story = stories.find((s) => s.id === activeItemId) || stories[0] || null;
     if (story && story.id !== activeItemId) activeItemId = story.id;
-    const lastResult = (state.browser_report?.stories || []).find((r) => (r.id || r.story_id) === story?.id) || null;
+    const lastResult = extractBrowserResults(state).stories.find((r) => (r.id || r.story_id) === story?.id) || null;
     const liveJob = story ? liveBrowserJobs[`story:${story.id}`] || null : null;
     renderFlowDetail(elViewRoot, {
       story,
@@ -387,7 +393,7 @@ function renderMainView() {
     const pages = state.spec?.pages || [];
     const page = pages.find((p) => p.route === activeItemId) || pages[0] || null;
     if (page && page.route !== activeItemId) activeItemId = page.route;
-    const lastResult = (state.browser_report?.pages || []).find((r) => (r.route_pattern || r.route) === page?.route) || null;
+    const lastResult = extractBrowserResults(state).pages.find((r) => (r.route_pattern || r.route) === page?.route) || null;
     const liveJob = page ? liveBrowserJobs[`page:${page.route}`] || null : null;
     renderPageDetail(elViewRoot, {
       page,
@@ -410,7 +416,7 @@ function renderMainView() {
     const apis = state.spec?.api_routes || [];
     const apiRoute = apis.find((a) => a.route === activeItemId) || apis[0] || null;
     if (apiRoute && apiRoute.route !== activeItemId) activeItemId = apiRoute.route;
-    const lastVerifyResult = (state.api_report?.results || []).find((r) => {
+    const lastVerifyResult = extractApiResults(state).find((r) => {
       const compStr = String(r.component || "").trim();
       const routeKey = compStr.includes(" ") ? compStr.split(/\s+/).slice(1).join(" ") : (r.route || compStr);
       return routeKey === apiRoute?.route;
@@ -619,6 +625,8 @@ async function triggerSingleBrowserRun(req) {
     account_id: req.story?.role || selectedAccount,
     browser: selectedBrowser,
     route: req.story ? req.story.target || "/" : req.route || "/",
+    route_pattern: req.story ? req.story.target || "/" : req.routePattern || req.route || "/",
+    story_id: req.story?.id || undefined,
     story: req.story || undefined,
     headless: true,
   };
