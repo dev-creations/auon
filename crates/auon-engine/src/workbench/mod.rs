@@ -703,7 +703,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             // Default mode from project config (and force live_http for non-JS runtimes like Go/Phoenix/Python/Laravel)
             let is_non_js_runtime = matches!(
                 runtime_id.as_str(),
-                "go-http" | "elixir-phoenix" | "python-fastapi-django" | "php-laravel"
+                "go-http" | "elixir-phoenix" | "python-fastapi-django" | "php-laravel" | "rust-web" | "nodejs"
             );
             let cfg_api_mode = cur_manifest
                 .config

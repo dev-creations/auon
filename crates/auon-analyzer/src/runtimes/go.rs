@@ -10,6 +10,7 @@ use auon_ir::{
 };
 
 use super::{RuntimeOptions, RuntimePlugin, WatchImpact};
+use crate::native_comments::{extract_native_contracts_into_spec, CommentLang, RouteHints};
 
 /// Modular runtime plugin for Go HTTP services (`net/http`, Chi, Gin, Echo, Fiber)
 /// with optional embedded SPA frontend (e.g. `web/`).
@@ -62,6 +63,14 @@ impl GoRuntimePlugin {
                 id: "go.web_spa".to_string(),
                 name: "Embedded Web UI Discovery".to_string(),
                 description: "Discovers embedded SPA entrypoints (web/, frontend/) for browser checks"
+                    .to_string(),
+                enabled: true,
+                stats: None,
+            },
+            RuntimeModuleInfo {
+                id: "go.native_comments".to_string(),
+                name: "Native Go Contract Comments".to_string(),
+                description: "Extracts @http, @state, @always and end-of-function @story from // and /* */ comments"
                     .to_string(),
                 enabled: true,
                 stats: None,
@@ -144,52 +153,79 @@ impl RuntimePlugin for GoRuntimePlugin {
         let scan_routes = opts.is_module_enabled("go.http_routes");
         let detect_auth = opts.is_module_enabled("go.auth_mux");
         let scan_spa = opts.is_module_enabled("go.web_spa");
+        let scan_comments = opts.is_module_enabled("go.native_comments");
+
+        let mut go_files: Vec<(String, String)> = Vec::new();
+        for entry in WalkDir::new(root)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                !matches!(
+                    name.as_ref(),
+                    ".git" | "vendor" | "node_modules" | "dist" | "target" | ".auon"
+                )
+            })
+            .filter_map(|e| e.ok())
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !fname.ends_with(".go") || fname.ends_with("_test.go") {
+                continue;
+            }
+            let Ok(src) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            go_files.push((rel, src));
+        }
+        go_files.sort_by(|a, b| a.0.cmp(&b.0));
 
         let mut api_by_route: BTreeMap<String, ApiRouteSpec> = BTreeMap::new();
+        let mut page_routes: BTreeMap<String, PageRoute> = BTreeMap::new();
+        let mut route_hints = RouteHints::default();
 
         if scan_routes {
-            for entry in WalkDir::new(root)
-                .into_iter()
-                .filter_entry(|e| {
-                    let name = e.file_name().to_string_lossy();
-                    !matches!(
-                        name.as_ref(),
-                        ".git" | "vendor" | "node_modules" | "dist" | "target" | ".auon"
-                    )
-                })
-                .filter_map(|e| e.ok())
-            {
-                if !entry.file_type().is_file() {
-                    continue;
-                }
-                let path = entry.path();
-                let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if !fname.ends_with(".go") || fname.ends_with("_test.go") {
-                    continue;
-                }
-                let Ok(src) = std::fs::read_to_string(path) else {
-                    continue;
-                };
+            for (rel, src) in &go_files {
                 if !src.contains("HandleFunc(")
                     && !src.contains(".GET(")
                     && !src.contains(".POST(")
+                    && !src.contains(".PUT(")
+                    && !src.contains(".PATCH(")
+                    && !src.contains(".DELETE(")
                     && !src.contains(".Get(")
                     && !src.contains(".Post(")
+                    && !src.contains(".Put(")
+                    && !src.contains(".Patch(")
+                    && !src.contains(".Delete(")
                 {
                     continue;
                 }
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap_or(path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                extract_go_routes(&rel, &src, detect_auth, &mut api_by_route);
+                extract_go_routes(
+                    rel,
+                    src,
+                    detect_auth,
+                    &mut api_by_route,
+                    &mut page_routes,
+                    &mut route_hints,
+                );
             }
         }
 
         for (_, api) in api_by_route {
             if !spec.api_routes.iter().any(|existing| existing.route == api.route) {
                 spec.api_routes.push(api);
+            }
+        }
+        for (_, page) in page_routes {
+            if !spec.pages.iter().any(|existing| existing.route == page.route) {
+                spec.pages.push(page);
             }
         }
 
@@ -217,6 +253,18 @@ impl RuntimePlugin for GoRuntimePlugin {
                 }
             }
         }
+
+        if scan_comments {
+            for (rel, src) in &go_files {
+                extract_native_contracts_into_spec(
+                    CommentLang::Go,
+                    rel,
+                    src,
+                    &route_hints,
+                    spec,
+                );
+            }
+        }
     }
 
     fn enrich_stats(&self, info: &mut RuntimeInfo, spec: &ProjectSpec, _opts: &RuntimeOptions) {
@@ -231,6 +279,14 @@ impl RuntimePlugin for GoRuntimePlugin {
                 }
                 "go.web_spa" => {
                     m.stats = Some(format!("{} web entrypoints", spec.pages.len()));
+                }
+                "go.native_comments" => {
+                    m.stats = Some(format!(
+                        "{} @http, {} @story, {} @state",
+                        spec.http_contracts.len(),
+                        spec.stories.len(),
+                        spec.states.len()
+                    ));
                 }
                 _ => {}
             }
@@ -262,6 +318,8 @@ fn extract_go_routes(
     src: &str,
     detect_auth: bool,
     api_by_route: &mut BTreeMap<String, ApiRouteSpec>,
+    page_routes: &mut BTreeMap<String, PageRoute>,
+    route_hints: &mut RouteHints,
 ) {
     // Detect sub-mux variables wrapped in auth middleware, e.g. `s.auth.Middleware(authed)`
     let mut authed_receivers: Vec<String> = vec!["authed".to_string(), "protected".to_string(), "authMux".to_string()];
@@ -289,31 +347,94 @@ fn extract_go_routes(
         }
 
         // Pattern 1: Go 1.22+ ServeMux: `mux.HandleFunc("GET /api/v1/health", handler)`
-        if let Some((receiver, method, route)) = parse_go_handlefunc(line) {
+        if let Some((receiver, method, route, handler)) = parse_go_handlefunc(line) {
             let is_auth = detect_auth
                 && authed_receivers
                     .iter()
                     .any(|r| receiver.eq_ignore_ascii_case(r) || receiver.ends_with(&format!(".{r}")));
-            insert_go_api_route(api_by_route, rel_file, line_idx + 1, &method, &route, is_auth);
+            register_go_route(
+                api_by_route,
+                page_routes,
+                route_hints,
+                rel_file,
+                line_idx + 1,
+                &method,
+                &route,
+                handler.as_deref(),
+                is_auth,
+            );
             continue;
         }
 
         // Pattern 2: Chi / Gin / Echo / Fiber: `r.Get("/api/...", handler)` / `r.POST("/api/...", ...)`
-        if let Some((receiver, method, route)) = parse_go_router_method(line) {
+        if let Some((receiver, method, route, handler)) = parse_go_router_method(line) {
             let is_auth = detect_auth
                 && authed_receivers
                     .iter()
                     .any(|r| receiver.eq_ignore_ascii_case(r) || receiver.ends_with(&format!(".{r}")));
-            insert_go_api_route(api_by_route, rel_file, line_idx + 1, &method, &route, is_auth);
+            register_go_route(
+                api_by_route,
+                page_routes,
+                route_hints,
+                rel_file,
+                line_idx + 1,
+                &method,
+                &route,
+                handler.as_deref(),
+                is_auth,
+            );
         }
     }
 }
 
-fn parse_go_handlefunc(line: &str) -> Option<(String, String, String)> {
+fn register_go_route(
+    api_by_route: &mut BTreeMap<String, ApiRouteSpec>,
+    page_routes: &mut BTreeMap<String, PageRoute>,
+    route_hints: &mut RouteHints,
+    rel_file: &str,
+    line: usize,
+    method: &str,
+    route: &str,
+    handler: Option<&str>,
+    auth_required: bool,
+) {
+    let normalized = normalize_go_route(route);
+    if let Some(h) = handler {
+        route_hints.add_handler(h, &normalized);
+    }
+    let is_api = normalized == "/api"
+        || normalized.starts_with("/api/")
+        || normalized == "/health"
+        || normalized == "/healthz"
+        || normalized == "/readyz"
+        || normalized == "/metrics"
+        || method != "GET";
+    if is_api {
+        insert_go_api_route(api_by_route, rel_file, line, method, &normalized, auth_required);
+    } else {
+        let dyn_params = extract_path_params(&normalized)
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        page_routes.entry(normalized.clone()).or_insert_with(|| PageRoute {
+            route: normalized,
+            file_path: rel_file.to_string(),
+            component_name: handler.map(str::to_string),
+            imported_components: Vec::new(),
+            dynamic_imports: Vec::new(),
+            dynamic_params: dyn_params,
+            is_async_rsc: false,
+            is_client: false,
+        });
+    }
+}
+
+fn parse_go_handlefunc(line: &str) -> Option<(String, String, String, Option<String>)> {
     let call_idx = line.find(".HandleFunc(")?;
     let receiver = line[..call_idx].trim().to_string();
     let args = &line[call_idx + ".HandleFunc(".len()..];
-    let first_str = extract_quoted(args)?;
+    let (first_str, after_str) = extract_quoted_with_rest(args)?;
+    let handler = extract_go_handler_arg(after_str);
     let mut parts = first_str.split_whitespace();
     let first = parts.next()?;
     if let Some(second) = parts.next() {
@@ -323,15 +444,15 @@ fn parse_go_handlefunc(line: &str) -> Option<(String, String, String)> {
             "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
         ) && second.starts_with('/')
         {
-            return Some((receiver, method, second.to_string()));
+            return Some((receiver, method, second.to_string(), handler));
         }
-    } else if first.starts_with("/api") {
-        return Some((receiver, "GET".to_string(), first.to_string()));
+    } else if first.starts_with('/') {
+        return Some((receiver, "GET".to_string(), first.to_string(), handler));
     }
     None
 }
 
-fn parse_go_router_method(line: &str) -> Option<(String, String, String)> {
+fn parse_go_router_method(line: &str) -> Option<(String, String, String, Option<String>)> {
     let methods = [
         (".GET(", "GET"),
         (".Get(", "GET"),
@@ -348,9 +469,10 @@ fn parse_go_router_method(line: &str) -> Option<(String, String, String)> {
         if let Some(idx) = line.find(needle) {
             let receiver = line[..idx].trim().to_string();
             let args = &line[idx + needle.len()..];
-            if let Some(route) = extract_quoted(args) {
+            if let Some((route, after_str)) = extract_quoted_with_rest(args) {
                 if route.starts_with('/') {
-                    return Some((receiver, method.to_string(), route));
+                    let handler = extract_go_handler_arg(after_str);
+                    return Some((receiver, method.to_string(), route, handler));
                 }
             }
         }
@@ -358,7 +480,7 @@ fn parse_go_router_method(line: &str) -> Option<(String, String, String)> {
     None
 }
 
-fn extract_quoted(s: &str) -> Option<String> {
+fn extract_quoted_with_rest(s: &str) -> Option<(String, &str)> {
     let trimmed = s.trim_start();
     let quote = trimmed.chars().next()?;
     if quote != '"' && quote != '`' {
@@ -366,7 +488,32 @@ fn extract_quoted(s: &str) -> Option<String> {
     }
     let rest = &trimmed[1..];
     let end = rest.find(quote)?;
-    Some(rest[..end].to_string())
+    Some((rest[..end].to_string(), &rest[end + 1..]))
+}
+
+fn extract_go_handler_arg(after_first_arg: &str) -> Option<String> {
+    let comma = after_first_arg.find(',')?;
+    let rest = after_first_arg[comma + 1..].trim();
+    if rest.starts_with("func(") || rest.starts_with("func ") {
+        return None;
+    }
+    // Take the final comma-separated argument (handles middleware chains like `r.GET("/tasks", authMw, h.ListTasks)`)
+    let end = rest.rfind(')').unwrap_or(rest.len());
+    let arg_slice = rest[..end].trim();
+    let last_arg = arg_slice.rsplit(',').next()?.trim();
+    // Unwrap simple wrapper call like `withAuth(handleTasks)`
+    let unwrapped = if let Some(open) = last_arg.rfind('(') {
+        let inner = last_arg[open + 1..].trim_end_matches(')').trim();
+        if !inner.is_empty() { inner } else { last_arg }
+    } else {
+        last_arg
+    };
+    let ident = unwrapped.rsplit('.').next()?.trim();
+    let clean: String = ident
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if clean.is_empty() { None } else { Some(clean) }
 }
 
 fn insert_go_api_route(
@@ -386,11 +533,7 @@ fn insert_go_api_route(
             route: normalized.clone(),
             file_path: rel_file.to_string(),
             methods: Vec::new(),
-            observed_statuses: if auth_required {
-                vec![200, 401]
-            } else {
-                vec![200]
-            },
+            observed_statuses: Vec::new(),
             observed_error_codes: Vec::new(),
             observed_json_keys: Vec::new(),
             requires_auth: auth_required,
@@ -406,9 +549,6 @@ fn insert_go_api_route(
 
     if auth_required {
         entry.requires_auth = true;
-        if !entry.observed_statuses.contains(&401) {
-            entry.observed_statuses.push(401);
-        }
     }
     if !entry.methods.iter().any(|m| m == method) {
         entry.methods.push(method.to_string());
@@ -525,6 +665,78 @@ func (s *Server) routes() {
         assert_eq!(secrets.methods, vec!["POST"]);
         assert_eq!(spec.pages.len(), 1);
         assert_eq!(spec.pages[0].route, "/");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn extracts_go_native_comments_and_end_of_function_stories_across_files() {
+        let tmp = std::env::temp_dir().join(format!("auon_go_native_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("go.mod"), "module example.com/tasks\n\ngo 1.24\n").unwrap();
+        std::fs::write(
+            tmp.join("main.go"),
+            r#"package main
+import "net/http"
+func main() {
+    mux := http.NewServeMux()
+    mux.HandleFunc("GET /tasks", HandleTasksPage)
+    mux.HandleFunc("GET /api/health", HandleHealth)
+    mux.HandleFunc("POST /api/tasks", HandleCreateTask)
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.join("handlers.go"),
+            r#"package main
+import "net/http"
+
+// @state TaskWorkflow
+// @always status == "done" => title != ""
+type TaskWorkflow struct{}
+
+func HandleTasksPage(w http.ResponseWriter, r *http.Request) {
+    w.Write([]byte("<h1>Tasks</h1>"))
+    // @story Create a task from Go page
+    // @step expect visible "tasks-heading"
+    // @cleanup api DELETE /api/tasks/{{run_id}} -> 204
+}
+
+// @http GET /api/health within 1s
+//   ok: status 200, fields { status }
+func HandleHealth(w http.ResponseWriter, r *http.Request) {}
+"#,
+        )
+        .unwrap();
+
+        let plugin = GoRuntimePlugin;
+        let mut spec = ProjectSpec {
+            project_name: "tasks".into(),
+            root_dir: tmp.to_string_lossy().into(),
+            types: BTreeMap::new(),
+            states: vec![],
+            functions: vec![],
+            ui_components: vec![],
+            pages: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            stylesheets: vec![],
+            env_vars: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            runtime: None,
+            skipped_files: vec![],
+        };
+        plugin.discover_project(&tmp, &mut spec, &RuntimeOptions::default());
+
+        assert!(spec.pages.iter().any(|p| p.route == "/tasks"));
+        assert_eq!(spec.stories.len(), 1);
+        assert_eq!(spec.stories[0].target, "/tasks");
+        assert_eq!(spec.stories[0].target_kind, "page");
+        assert_eq!(spec.http_contracts.len(), 1);
+        assert_eq!(spec.states.len(), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

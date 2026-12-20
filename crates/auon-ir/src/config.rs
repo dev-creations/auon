@@ -201,7 +201,7 @@ impl Default for PluginsConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimePluginConfig {
-    /// `"auto"` | `"nextjs-app-router"` | `"python-fastapi-django"` | `"php-laravel"` | `"generic-ts"`
+    /// `"auto"` | `"nextjs-app-router"` | `"nodejs"` | `"rust-web"` | `"go-http"` | `"python-fastapi-django"` | `"php-laravel"` | `"elixir-phoenix"` | `"generic-ts"`
     #[serde(default = "default_runtime_adapter")]
     pub adapter: String,
     /// Module overrides per runtime (`module_id -> enabled`)

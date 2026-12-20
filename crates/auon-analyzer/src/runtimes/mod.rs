@@ -1,8 +1,10 @@
 pub mod go;
 pub mod laravel;
 pub mod nextjs;
+pub mod nodejs;
 pub mod phoenix;
 pub mod python;
+pub mod rust;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -71,6 +73,8 @@ pub fn all_runtime_plugins() -> Vec<Box<dyn RuntimePlugin>> {
         Box::new(go::GoRuntimePlugin),
         Box::new(python::PythonRuntimePlugin),
         Box::new(laravel::LaravelRuntimePlugin),
+        Box::new(rust::RustRuntimePlugin),
+        Box::new(nodejs::NodeJsRuntimePlugin),
         Box::new(GenericTsRuntimePlugin),
     ]
 }
@@ -84,6 +88,7 @@ pub fn classify_watch_change(runtime_id: &str, rel_path: &str) -> WatchImpact {
         || low == "pyproject.toml"
         || low == "composer.json"
         || low == "go.mod"
+        || low == "cargo.toml"
         || low.ends_with("mix.exs")
     {
         return WatchImpact {

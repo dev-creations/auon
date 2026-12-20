@@ -105,7 +105,7 @@ function getBaseUrl() {
 
 function getApiMode() {
   const rtId = state?.spec?.runtime?.id || "";
-  if (["go-http", "elixir-phoenix", "python-fastapi-django", "php-laravel"].includes(rtId)) {
+  if (["go-http", "elixir-phoenix", "python-fastapi-django", "php-laravel", "rust-web", "nodejs"].includes(rtId)) {
     return "live_http";
   }
   const engines = configData?.plugins?.engines || state?.config?.plugins?.engines || [];

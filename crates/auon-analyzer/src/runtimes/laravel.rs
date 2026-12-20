@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use oxc_ast::ast::Program;
+use walkdir::WalkDir;
 
 use auon_ir::{
     ApiMethodSchema, ApiParamSchema, ApiRouteSpec, PageRoute, ProjectSpec, RuntimeInfo,
@@ -9,6 +10,7 @@ use auon_ir::{
 };
 
 use super::{RuntimeOptions, RuntimePlugin, WatchImpact};
+use crate::native_comments::{extract_native_contracts_into_spec, CommentLang, RouteHints};
 
 /// Modular runtime plugin for PHP Laravel.
 /// - Auto-detection via `artisan` + `composer.json` (`laravel/framework`)
@@ -25,22 +27,31 @@ impl LaravelRuntimePlugin {
             signals.push("artisan CLI found".to_string());
         }
 
-        let mut has_composer_laravel = false;
+        let mut has_composer_php_web = false;
         if let Ok(raw) = std::fs::read_to_string(root.join("composer.json")) {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(ver) = json
-                    .get("require")
-                    .and_then(|r| r.get("laravel/framework"))
-                    .and_then(|v| v.as_str())
-                {
-                    has_composer_laravel = true;
-                    version = Some(ver.trim_start_matches(&['^', '~', '>', '=', ' '][..]).to_string());
-                    signals.push(format!("composer.json: laravel/framework@{ver}"));
+                if let Some(req) = json.get("require").and_then(|r| r.as_object()) {
+                    for pkg in [
+                        "laravel/framework",
+                        "symfony/framework-bundle",
+                        "slim/slim",
+                    ] {
+                        if let Some(ver) = req.get(pkg).and_then(|v| v.as_str()) {
+                            has_composer_php_web = true;
+                            if version.is_none() {
+                                version = Some(
+                                    ver.trim_start_matches(&['^', '~', '>', '=', ' '][..])
+                                        .to_string(),
+                                );
+                            }
+                            signals.push(format!("composer.json: {pkg}@{ver}"));
+                        }
+                    }
                 }
             }
         }
 
-        if has_composer_laravel || (has_artisan && root.join("routes").exists()) {
+        if has_composer_php_web || (has_artisan && root.join("routes").exists()) {
             Some((signals, version))
         } else {
             None
@@ -69,6 +80,14 @@ impl LaravelRuntimePlugin {
                 id: "laravel.middleware_auth".to_string(),
                 name: "Sanctum / Auth Middleware Detection".to_string(),
                 description: "Detects ->middleware('auth...'), auth:sanctum & auth:api protection boundaries"
+                    .to_string(),
+                enabled: true,
+                stats: None,
+            },
+            RuntimeModuleInfo {
+                id: "laravel.native_comments".to_string(),
+                name: "Native PHP Contract Comments".to_string(),
+                description: "Extracts @http, @state, @always and end-of-function @story from /** */, // and # comments"
                     .to_string(),
                 enabled: true,
                 stats: None,
@@ -154,8 +173,10 @@ impl RuntimePlugin for LaravelRuntimePlugin {
         let scan_api = opts.is_module_enabled("laravel.api_routes");
         let scan_web = opts.is_module_enabled("laravel.web_routes");
         let detect_auth = opts.is_module_enabled("laravel.middleware_auth");
+        let scan_comments = opts.is_module_enabled("laravel.native_comments");
 
         let mut api_by_route: BTreeMap<String, ApiRouteSpec> = BTreeMap::new();
+        let mut route_hints = RouteHints::default();
 
         if scan_api {
             let api_file = root.join("routes").join("api.php");
@@ -164,42 +185,52 @@ impl RuntimePlugin for LaravelRuntimePlugin {
                 let mut group_auth = false;
                 for (line_idx, line) in src.lines().enumerate() {
                     let trimmed = line.trim();
-                    if detect_auth && trimmed.contains("middleware(") && trimmed.contains("auth") && trimmed.contains("group(") {
+                    if detect_auth
+                        && trimmed.contains("middleware(")
+                        && trimmed.contains("auth")
+                        && trimmed.contains("group(")
+                    {
                         group_auth = true;
                     }
-                    if let Some((methods, raw_path, line_auth)) = parse_laravel_route_line(trimmed) {
+                    if let Some((methods, raw_path, line_auth, is_resource, target)) =
+                        parse_laravel_route_line(trimmed)
+                    {
                         let full_route = normalize_laravel_route("/api", &raw_path);
                         let requires_auth = detect_auth && (group_auth || line_auth);
-                        let params = extract_laravel_params(&full_route);
-                        let entry = api_by_route.entry(full_route.clone()).or_insert_with(|| ApiRouteSpec {
-                            route: full_route.clone(),
-                            file_path: rel.clone(),
-                            methods: Vec::new(),
-                            observed_statuses: vec![200],
-                            observed_error_codes: Vec::new(),
-                            observed_json_keys: Vec::new(),
-                            requires_auth,
-                            has_rate_limit: src.contains("throttle"),
-                            uses_validation: true,
-                            method_schemas: Vec::new(),
-                            location: SourceLocation {
-                                file: rel.clone(),
-                                line: line_idx + 1,
-                                col: 1,
-                            },
-                        });
-                        for m in methods {
-                            if !entry.methods.contains(&m) {
-                                entry.methods.push(m.clone());
-                                entry.method_schemas.push(ApiMethodSchema {
-                                    method: m,
-                                    requires_auth,
-                                    path_params: params.clone(),
-                                    query_params: Vec::new(),
-                                    body_fields: Vec::new(),
-                                    responses: Vec::new(),
-                                });
+                        if let Some((ref ctrl, ref method_opt)) = target {
+                            if let Some(m) = method_opt {
+                                route_hints.add_qualified(ctrl, m, &full_route);
+                            } else {
+                                route_hints.add_container(ctrl, &full_route);
+                                route_hints.add_qualified(ctrl, "index", &full_route);
+                                route_hints.add_qualified(ctrl, "__invoke", &full_route);
                             }
+                        }
+                        insert_laravel_api_route(
+                            &mut api_by_route,
+                            &rel,
+                            line_idx + 1,
+                            &full_route,
+                            &methods,
+                            requires_auth,
+                            src.contains("throttle"),
+                        );
+                        if is_resource {
+                            let item_route = format!("{full_route}/{{id}}");
+                            insert_laravel_api_route(
+                                &mut api_by_route,
+                                &rel,
+                                line_idx + 1,
+                                &item_route,
+                                &[
+                                    "GET".to_string(),
+                                    "PUT".to_string(),
+                                    "PATCH".to_string(),
+                                    "DELETE".to_string(),
+                                ],
+                                requires_auth,
+                                src.contains("throttle"),
+                            );
                         }
                     }
                 }
@@ -212,9 +243,20 @@ impl RuntimePlugin for LaravelRuntimePlugin {
                 let rel = "routes/web.php".to_string();
                 for line in src.lines() {
                     let trimmed = line.trim();
-                    if let Some((methods, raw_path, _)) = parse_laravel_route_line(trimmed) {
+                    if let Some((methods, raw_path, _, _, target)) =
+                        parse_laravel_route_line(trimmed)
+                    {
+                        let route = normalize_laravel_route("", &raw_path);
+                        if let Some((ref ctrl, ref method_opt)) = target {
+                            if let Some(m) = method_opt {
+                                route_hints.add_qualified(ctrl, m, &route);
+                            } else {
+                                route_hints.add_container(ctrl, &route);
+                                route_hints.add_qualified(ctrl, "index", &route);
+                                route_hints.add_qualified(ctrl, "__invoke", &route);
+                            }
+                        }
                         if methods.iter().any(|m| m == "GET") {
-                            let route = normalize_laravel_route("", &raw_path);
                             if !spec.pages.iter().any(|p| p.route == route) {
                                 let dyn_params = extract_laravel_params(&route)
                                     .into_iter()
@@ -223,7 +265,7 @@ impl RuntimePlugin for LaravelRuntimePlugin {
                                 spec.pages.push(PageRoute {
                                     route,
                                     file_path: rel.clone(),
-                                    component_name: None,
+                                    component_name: target.map(|(c, _)| c),
                                     imported_components: Vec::new(),
                                     dynamic_imports: Vec::new(),
                                     dynamic_params: dyn_params,
@@ -237,9 +279,95 @@ impl RuntimePlugin for LaravelRuntimePlugin {
             }
         }
 
+        // Collect all PHP source files for attribute route extraction (Symfony/PHP 8) and native contracts
+        let mut php_files: Vec<(String, String)> = Vec::new();
+        for entry in WalkDir::new(root)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                !matches!(
+                    name.as_ref(),
+                    ".git" | "vendor" | "storage" | "bootstrap" | "node_modules" | "tests" | ".auon"
+                )
+            })
+            .filter_map(Result::ok)
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !fname.ends_with(".php") || fname.ends_with("Test.php") {
+                continue;
+            }
+            let Ok(src) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            php_files.push((rel, src));
+        }
+        php_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // Extract PHP 8 `#[Route('/...', methods: ['GET'])]` attributes if present
+        if scan_api || scan_web {
+            for (rel, src) in &php_files {
+                for (line_idx, raw_line) in src.lines().enumerate() {
+                    let trimmed = raw_line.trim();
+                    if let Some((methods, raw_path)) = parse_php8_route_attribute(trimmed) {
+                        let route = normalize_laravel_route("", &raw_path);
+                        let is_api = route.starts_with("/api")
+                            || matches!(route.as_str(), "/health" | "/healthz")
+                            || methods.iter().any(|m| m != "GET");
+                        if is_api && scan_api {
+                            insert_laravel_api_route(
+                                &mut api_by_route,
+                                rel,
+                                line_idx + 1,
+                                &route,
+                                &methods,
+                                false,
+                                false,
+                            );
+                        } else if !is_api && scan_web && !spec.pages.iter().any(|p| p.route == route) {
+                            let dyn_params = extract_laravel_params(&route)
+                                .into_iter()
+                                .map(|p| p.name)
+                                .collect();
+                            spec.pages.push(PageRoute {
+                                route,
+                                file_path: rel.clone(),
+                                component_name: None,
+                                imported_components: Vec::new(),
+                                dynamic_imports: Vec::new(),
+                                dynamic_params: dyn_params,
+                                is_async_rsc: false,
+                                is_client: false,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         for (_, api) in api_by_route {
             if !spec.api_routes.iter().any(|existing| existing.route == api.route) {
                 spec.api_routes.push(api);
+            }
+        }
+
+        if scan_comments {
+            for (rel, src) in &php_files {
+                extract_native_contracts_into_spec(
+                    CommentLang::Php,
+                    rel,
+                    src,
+                    &route_hints,
+                    spec,
+                );
             }
         }
     }
@@ -256,6 +384,14 @@ impl RuntimePlugin for LaravelRuntimePlugin {
                 "laravel.middleware_auth" => {
                     let authed = spec.api_routes.iter().filter(|a| a.requires_auth).count();
                     m.stats = Some(format!("{authed} auth-protected APIs"));
+                }
+                "laravel.native_comments" => {
+                    m.stats = Some(format!(
+                        "{} @http, {} @story, {} @state",
+                        spec.http_contracts.len(),
+                        spec.stories.len(),
+                        spec.states.len()
+                    ));
                 }
                 _ => {}
             }
@@ -289,25 +425,74 @@ impl RuntimePlugin for LaravelRuntimePlugin {
     }
 }
 
-fn parse_laravel_route_line(trimmed: &str) -> Option<(Vec<String>, String, bool)> {
+fn insert_laravel_api_route(
+    api_by_route: &mut BTreeMap<String, ApiRouteSpec>,
+    rel: &str,
+    line: usize,
+    full_route: &str,
+    methods: &[String],
+    requires_auth: bool,
+    has_rate_limit: bool,
+) {
+    let params = extract_laravel_params(full_route);
+    let entry = api_by_route
+        .entry(full_route.to_string())
+        .or_insert_with(|| ApiRouteSpec {
+            route: full_route.to_string(),
+            file_path: rel.to_string(),
+            methods: Vec::new(),
+            observed_statuses: Vec::new(),
+            observed_error_codes: Vec::new(),
+            observed_json_keys: Vec::new(),
+            requires_auth,
+            has_rate_limit,
+            uses_validation: true,
+            method_schemas: Vec::new(),
+            location: SourceLocation {
+                file: rel.to_string(),
+                line,
+                col: 1,
+            },
+        });
+    for m in methods {
+        if !entry.methods.contains(m) {
+            entry.methods.push(m.clone());
+            entry.method_schemas.push(ApiMethodSchema {
+                method: m.clone(),
+                requires_auth,
+                path_params: params.clone(),
+                query_params: Vec::new(),
+                body_fields: Vec::new(),
+                responses: Vec::new(),
+            });
+        }
+    }
+}
+
+fn parse_laravel_route_line(
+    trimmed: &str,
+) -> Option<(Vec<String>, String, bool, bool, Option<(String, Option<String>)>)> {
     let line_auth = trimmed.contains("middleware(") && trimmed.contains("auth");
-    for (needle, methods) in [
-        ("Route::get(", vec!["GET"]),
-        ("Route::post(", vec!["POST"]),
-        ("Route::put(", vec!["PUT"]),
-        ("Route::patch(", vec!["PATCH"]),
-        ("Route::delete(", vec!["DELETE"]),
-        ("Route::view(", vec!["GET"]),
-        ("Route::apiResource(", vec!["GET", "POST", "PUT", "DELETE"]),
-        ("Route::resource(", vec!["GET", "POST", "PUT", "DELETE"]),
+    for (needle, methods, is_resource) in [
+        ("Route::get(", vec!["GET"], false),
+        ("Route::post(", vec!["POST"], false),
+        ("Route::put(", vec!["PUT"], false),
+        ("Route::patch(", vec!["PATCH"], false),
+        ("Route::delete(", vec!["DELETE"], false),
+        ("Route::view(", vec!["GET"], false),
+        ("Route::apiResource(", vec!["GET", "POST", "PUT", "DELETE"], true),
+        ("Route::resource(", vec!["GET", "POST", "PUT", "DELETE"], true),
     ] {
         if let Some(pos) = trimmed.find(needle) {
             let after = &trimmed[pos + needle.len()..];
-            if let Some(path) = extract_first_quoted(after) {
+            if let Some((path, rest)) = extract_first_quoted_with_rest(after) {
+                let target = extract_laravel_controller_target(rest);
                 return Some((
                     methods.into_iter().map(|s| s.to_string()).collect(),
                     path,
                     line_auth,
+                    is_resource,
+                    target,
                 ));
             }
         }
@@ -315,16 +500,94 @@ fn parse_laravel_route_line(trimmed: &str) -> Option<(Vec<String>, String, bool)
     None
 }
 
-fn extract_first_quoted(s: &str) -> Option<String> {
-    for q in ['\'', '"'] {
-        if let Some(start) = s.find(q) {
-            let rest = &s[start + 1..];
-            if let Some(end) = rest.find(q) {
-                return Some(rest[..end].to_string());
+fn extract_laravel_controller_target(after_path: &str) -> Option<(String, Option<String>)> {
+    let comma = after_path.find(',')?;
+    let rest = after_path[comma + 1..].trim();
+    // Pattern 1: `[TaskController::class, 'index']`
+    if let Some(bracket) = rest.strip_prefix('[') {
+        let close = bracket.find(']')?;
+        let inner = &bracket[..close];
+        let mut parts = inner.splitn(2, ',');
+        let cls_raw = parts.next()?.trim();
+        let ctrl = cls_raw
+            .strip_suffix("::class")
+            .unwrap_or(cls_raw)
+            .rsplit('\\')
+            .next()?
+            .trim()
+            .to_string();
+        let method = parts.next().and_then(extract_first_quoted);
+        if !ctrl.is_empty() {
+            return Some((ctrl, method));
+        }
+    }
+    // Pattern 2: `TaskController::class`
+    if let Some(cls_pos) = rest.find("::class") {
+        let cls_raw = rest[..cls_pos].trim();
+        let ctrl = cls_raw.rsplit('\\').next()?.trim().to_string();
+        if !ctrl.is_empty() && ctrl.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Some((ctrl, None));
+        }
+    }
+    // Pattern 3: `'TaskController@index'`
+    if let Some(quoted) = extract_first_quoted(rest) {
+        if let Some((cls, method)) = quoted.split_once('@') {
+            let ctrl = cls.rsplit('\\').next().unwrap_or(cls).trim().to_string();
+            let m = method.trim().to_string();
+            if !ctrl.is_empty() && !m.is_empty() {
+                return Some((ctrl, Some(m)));
             }
         }
     }
     None
+}
+
+fn parse_php8_route_attribute(trimmed: &str) -> Option<(Vec<String>, String)> {
+    if !trimmed.starts_with("#[") || !trimmed.to_lowercase().contains("route(") {
+        return None;
+    }
+    let open = trimmed.find('(')?;
+    let args = &trimmed[open + 1..];
+    let path = extract_first_quoted(args)?;
+    let mut methods = Vec::new();
+    for verb in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+        if args.contains(&format!("'{verb}'")) || args.contains(&format!("\"{verb}\"")) {
+            methods.push(verb.to_string());
+        }
+    }
+    if methods.is_empty() {
+        methods.push("GET".to_string());
+    }
+    Some((methods, path))
+}
+
+fn extract_first_quoted_with_rest(s: &str) -> Option<(String, &str)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let q = bytes[i];
+        if q == b'\'' || q == b'"' {
+            let start = i + 1;
+            let mut j = start;
+            while j < bytes.len() && bytes[j] != q {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                    continue;
+                }
+                j += 1;
+            }
+            if j < bytes.len() {
+                return Some((s[start..j].to_string(), &s[j + 1..]));
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_first_quoted(s: &str) -> Option<String> {
+    extract_first_quoted_with_rest(s).map(|(q, _)| q)
 }
 
 fn normalize_laravel_route(prefix: &str, raw: &str) -> String {
@@ -426,6 +689,89 @@ mod tests {
         assert!(spec.api_routes.iter().any(|r| r.route == "/api/cards" && r.methods.contains(&"DELETE".to_string())));
         assert!(spec.pages.iter().any(|p| p.route == "/dashboard"));
         assert!(spec.pages.iter().any(|p| p.route == "/pricing"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_php_native_comments_and_controller_end_of_function_stories() {
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("auon_laravel_native_{ts}"));
+        std::fs::create_dir_all(dir.join("routes")).unwrap();
+        std::fs::create_dir_all(dir.join("app/Http/Controllers")).unwrap();
+        std::fs::write(dir.join("artisan"), "#!/usr/bin/env php\n").unwrap();
+        std::fs::write(
+            dir.join("composer.json"),
+            r#"{ "require": { "php": "^8.4", "laravel/framework": "^12.0" } }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("routes/web.php"),
+            "<?php\nRoute::get('/tasks', [TaskController::class, 'index']);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("routes/api.php"),
+            "<?php\nRoute::get('/health', [TaskController::class, 'health']);\nRoute::post('/tasks', [TaskController::class, 'store']);\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("app/Http/Controllers/TaskController.php"),
+            r#"<?php
+namespace App\Http\Controllers;
+
+/**
+ * @state TaskBoard
+ * @always status == "done" => title != ""
+ */
+class TaskController
+{
+    public function index()
+    {
+        return view('tasks.index');
+        // @story Manage tasks in Laravel
+        // @step expect visible "tasks-heading"
+        // @cleanup api DELETE /api/tasks/{{run_id}} -> 204
+    }
+
+    /**
+     * @http GET /api/health within 1s
+     *   ok: status 200, fields { status }
+     */
+    public function health()
+    {
+        return response()->json(['status' => 'ok']);
+    }
+}
+"#,
+        )
+        .unwrap();
+
+        let plugin = LaravelRuntimePlugin;
+        let mut spec = ProjectSpec {
+            project_name: "laravel-tasks".into(),
+            root_dir: dir.to_string_lossy().into(),
+            types: BTreeMap::new(),
+            states: vec![],
+            functions: vec![],
+            ui_components: vec![],
+            pages: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            stylesheets: vec![],
+            env_vars: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            runtime: None,
+            skipped_files: vec![],
+        };
+        plugin.discover_project(&dir, &mut spec, &RuntimeOptions::default());
+
+        assert_eq!(spec.stories.len(), 1);
+        assert_eq!(spec.stories[0].target, "/tasks");
+        assert_eq!(spec.stories[0].target_kind, "page");
+        assert_eq!(spec.http_contracts.len(), 1);
+        assert_eq!(spec.states.len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

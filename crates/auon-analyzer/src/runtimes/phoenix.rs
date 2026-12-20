@@ -10,6 +10,7 @@ use auon_ir::{
 };
 
 use super::{RuntimeOptions, RuntimePlugin, WatchImpact};
+use crate::native_comments::{extract_native_contracts_into_spec, CommentLang, RouteHints};
 
 /// Modular runtime plugin for Elixir / Phoenix (including LiveView and umbrella/monorepo `apps/web`).
 pub struct PhoenixRuntimePlugin;
@@ -106,6 +107,14 @@ impl PhoenixRuntimePlugin {
                 enabled: true,
                 stats: None,
             },
+            RuntimeModuleInfo {
+                id: "phoenix.native_comments".to_string(),
+                name: "Native Elixir Contract Comments".to_string(),
+                description: "Extracts @http, @state, @always and end-of-function @story from # comments and @doc blocks"
+                    .to_string(),
+                enabled: true,
+                stats: None,
+            },
         ]
     }
 
@@ -184,10 +193,9 @@ impl RuntimePlugin for PhoenixRuntimePlugin {
         let scan_live = opts.is_module_enabled("phoenix.live_routes");
         let scan_api = opts.is_module_enabled("phoenix.api_routes");
         let detect_auth = opts.is_module_enabled("phoenix.auth_pipelines");
+        let scan_comments = opts.is_module_enabled("phoenix.native_comments");
 
-        let mut api_by_route: BTreeMap<String, ApiRouteSpec> = BTreeMap::new();
-        let mut page_routes: BTreeMap<String, PageRoute> = BTreeMap::new();
-
+        let mut ex_files: Vec<(String, String)> = Vec::new();
         for entry in WalkDir::new(root)
             .into_iter()
             .filter_entry(|e| {
@@ -203,8 +211,7 @@ impl RuntimePlugin for PhoenixRuntimePlugin {
                 continue;
             }
             let path = entry.path();
-            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if fname != "router.ex" {
+            if path.extension().and_then(|s| s.to_str()) != Some("ex") {
                 continue;
             }
             let Ok(src) = std::fs::read_to_string(path) else {
@@ -215,14 +222,28 @@ impl RuntimePlugin for PhoenixRuntimePlugin {
                 .unwrap_or(path)
                 .to_string_lossy()
                 .replace('\\', "/");
+            ex_files.push((rel, src));
+        }
+        ex_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut api_by_route: BTreeMap<String, ApiRouteSpec> = BTreeMap::new();
+        let mut page_routes: BTreeMap<String, PageRoute> = BTreeMap::new();
+        let mut route_hints = RouteHints::default();
+
+        for (rel, src) in &ex_files {
+            let fname = rel.rsplit('/').next().unwrap_or(rel);
+            if fname != "router.ex" {
+                continue;
+            }
             parse_phoenix_router(
-                &rel,
-                &src,
+                rel,
+                src,
                 scan_live,
                 scan_api,
                 detect_auth,
                 &mut api_by_route,
                 &mut page_routes,
+                &mut route_hints,
             );
         }
 
@@ -234,6 +255,18 @@ impl RuntimePlugin for PhoenixRuntimePlugin {
         for (_, page) in page_routes {
             if !spec.pages.iter().any(|p| p.route == page.route) {
                 spec.pages.push(page);
+            }
+        }
+
+        if scan_comments {
+            for (rel, src) in &ex_files {
+                extract_native_contracts_into_spec(
+                    CommentLang::Elixir,
+                    rel,
+                    src,
+                    &route_hints,
+                    spec,
+                );
             }
         }
     }
@@ -250,6 +283,14 @@ impl RuntimePlugin for PhoenixRuntimePlugin {
                 }
                 "phoenix.auth_pipelines" => {
                     m.stats = Some(format!("{auth_count} protected API routes"));
+                }
+                "phoenix.native_comments" => {
+                    m.stats = Some(format!(
+                        "{} @http, {} @story, {} @state",
+                        spec.http_contracts.len(),
+                        spec.stories.len(),
+                        spec.states.len()
+                    ));
                 }
                 _ => {}
             }
@@ -293,6 +334,7 @@ fn parse_phoenix_router(
     detect_auth: bool,
     api_by_route: &mut BTreeMap<String, ApiRouteSpec>,
     page_routes: &mut BTreeMap<String, PageRoute>,
+    route_hints: &mut RouteHints,
 ) {
     let mut stack: Vec<ScopeFrame> = Vec::new();
     let mut pending_live_session_auth = false;
@@ -406,8 +448,12 @@ fn parse_phoenix_router(
         // `live "/app/uptime", MonitorLive.Index, :index`
         if let Some(rest) = trimmed.strip_prefix("live ") {
             if scan_live {
-                if let Some(sub) = extract_quoted(rest) {
+                if let Some((sub, after_path)) = extract_quoted_with_rest(rest) {
                     let full = normalize_phoenix_route(&join_paths(&frame.prefix, &sub));
+                    let lv_mod = extract_phoenix_target_module(after_path);
+                    if let Some(ref m) = lv_mod {
+                        route_hints.add_container(m, &full);
+                    }
                     let dyn_params = extract_path_params(&full)
                         .into_iter()
                         .map(|p| p.name)
@@ -415,7 +461,7 @@ fn parse_phoenix_router(
                     page_routes.entry(full.clone()).or_insert_with(|| PageRoute {
                         route: full,
                         file_path: rel_file.to_string(),
-                        component_name: None,
+                        component_name: lv_mod,
                         imported_components: Vec::new(),
                         dynamic_imports: Vec::new(),
                         dynamic_params: dyn_params,
@@ -430,9 +476,17 @@ fn parse_phoenix_router(
         // `resources "/monitors", MonitorController, only: [:index, :show, :create, :update, :delete]`
         if let Some(rest) = trimmed.strip_prefix("resources ") {
             if scan_api && frame.is_api {
-                if let Some(sub) = extract_quoted(rest) {
+                if let Some((sub, after_path)) = extract_quoted_with_rest(rest) {
                     let base = normalize_phoenix_route(&join_paths(&frame.prefix, &sub));
                     let item = normalize_phoenix_route(&format!("{base}/[id]"));
+                    if let Some(ctrl) = extract_phoenix_target_module(after_path) {
+                        route_hints.add_container(&ctrl, &base);
+                        route_hints.add_qualified(&ctrl, "index", &base);
+                        route_hints.add_qualified(&ctrl, "create", &base);
+                        route_hints.add_qualified(&ctrl, "show", &item);
+                        route_hints.add_qualified(&ctrl, "update", &item);
+                        route_hints.add_qualified(&ctrl, "delete", &item);
+                    }
                     let is_auth = detect_auth && frame.is_auth;
                     insert_phoenix_api(api_by_route, rel_file, line_idx + 1, "GET", &base, is_auth);
                     insert_phoenix_api(api_by_route, rel_file, line_idx + 1, "POST", &base, is_auth);
@@ -454,8 +508,16 @@ fn parse_phoenix_router(
         ];
         for (prefix, method) in verb_map {
             if let Some(rest) = trimmed.strip_prefix(prefix) {
-                if let Some(sub) = extract_quoted(rest) {
+                if let Some((sub, after_path)) = extract_quoted_with_rest(rest) {
                     let full = normalize_phoenix_route(&join_paths(&frame.prefix, &sub));
+                    let (ctrl_opt, action_opt) = extract_phoenix_controller_action(after_path);
+                    if let Some(ref ctrl) = ctrl_opt {
+                        if let Some(ref act) = action_opt {
+                            route_hints.add_qualified(ctrl, act, &full);
+                        } else {
+                            route_hints.add_container(ctrl, &full);
+                        }
+                    }
                     let is_auth = detect_auth && frame.is_auth;
                     let is_api_route = frame.is_api
                         || full.starts_with("/api/")
@@ -489,7 +551,7 @@ fn parse_phoenix_router(
                         page_routes.entry(full.clone()).or_insert_with(|| PageRoute {
                             route: full,
                             file_path: rel_file.to_string(),
-                            component_name: None,
+                            component_name: ctrl_opt,
                             imported_components: Vec::new(),
                             dynamic_imports: Vec::new(),
                             dynamic_params: dyn_params,
@@ -519,11 +581,7 @@ fn insert_phoenix_api(
             route: route.to_string(),
             file_path: rel_file.to_string(),
             methods: Vec::new(),
-            observed_statuses: if auth_required {
-                vec![200, 401]
-            } else {
-                vec![200]
-            },
+            observed_statuses: Vec::new(),
             observed_error_codes: Vec::new(),
             observed_json_keys: Vec::new(),
             requires_auth: auth_required,
@@ -539,9 +597,6 @@ fn insert_phoenix_api(
 
     if auth_required {
         entry.requires_auth = true;
-        if !entry.observed_statuses.contains(&401) {
-            entry.observed_statuses.push(401);
-        }
     }
     if !entry.methods.iter().any(|m| m == method) {
         entry.methods.push(method.to_string());
@@ -607,11 +662,49 @@ fn extract_path_params(route: &str) -> Vec<ApiParamSchema> {
     out
 }
 
-fn extract_quoted(s: &str) -> Option<String> {
+fn extract_quoted_with_rest(s: &str) -> Option<(String, &str)> {
     let start = s.find('"')?;
     let rest = &s[start + 1..];
     let end = rest.find('"')?;
-    Some(rest[..end].to_string())
+    Some((rest[..end].to_string(), &rest[end + 1..]))
+}
+
+fn extract_quoted(s: &str) -> Option<String> {
+    extract_quoted_with_rest(s).map(|(q, _)| q)
+}
+
+fn extract_phoenix_target_module(after_path: &str) -> Option<String> {
+    let comma = after_path.find(',')?;
+    let rest = after_path[comma + 1..].trim();
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.')
+        .collect();
+    if token.is_empty() { None } else { Some(token) }
+}
+
+fn extract_phoenix_controller_action(after_path: &str) -> (Option<String>, Option<String>) {
+    let Some(comma1) = after_path.find(',') else {
+        return (None, None);
+    };
+    let rest1 = after_path[comma1 + 1..].trim();
+    let module: String = rest1
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.')
+        .collect();
+    let action = rest1.find(',').and_then(|comma2| {
+        let rest2 = rest1[comma2 + 1..].trim();
+        let after_colon = rest2.strip_prefix(':')?;
+        let name: String = after_colon
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if name.is_empty() { None } else { Some(name) }
+    });
+    (
+        if module.is_empty() { None } else { Some(module) },
+        action,
+    )
 }
 
 #[cfg(test)]
@@ -694,6 +787,100 @@ end
         assert!(!openapi.requires_auth);
         let monitors = spec.api_routes.iter().find(|a| a.route == "/api/v1/monitors").unwrap();
         assert!(monitors.requires_auth);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn extracts_elixir_native_comments_and_liveview_end_of_function_stories() {
+        let tmp = std::env::temp_dir().join(format!("auon_phx_native_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("lib/demo_web/live")).unwrap();
+        std::fs::create_dir_all(tmp.join("lib/demo_web/controllers")).unwrap();
+        std::fs::write(
+            tmp.join("mix.exs"),
+            r#"defmodule Demo.MixProject do
+  def deps do
+    [{:phoenix, "~> 1.7.14"}, {:phoenix_live_view, "~> 1.0"}]
+  end
+end
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.join("lib/demo_web/router.ex"),
+            r#"defmodule DemoWeb.Router do
+  scope "/", DemoWeb do
+    pipe_through :browser
+    live "/tasks", TasksLive.Index, :index
+  end
+  scope "/api", DemoWeb do
+    pipe_through :api
+    get "/health", TaskController, :health
+    resources "/tasks", TaskController, only: [:index, :create, :delete]
+  end
+end
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.join("lib/demo_web/live/tasks_live.ex"),
+            r#"defmodule DemoWeb.TasksLive.Index do
+  use DemoWeb, :live_view
+
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, tasks: [])}
+    # @story Manage tasks in Phoenix LiveView
+    # @step expect visible "tasks-heading"
+    # @cleanup api DELETE /api/tasks/{{run_id}} -> 204
+  end
+end
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.join("lib/demo_web/controllers/task_controller.ex"),
+            r#"defmodule DemoWeb.TaskController do
+  # @state TaskState
+  # @always status == "done" => title != ""
+
+  @doc """
+  @http GET /api/health within 1s
+    ok: status 200, fields { status }
+  """
+  def health(conn, _params) do
+    json(conn, %{status: "ok"})
+  end
+end
+"#,
+        )
+        .unwrap();
+
+        let plugin = PhoenixRuntimePlugin;
+        let mut spec = ProjectSpec {
+            project_name: "demo".into(),
+            root_dir: tmp.to_string_lossy().into(),
+            types: BTreeMap::new(),
+            states: vec![],
+            functions: vec![],
+            ui_components: vec![],
+            pages: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            stylesheets: vec![],
+            env_vars: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            runtime: None,
+            skipped_files: vec![],
+        };
+        plugin.discover_project(&tmp, &mut spec, &RuntimeOptions::default());
+
+        assert_eq!(spec.stories.len(), 1);
+        assert_eq!(spec.stories[0].target, "/tasks");
+        assert_eq!(spec.stories[0].target_kind, "page");
+        assert_eq!(spec.http_contracts.len(), 1);
+        assert_eq!(spec.states.len(), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
