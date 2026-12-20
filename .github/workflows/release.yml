@@ -5,14 +5,15 @@ on:
     branches:
       - main
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
@@ -29,6 +30,8 @@ jobs:
     name: Build & Upload CLI (${{ matrix.target }})
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +51,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout tagged release
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
 
@@ -58,19 +61,25 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Build auon CLI binary
-        run: cargo build --release --bin auon --target ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: cargo build --release --bin auon --target "${TARGET}"
 
       - name: Package archive (Unix)
         if: matrix.archive == 'tar.gz'
+        env:
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TARGET: ${{ matrix.target }}
+          BIN: ${{ matrix.bin }}
         shell: bash
         run: |
-          TAG="${{ needs.release-please.outputs.tag_name }}"
-          NAME="auon-${TAG}-${{ matrix.target }}"
+          NAME="auon-${TAG}-${TARGET}"
           mkdir -p "dist/${NAME}"
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${NAME}/"
+          cp "target/${TARGET}/release/${BIN}" "dist/${NAME}/"
           cp LICENSE README.md "dist/${NAME}/"
           tar -czf "dist/${NAME}.tar.gz" -C dist "${NAME}"
           if command -v sha256sum >/dev/null 2>&1; then
@@ -81,12 +90,15 @@ jobs:
 
       - name: Package archive (Windows)
         if: matrix.archive == 'zip'
+        env:
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TARGET: ${{ matrix.target }}
+          BIN: ${{ matrix.bin }}
         shell: pwsh
         run: |
-          $tag = "${{ needs.release-please.outputs.tag_name }}"
-          $name = "auon-$tag-${{ matrix.target }}"
+          $name = "auon-$env:TAG-$env:TARGET"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/$name/"
+          Copy-Item "target/$env:TARGET/release/$env:BIN" "dist/$name/"
           Copy-Item LICENSE, README.md "dist/$name/"
           Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip"
           $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
@@ -95,11 +107,12 @@ jobs:
       - name: Upload assets to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TARGET: ${{ matrix.target }}
+          EXT: ${{ matrix.archive }}
         shell: bash
         run: |
-          TAG="${{ needs.release-please.outputs.tag_name }}"
-          NAME="auon-${TAG}-${{ matrix.target }}"
-          EXT="${{ matrix.archive }}"
+          NAME="auon-${TAG}-${TARGET}"
           gh release upload "${TAG}" \
             "dist/${NAME}.${EXT}" \
             "dist/${NAME}.${EXT}.sha256" \

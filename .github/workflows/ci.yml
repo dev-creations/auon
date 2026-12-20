@@ -6,36 +6,48 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Rust Tests & Workbench TypeCheck
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
 
-      - name: Install Node driver dependencies
+      - name: Install Node driver & playground dependencies
         run: |
           npm --prefix runtimes/code-ui-driver ci
           npm --prefix runtimes/browser-driver ci
+          npm --prefix playground/nextjs-register ci
           npx --prefix runtimes/browser-driver playwright install --with-deps chromium
+
+      - name: Audit npm dependencies
+        run: |
+          npm --prefix runtimes/code-ui-driver audit --audit-level=high
+          npm --prefix runtimes/browser-driver audit --audit-level=high
+          npm --prefix playground/nextjs-register audit --audit-level=high
 
       - name: Run Rust workspace tests
         run: cargo test --workspace
 
-      - name: Type-check Workbench UI
-        run: npx -p typescript tsc -p runtimes/code-ui-driver/workbench/tsconfig.json --noEmit
+      - name: Type-check Workbench UI & Playground
+        run: |
+          npm --prefix runtimes/code-ui-driver exec -- tsc -p runtimes/code-ui-driver/workbench/tsconfig.json --noEmit
+          npm --prefix playground/nextjs-register exec -- tsc -p playground/nextjs-register/tsconfig.json --noEmit
 
       - name: Verify playground contract snapshot
         run: cargo run -p auon-cli -- check ./playground/nextjs-register --snapshot
