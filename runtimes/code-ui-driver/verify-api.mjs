@@ -713,7 +713,10 @@ async function main() {
   // Interactive single-call mode for Workbench API Tester
   if (args.invokeJson) {
     const spec = JSON.parse(args.invokeJson);
-    const mode = spec.mode === "live" || spec.mode === "live_http" ? "live" : "in_process";
+    const matchedRoute = apiRoutes.find((r) => r.route === spec.route || r.route === spec.url);
+    const isJsHandler = !matchedRoute?.file_path || /\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(matchedRoute.file_path);
+    const configuredMode = spec.mode || httpEngine.mode || (isJsHandler ? "in_process" : "live_http");
+    const mode = !isJsHandler || configuredMode === "live" || configuredMode === "live_http" ? "live" : "in_process";
     const accountId = String(spec.account_id || spec.session || "guest");
 
     // Mode A: Real HTTP (curl/fetch) request against the user's running backend
@@ -773,7 +776,7 @@ async function main() {
           unreachable: true,
           url: targetUrl,
           curl_cmd: curlCmd,
-          error: `Backend at ${baseUrl} is unreachable (${err?.cause?.code || err?.message || String(err)}). Start your backend or switch the HTTP/API engine to "In-Process" in Plugins & Accounts.`,
+          error: `Backend at ${baseUrl} is unreachable (${err?.cause?.code || err?.message || String(err)}). Start your local server or update the Base URL in Settings → Browsers & Engines.`,
         }));
       }
       return;
@@ -862,7 +865,8 @@ async function main() {
   // Compute total tasks upfront for live progress reporting
   const explicitCaseCount = httpContracts.reduce((acc, hc) => acc + (hc.cases?.length || 0), 0);
   const autoTasks = [];
-  const transportMode = httpEngine.mode === "live_http" ? "live_http" : "in_process";
+  const hasNonJsApiRoute = apiRoutes.some((r) => r.file_path && !/\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(r.file_path));
+  const transportMode = hasNonJsApiRoute || httpEngine.mode === "live_http" ? "live_http" : "in_process";
   const liveBaseUrl = String(httpEngine.base_url || authConfig.base_url || "http://localhost:3000").replace(/\/+$/, "");
   const enabledAccounts = accounts.filter((a) => a.enabled !== false);
   const authAccounts = enabledAccounts.filter((a) => a.auth !== "none" && a.role !== "guest");

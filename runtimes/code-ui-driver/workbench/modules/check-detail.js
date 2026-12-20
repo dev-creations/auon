@@ -368,11 +368,12 @@ export function renderApiDetail(root, ctx) {
     statusBadge = `<span class="badge ${ok ? "badge-pass" : "badge-fail"}">${statusResult.status ? `HTTP ${statusResult.status}` : ok ? "Passed" : "Failed"}</span>`;
   }
 
+  const durationVal = statusResult?.duration_ms ?? statusResult?.durationMs ?? null;
   const resultCard = statusResult
     ? `<div class="card">
          <div class="card-head">
            <h2 class="card-title">Latest Response</h2>
-           <span class="mono-sm muted">${statusResult.status ? `HTTP ${statusResult.status}` : ""} ${statusResult.duration_ms != null ? `· ${formatMs(statusResult.duration_ms)}` : ""}</span>
+           <span class="mono-sm muted">${statusResult.status ? `HTTP ${statusResult.status}` : ""} ${durationVal != null ? `· ${formatMs(durationVal)}` : ""}</span>
          </div>
          <div class="card-body">
            ${statusResult.error ? `<div class="step-error" style="margin-bottom:8px">${esc(statusResult.error)}</div>` : `<div class="muted-sm">Request completed cleanly.</div>`}
@@ -381,9 +382,13 @@ export function renderApiDetail(root, ctx) {
     : "";
 
   const rawBodyText = liveResponse
-    ? typeof liveResponse.body === "string"
-      ? liveResponse.body
-      : JSON.stringify(liveResponse.body ?? liveResponse, null, 2)
+    ? liveResponse.json != null
+      ? JSON.stringify(liveResponse.json, null, 2)
+      : typeof liveResponse.text === "string" && liveResponse.text.length
+        ? liveResponse.text
+        : typeof liveResponse.body === "string"
+          ? liveResponse.body
+          : JSON.stringify(liveResponse.body ?? liveResponse, null, 2)
     : lastVerifyResult
       ? JSON.stringify(lastVerifyResult, null, 2)
       : "";

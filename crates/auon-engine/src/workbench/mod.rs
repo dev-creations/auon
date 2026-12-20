@@ -614,6 +614,35 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             // Inject stored real Auth-Plugin headers for any configured non-guest account (with automatic .env login!)
             let mut parsed = serde_json::from_str::<serde_json::Value>(&req_body)
                 .unwrap_or_else(|_| serde_json::json!({}));
+            // Default mode from project config (and force live_http for non-JS runtimes like Go/Phoenix/Python/Laravel)
+            let runtime_id = shared
+                .state
+                .read()
+                .unwrap()
+                .spec
+                .runtime
+                .as_ref()
+                .map(|r| r.id.clone())
+                .unwrap_or_default();
+            let is_non_js_runtime = matches!(
+                runtime_id.as_str(),
+                "go-http" | "elixir-phoenix" | "python-fastapi-django" | "php-laravel"
+            );
+            let cfg_api_mode = cur_manifest
+                .config
+                .as_ref()
+                .and_then(|c| c.plugins.engines.iter().find(|e| e.kind == "http-api"))
+                .and_then(|e| e.mode.clone());
+            if parsed.get("mode").and_then(|v| v.as_str()).is_none() || is_non_js_runtime {
+                let effective_mode = if is_non_js_runtime {
+                    "live_http".to_string()
+                } else {
+                    cfg_api_mode.unwrap_or_else(|| "in_process".to_string())
+                };
+                if let Some(obj) = parsed.as_object_mut() {
+                    obj.insert("mode".to_string(), serde_json::Value::String(effective_mode));
+                }
+            }
             if matches!(parsed.get("mode").and_then(|v| v.as_str()), Some("live" | "live_http")) {
                 let account_id = parsed
                     .get("account_id")
@@ -677,7 +706,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                                 "needs_login": true,
                                 "account_id": account_id,
                                 "role": account_id,
-                                "error": format!("No active live session for account \"{account_id}\" — open \"🔌 Plugins & Accounts\" to sign in or check its .env variables.")
+                                "error": format!("No active live session for account \"{account_id}\" — open Settings → Auth & Accounts to check its .env credentials.")
                             })
                             .to_string(),
                         );

@@ -103,6 +103,16 @@ function getBaseUrl() {
   return b?.base_url || a?.base_url || "http://localhost:3000";
 }
 
+function getApiMode() {
+  const rtId = state?.spec?.runtime?.id || "";
+  if (["go-http", "elixir-phoenix", "python-fastapi-django", "php-laravel"].includes(rtId)) {
+    return "live_http";
+  }
+  const engines = configData?.plugins?.engines || state?.config?.plugins?.engines || [];
+  const a = engines.find((e) => e.kind === "http-api");
+  return a?.mode || "live_http";
+}
+
 function getRouteParams() {
   const engines = configData?.plugins?.engines || state?.config?.plugins?.engines || [];
   const b = engines.find((e) => e.kind === "browser");
@@ -422,21 +432,14 @@ function renderMainView() {
       onSendRequest: async (routeObj, method, bodyText) => {
         apiBusy = true;
         renderMainView();
-        let parsedBody = undefined;
-        if (bodyText && bodyText.trim()) {
-          try {
-            parsedBody = JSON.parse(bodyText);
-          } catch {
-            parsedBody = bodyText;
-          }
-        }
         const resolved = resolveRoutePath(routeObj.route, getRouteParams());
         const resp = await invokeApiRoute({
           route: resolved,
           method,
+          mode: getApiMode(),
           account_id: selectedAccount,
           base_url: getBaseUrl(),
-          body: parsedBody,
+          body: bodyText && bodyText.trim() ? bodyText : undefined,
         });
         liveApiResponses[routeObj.route] = resp.data;
         apiBusy = false;
