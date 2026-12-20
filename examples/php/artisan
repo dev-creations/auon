@@ -1,0 +1,3 @@
+#!/usr/bin/env php
+<?php
+// Minimal Laravel CLI marker for Auon auto-detection (no vendor/ required for static checks)

@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
 };
 use std::thread;
@@ -662,4 +662,350 @@ fs.writeFileSync({:?}, lines.join("\n") + "\n", "utf8");
     assert_eq!(report.repro_scenarios[0].flow_id, "sdk_flow_bug");
 
     let _ = std::fs::remove_file(&trace_file);
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name == ".auon" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(name);
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir_recursive(&from, &to);
+        } else {
+            std::fs::copy(&from, &to).unwrap();
+        }
+    }
+}
+
+#[test]
+fn verifies_all_six_platform_examples_discover_check_and_docs() {
+    let platforms = [
+        ("nodejs", "nodejs"),
+        ("php", "php-laravel"),
+        ("elixir", "elixir-phoenix"),
+        ("python", "python-fastapi-django"),
+        ("rust", "rust-web"),
+        ("go", "go-http"),
+    ];
+
+    for (dir_name, expected_runtime) in platforms {
+        let ex_dir = workspace_root().join("examples").join(dir_name);
+        let res = analyze_and_check(&ex_dir, false)
+            .unwrap_or_else(|e| panic!("analyze_and_check failed for {dir_name}: {e}"));
+
+        let rt = res.spec.runtime.as_ref().expect("runtime info present");
+        assert_eq!(
+            rt.id, expected_runtime,
+            "unexpected runtime for examples/{dir_name}"
+        );
+        assert!(
+            res.overall_passed && res.model_report.spec_valid && res.model_report.ui_static_valid,
+            "examples/{dir_name} did not pass check: {:?}",
+            res.model_report.diagnostics
+        );
+        assert!(
+            res.model_report.diagnostics.is_empty(),
+            "examples/{dir_name} should have 0 warnings/errors, got: {:?}",
+            res.model_report.diagnostics
+        );
+        assert!(
+            res.spec.pages.iter().any(|p| p.route == "/tasks"),
+            "examples/{dir_name} missing /tasks page: {:?}",
+            res.spec.pages
+        );
+        assert!(
+            res.spec.api_routes.len() >= 3,
+            "examples/{dir_name} expected >= 3 API routes, got {:?}",
+            res.spec.api_routes
+        );
+        assert_eq!(
+            res.spec.http_contracts.len(),
+            2,
+            "examples/{dir_name} expected 2 native @http contracts"
+        );
+        assert_eq!(
+            res.spec.states.len(),
+            1,
+            "examples/{dir_name} expected 1 native @state contract"
+        );
+        assert_eq!(
+            res.spec.states[0].invariants.len(),
+            2,
+            "examples/{dir_name} expected 2 @always invariants"
+        );
+        assert_eq!(
+            res.spec.stories.len(),
+            1,
+            "examples/{dir_name} expected 1 end-of-function @story"
+        );
+        let story = &res.spec.stories[0];
+        assert_eq!(
+            story.target, "/tasks",
+            "examples/{dir_name} end-of-function @story should auto-resolve target to /tasks"
+        );
+        assert_eq!(story.target_kind, "page");
+        assert_eq!(story.steps.len(), 5);
+        assert_eq!(story.cleanup.len(), 1);
+
+        let md = docgen::generate_living_markdown(&res);
+        assert!(
+            md.contains(&story.title),
+            "Living docs for {dir_name} missing story title"
+        );
+        assert!(
+            md.contains("/api/health"),
+            "Living docs for {dir_name} missing /api/health"
+        );
+    }
+}
+
+fn read_http_request(stream: &mut TcpStream) -> String {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut expected_total: Option<usize> = None;
+
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                data.extend_from_slice(&buf[..n]);
+                if expected_total.is_none() {
+                    if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let header_end = pos + 4;
+                        let headers_str = String::from_utf8_lossy(&data[..header_end]);
+                        let content_len = headers_str
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                    v.trim().parse::<usize>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        expected_total = Some(header_end + content_len);
+                    }
+                }
+                if let Some(total) = expected_total {
+                    if data.len() >= total {
+                        break;
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&data).to_string()
+}
+
+#[test]
+fn verifies_all_six_language_examples_live_http_and_real_playwright_story_e2e() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let cleanup_hits = Arc::new(AtomicUsize::new(0));
+
+    struct StopMock {
+        stop: Arc<AtomicBool>,
+        port: u16,
+    }
+    impl Drop for StopMock {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(("127.0.0.1", self.port));
+        }
+    }
+    let _guard = StopMock {
+        stop: Arc::clone(&stop),
+        port,
+    };
+
+    let stop_bg = Arc::clone(&stop);
+    let cleanup_bg = Arc::clone(&cleanup_hits);
+    thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            if stop_bg.load(Ordering::SeqCst) {
+                break;
+            }
+            let cleanup_ref = Arc::clone(&cleanup_bg);
+            thread::spawn(move || {
+                let req = read_http_request(&mut stream);
+                if req.is_empty() {
+                    return;
+                }
+                let first_line = req.lines().next().unwrap_or("");
+                let body_part = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+
+                if first_line.starts_with("GET /favicon.ico") {
+                    let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+
+                let (status_line, ctype, body) = if first_line.starts_with("GET /tasks") {
+                    (
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        r#"<!doctype html>
+<html><body>
+<main>
+  <h1 data-testid="tasks-heading">Tasks</h1>
+  <form id="task-form">
+    <input data-testid="task-title" name="title" />
+    <button type="submit">Add Task</button>
+  </form>
+  <ul id="task-list"></ul>
+</main>
+<script>
+document.getElementById('task-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = document.querySelector('[data-testid="task-title"]');
+  const res = await fetch('/api/tasks', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: input.value })
+  });
+  if (res.status === 201) {
+    const data = await res.json();
+    const li = document.createElement('li');
+    li.textContent = data.title;
+    document.getElementById('task-list').appendChild(li);
+  }
+});
+</script>
+</body></html>"#
+                            .to_string(),
+                    )
+                } else if first_line.starts_with("GET /api/health") {
+                    ("200 OK", "application/json", r#"{"status":"ok"}"#.to_string())
+                } else if first_line.starts_with("GET /api/tasks") {
+                    ("200 OK", "application/json", r#"{"tasks":[]}"#.to_string())
+                } else if first_line.starts_with("POST /api/tasks") {
+                    let parsed: serde_json::Value =
+                        serde_json::from_str(body_part).unwrap_or_default();
+                    let title = parsed
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if title.is_empty() {
+                        (
+                            "400 Bad Request",
+                            "application/json",
+                            r#"{"error":"title is required"}"#.to_string(),
+                        )
+                    } else {
+                        (
+                            "201 Created",
+                            "application/json",
+                            serde_json::json!({ "id": "task_42", "title": title, "status": "open" })
+                                .to_string(),
+                        )
+                    }
+                } else if first_line.starts_with("DELETE /api/tasks/task_42") {
+                    cleanup_ref.fetch_add(1, Ordering::SeqCst);
+                    ("204 No Content", "text/plain", String::new())
+                } else {
+                    ("404 Not Found", "text/plain", "not found".to_string())
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            });
+        }
+    });
+
+    let base_url = format!("http://127.0.0.1:{port}");
+    let all_langs = ["nodejs", "php", "elixir", "python", "rust", "go"];
+
+    // 1. Live HTTP contract verification against ALL 6 language examples
+    for lang in all_langs {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "auon_multilang_http_{}_{}",
+            lang,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        copy_dir_recursive(&workspace_root().join("examples").join(lang), &tmp_dir);
+
+        let http_res = verify_project_with_options(
+            &tmp_dir,
+            &runtime_dir(),
+            &RunOptions {
+                driver: DriverSelection::Http,
+                base_url: Some(base_url.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("HTTP verify failed for {lang}: {e}"));
+
+        assert!(
+            http_res.overall_passed,
+            "HTTP verify failed for {lang}: {:?}",
+            http_res.http_report
+        );
+        let hr = http_res
+            .http_report
+            .expect("http_report present for native @http contracts");
+        assert!(hr.passed);
+        assert_eq!(hr.total_branches, 3, "expected 3 @http cases for {lang}");
+        assert_eq!(hr.passed_branches, 3, "all 3 @http cases must pass for {lang}");
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    // 2. Real Playwright Chromium E2E executing end-of-function native `@story` + JSON capture + `@cleanup`
+    let browser_langs = ["rust", "python", "elixir"];
+    for lang in browser_langs {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "auon_multilang_browser_{}_{}",
+            lang,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        copy_dir_recursive(&workspace_root().join("examples").join(lang), &tmp_dir);
+
+        let browser_res = verify_project_with_options(
+            &tmp_dir,
+            &runtime_dir(),
+            &RunOptions {
+                driver: DriverSelection::Browser,
+                base_url: Some(base_url.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("Browser verify failed for {lang}: {e}"));
+
+        assert!(
+            browser_res.overall_passed,
+            "Playwright E2E failed for {lang}: {:?}",
+            browser_res.browser_report
+        );
+        let br = browser_res
+            .browser_report
+            .expect("browser_report present");
+        assert!(br.passed, "browser_report failed for {lang}: {:?}", br.results);
+        assert!(
+            br.passed_branches >= 2,
+            "expected page health + end-of-function @story for {lang}, got {}",
+            br.passed_branches
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    assert_eq!(
+        cleanup_hits.load(Ordering::SeqCst),
+        browser_langs.len(),
+        "Guaranteed @cleanup DELETE /api/tasks/task_42 must execute once per Playwright story"
+    );
 }
