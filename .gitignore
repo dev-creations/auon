@@ -4,5 +4,6 @@
 **/.auon/
 **/.auon-cache/
 **/*.log
+**/*.tsbuildinfo
 .DS_Store
 Thumbs.db
