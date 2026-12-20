@@ -733,6 +733,7 @@ document.getElementById("btn-sandbox-reset")?.addEventListener("click", () => {
 
 // Sandbox Effect Intercept Gate messages
 window.addEventListener("message", (ev) => {
+  if (!elSandboxIframe.contentWindow || ev.source !== elSandboxIframe.contentWindow) return;
   const msg = ev.data;
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "AUON_EFFECT_INTERCEPT") {

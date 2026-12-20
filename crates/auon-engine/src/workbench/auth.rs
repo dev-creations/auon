@@ -1,6 +1,7 @@
 use auon_driver_proto::BranchManifest;
 
 use crate::{driver_runner, EngineError};
+use super::http_util::{lock_or_recover, read_or_recover, validate_target_base_url};
 use super::WorkbenchShared;
 #[derive(Debug, Clone)]
 pub(super) struct LiveAuthSession {
@@ -15,7 +16,7 @@ pub(super) struct LiveAuthSession {
 }
 
 pub(super) fn is_account_env_ready(shared: &WorkbenchShared, account_id: &str) -> bool {
-    let status = shared.account_env_status.read().unwrap();
+    let status = read_or_recover(&shared.account_env_status);
     status
         .get("accounts")
         .and_then(|v| v.as_array())
@@ -28,7 +29,7 @@ pub(super) fn is_account_env_ready(shared: &WorkbenchShared, account_id: &str) -
 }
 
 pub(super) fn serialize_live_sessions_headers(shared: &WorkbenchShared) -> Option<String> {
-    let map = shared.live_sessions.lock().unwrap();
+    let map = lock_or_recover(&shared.live_sessions);
     if map.is_empty() {
         return None;
     }
@@ -44,8 +45,8 @@ pub(super) fn serialize_live_sessions_headers(shared: &WorkbenchShared) -> Optio
 }
 
 pub(super) fn live_auth_status_json(shared: &WorkbenchShared) -> serde_json::Value {
-    let sess_map = shared.live_sessions.lock().unwrap();
-    let env_status = shared.account_env_status.read().unwrap().clone();
+    let sess_map = lock_or_recover(&shared.live_sessions);
+    let env_status = read_or_recover(&shared.account_env_status).clone();
     let mut sessions_json = serde_json::Map::new();
     for (id, s) in sess_map.iter() {
         sessions_json.insert(
@@ -102,11 +103,12 @@ pub(super) fn perform_live_login(
 ) -> Result<serde_json::Value, EngineError> {
     let parsed = serde_json::from_str::<serde_json::Value>(req_body)
         .unwrap_or_else(|_| serde_json::json!({}));
-    let base_url = parsed
+    let raw_base_url = parsed
         .get("base_url")
         .and_then(|v| v.as_str())
-        .unwrap_or("http://localhost:3000")
-        .to_string();
+        .unwrap_or("http://localhost:3000");
+    let cfg = read_or_recover(&shared.state).config.clone();
+    let base_url = validate_target_base_url(raw_base_url, &cfg).map_err(EngineError::Server)?;
     let res = driver_runner::live_login_api(
         &shared.project_root,
         &shared.runtime_dir,
@@ -151,7 +153,7 @@ pub(super) fn perform_live_login(
             .unwrap_or("")
             .to_string();
         if !cookie.is_empty() || !headers.is_empty() {
-            shared.live_sessions.lock().unwrap().insert(
+            lock_or_recover(&shared.live_sessions).insert(
                 account_id.clone(),
                 LiveAuthSession {
                     account_id: account_id.clone(),

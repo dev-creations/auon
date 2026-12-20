@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Project-wide modular Auon configuration (`auon.config.json`):
 /// cleanly separates storage/AI logs, runtime adapters, engine plugins (Auon Core, HTTP/API, Multi-Browser),
@@ -61,28 +61,117 @@ impl Default for StorageConfig {
 }
 
 impl StorageConfig {
+    /// Ensures `dir` and `logs_dir` stay strictly inside the project root (no absolute paths or `..`).
+    pub fn validate(&self) -> Result<(), String> {
+        let dir = self.dir.trim();
+        if !dir.is_empty() && !is_safe_relative_storage_path(dir) {
+            return Err(format!(
+                "Invalid storage.dir '{dir}': must be a relative path inside the project without '..'"
+            ));
+        }
+        if let Some(custom) = self.logs_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if !is_safe_relative_storage_path(custom) {
+                return Err(format!(
+                    "Invalid storage.logs_dir '{custom}': must be a relative path inside the project without '..'"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn resolve_base_dir(&self, project_root: &Path) -> PathBuf {
         let trimmed = self.dir.trim();
-        let rel = if trimmed.is_empty() { ".auon" } else { trimmed };
-        let p = PathBuf::from(rel);
-        if p.is_absolute() {
-            p
+        let rel = if !trimmed.is_empty() && is_safe_relative_storage_path(trimmed) {
+            trimmed
         } else {
-            project_root.join(p)
-        }
+            ".auon"
+        };
+        project_root.join(rel)
     }
 
     pub fn resolve_logs_dir(&self, project_root: &Path) -> PathBuf {
-        if let Some(custom) = self.logs_dir.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            let p = PathBuf::from(custom);
-            if p.is_absolute() {
-                p
-            } else {
-                project_root.join(p)
-            }
+        if let Some(custom) = self
+            .logs_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && is_safe_relative_storage_path(s))
+        {
+            project_root.join(custom)
         } else {
             self.resolve_base_dir(project_root).join("logs")
         }
+    }
+}
+
+pub fn is_safe_relative_storage_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return false;
+    }
+    // Reject Windows-style backslashes or drive prefixes even on Unix hosts
+    if trimmed.contains('\\') || trimmed.starts_with('/') {
+        return false;
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() {
+        return false;
+    }
+    let mut has_normal = false;
+    for comp in path.components() {
+        match comp {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    has_normal
+}
+
+fn is_valid_http_base_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\r')
+        || trimmed.contains('\n')
+        || trimmed.contains('\0')
+        || trimmed.chars().any(|c| c.is_whitespace())
+    {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    !authority.is_empty() && !authority.contains('@')
+}
+
+impl AuonProjectConfig {
+    /// Validates security-sensitive configuration fields before persisting or executing.
+    pub fn validate(&self) -> Result<(), String> {
+        self.storage.validate()?;
+        if !self.plugins.auth.base_url.trim().is_empty()
+            && !is_valid_http_base_url(&self.plugins.auth.base_url)
+        {
+            return Err(format!(
+                "Invalid plugins.auth.base_url '{}': must be an http:// or https:// URL without credentials",
+                self.plugins.auth.base_url
+            ));
+        }
+        for eng in &self.plugins.engines {
+            if let Some(url) = eng.base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if !is_valid_http_base_url(url) {
+                    return Err(format!(
+                        "Invalid base_url '{}' for engine '{}': must be an http:// or https:// URL without credentials",
+                        url, eng.id
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -334,4 +423,54 @@ pub fn default_accounts() -> Vec<AccountConfig> {
             enabled: true,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_config_rejects_absolute_and_parent_traversal_paths() {
+        let root = Path::new("/tmp/auon-project");
+
+        let ok_cfg = StorageConfig {
+            dir: ".auon".into(),
+            logs_dir: Some("custom/logs".into()),
+            ..Default::default()
+        };
+        assert!(ok_cfg.validate().is_ok());
+        assert_eq!(ok_cfg.resolve_base_dir(root), root.join(".auon"));
+        assert_eq!(ok_cfg.resolve_logs_dir(root), root.join("custom/logs"));
+
+        for bad in ["/etc/evil", "../outside", "a/../../etc", "foo\\bar", "..", "/tmp/x"] {
+            let bad_dir = StorageConfig {
+                dir: bad.into(),
+                ..Default::default()
+            };
+            assert!(bad_dir.validate().is_err(), "expected error for dir={bad}");
+            assert_eq!(bad_dir.resolve_base_dir(root), root.join(".auon"));
+
+            let bad_logs = StorageConfig {
+                logs_dir: Some(bad.into()),
+                ..Default::default()
+            };
+            assert!(bad_logs.validate().is_err(), "expected error for logs_dir={bad}");
+            assert_eq!(bad_logs.resolve_logs_dir(root), root.join(".auon").join("logs"));
+        }
+    }
+
+    #[test]
+    fn project_config_validates_base_urls() {
+        let mut cfg = AuonProjectConfig::default();
+        assert!(cfg.validate().is_ok());
+
+        cfg.plugins.auth.base_url = "file:///etc/passwd".into();
+        assert!(cfg.validate().is_err());
+
+        cfg.plugins.auth.base_url = "http://user:pass@localhost:3000".into();
+        assert!(cfg.validate().is_err());
+
+        cfg.plugins.auth.base_url = "https://staging.example.com".into();
+        assert!(cfg.validate().is_ok());
+    }
 }

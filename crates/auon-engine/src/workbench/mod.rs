@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
-use tiny_http::{Header, Method, Response, Server, StatusCode};
+use tiny_http::{Header, Method, Response, Server};
 use auon_driver_proto::DriverVerificationReport;
 
 use crate::{
@@ -21,8 +21,11 @@ use auth::{
     serialize_live_sessions_headers, LiveAuthSession,
 };
 use http_util::{
-    bundle_cache_key, get_or_build_bundle, now_epoch_ms, respond_json, serve_file,
-    try_serve_public_asset,
+    add_security_headers, bundle_cache_key, generate_csrf_token, get_or_build_bundle,
+    lock_or_recover, now_epoch_ms, read_body_limited, read_or_recover, respond_json, respond_text,
+    sanitize_filename_stem, serve_file, serve_file_with_frame_policy, try_serve_public_asset,
+    validate_relative_route, validate_target_base_url, validate_workbench_request, write_or_recover,
+    MAX_JSON_BODY_BYTES,
 };
 use verify::{
     build_failed_only_verify_request, start_background_verification_targeted,
@@ -50,6 +53,8 @@ struct BrowserLiveJob {
 }
 
 struct WorkbenchShared {
+    port: u16,
+    csrf_token: String,
     project_root: PathBuf,
     runtime_dir: PathBuf,
     wb_dir: PathBuf,
@@ -137,7 +142,10 @@ pub fn serve_workbench_with_options(
     );
 
     let initial_watch = build_watch_state_from_runtime(initial_state.spec.runtime.as_ref(), false);
+    let csrf_token = generate_csrf_token()?;
     let shared = Arc::new(WorkbenchShared {
+        port,
+        csrf_token,
         project_root: project_root.to_path_buf(),
         runtime_dir: runtime_dir.to_path_buf(),
         wb_dir: runtime_dir.join("workbench"),
@@ -187,6 +195,15 @@ pub fn serve_workbench_with_options(
 }
 
 fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
+    if let Err((status, msg)) = validate_workbench_request(&request, shared.port, &shared.csrf_token) {
+        respond_json(
+            request,
+            status,
+            serde_json::json!({ "error": msg }).to_string(),
+        );
+        return;
+    }
+
     let url_path = request.url().split('?').next().unwrap_or("/").to_string();
     let method = request.method().clone();
 
@@ -196,9 +213,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             match std::fs::read_to_string(&idx_path) {
                 Ok(html) => {
                     let v = now_epoch_ms();
+                    let csrf_meta = format!(
+                        "  <meta name=\"auon-csrf\" content=\"{}\" />\n</head>",
+                        shared.csrf_token
+                    );
                     let stamped = html
                         .replace("/workbench.css\"", &format!("/workbench.css?v={v}\""))
-                        .replace("/workbench.js\"", &format!("/workbench.js?v={v}\""));
+                        .replace("/workbench.js\"", &format!("/workbench.js?v={v}\""))
+                        .replacen("</head>", &csrf_meta, 1);
                     let mut resp = Response::from_string(stamped);
                     if let Ok(h) = Header::from_bytes("Content-Type", "text/html; charset=utf-8") {
                         resp.add_header(h);
@@ -206,6 +228,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
                         resp.add_header(h);
                     }
+                    add_security_headers(&mut resp, false);
                     let _ = request.respond(resp);
                 }
                 Err(_) => serve_file(request, &idx_path, "text/html; charset=utf-8"),
@@ -224,9 +247,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
         (Method::Get, p) if p.starts_with("/modules/") && p.ends_with(".js") => {
             let rel = p.trim_start_matches("/modules/");
             if rel.is_empty() || rel.contains("..") || rel.contains('\\') || rel.contains('/') {
-                let _ = request.respond(
-                    Response::from_string("Invalid module path").with_status_code(StatusCode(400)),
-                );
+                respond_text(request, 400, "Invalid module path");
                 return;
             }
             serve_file(
@@ -240,7 +261,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             respond_json(request, 200, info.to_string());
         }
         (Method::Get, "/api/logs/latest") => {
-            let storage = shared.state.read().unwrap().config.storage.clone();
+            let storage = read_or_recover(&shared.state).config.storage.clone();
             let paths = crate::agent_logs::resolve_log_paths(&shared.project_root, &storage);
             let failures_md = std::fs::read_to_string(&paths.failures_md).ok();
             let last_run_json = std::fs::read_to_string(&paths.last_run_json)
@@ -257,14 +278,15 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             respond_json(request, 200, payload.to_string());
         }
         (Method::Get, "/sandbox/frame.html") => {
-            serve_file(
+            serve_file_with_frame_policy(
                 request,
                 &shared.wb_dir.join("sandbox-frame.html"),
                 "text/html; charset=utf-8",
+                true,
             );
         }
         (Method::Get, "/sandbox/app.js") => {
-            let dir = shared.cache_dir.read().unwrap().clone();
+            let dir = read_or_recover(&shared.cache_dir).clone();
             serve_file(
                 request,
                 &dir.join("sandbox-app.js"),
@@ -272,12 +294,12 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             );
         }
         (Method::Get, "/sandbox/app.css") => {
-            let dir = shared.cache_dir.read().unwrap().clone();
+            let dir = read_or_recover(&shared.cache_dir).clone();
             serve_file(request, &dir.join("sandbox-app.css"), "text/css; charset=utf-8");
         }
         (Method::Get, "/api/state") => {
             let body = {
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
             };
             respond_json(request, 200, body);
@@ -285,7 +307,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
         (Method::Get, "/api/docs/markdown") => {
             let download = request.url().contains("download=1");
             let (project_name, md) = {
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 (
                     st.spec.project_name.clone(),
                     crate::docgen::generate_living_markdown(&st),
@@ -295,8 +317,13 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             if let Ok(h) = Header::from_bytes("Content-Type", "text/markdown; charset=utf-8") {
                 resp.add_header(h);
             }
+            if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
+                resp.add_header(h);
+            }
+            add_security_headers(&mut resp, false);
             if download {
-                let filename = format!("{project_name}-verified-docs.md");
+                let safe_name = sanitize_filename_stem(&project_name);
+                let filename = format!("{safe_name}-verified-docs.md");
                 if let Ok(h) = Header::from_bytes(
                     "Content-Disposition",
                     format!("attachment; filename=\"{filename}\""),
@@ -309,7 +336,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
         (Method::Get, "/api/docs/html") => {
             let download = request.url().contains("download=1");
             let (project_name, html) = {
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 (
                     st.spec.project_name.clone(),
                     crate::docgen::generate_living_html(&st),
@@ -319,8 +346,13 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             if let Ok(h) = Header::from_bytes("Content-Type", "text/html; charset=utf-8") {
                 resp.add_header(h);
             }
+            if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
+                resp.add_header(h);
+            }
+            add_security_headers(&mut resp, false);
             if download {
-                let filename = format!("{project_name}-verified-docs.html");
+                let safe_name = sanitize_filename_stem(&project_name);
+                let filename = format!("{safe_name}-verified-docs.html");
                 if let Ok(h) = Header::from_bytes(
                     "Content-Disposition",
                     format!("attachment; filename=\"{filename}\""),
@@ -331,14 +363,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             let _ = request.respond(resp);
         }
         (Method::Get, "/api/verify/status") => {
-            let mut job = shared.verify_job.lock().unwrap().clone();
+            let mut job = lock_or_recover(&shared.verify_job).clone();
             if job.running {
-                if let Some(started) = *shared.verify_started.lock().unwrap() {
+                if let Some(started) = *lock_or_recover(&shared.verify_started) {
                     job.elapsed_ms = started.elapsed().as_millis() as u64;
                 }
             }
             let final_state = if job.finished && !job.running {
-                Some(shared.state.read().unwrap().clone())
+                Some(read_or_recover(&shared.state).clone())
             } else {
                 None
             };
@@ -349,9 +381,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             respond_json(request, 200, payload.to_string());
         }
         (Method::Post, "/api/verify/start") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
             let parsed = serde_json::from_str::<serde_json::Value>(&req_body).ok();
             let mode = parsed
                 .as_ref()
@@ -414,7 +451,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Get, "/api/config") => {
-            let cfg = shared.state.read().unwrap().config.clone();
+            let cfg = read_or_recover(&shared.state).config.clone();
             let available_runtimes: Vec<serde_json::Value> = auon_analyzer::runtimes::all_runtime_plugins()
                 .into_iter()
                 .map(|p| serde_json::json!({ "id": p.id(), "name": p.name() }))
@@ -427,11 +464,20 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             respond_json(request, 200, payload.to_string());
         }
         (Method::Post, "/api/config") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
             match serde_json::from_str::<auon_ir::AuonProjectConfig>(&req_body) {
                 Ok(new_cfg) => {
+                    if let Err(msg) = new_cfg.validate() {
+                        respond_json(req, 400, serde_json::json!({ "error": msg }).to_string());
+                        return;
+                    }
                     if let Err(err) = config_store::save_config(&shared.project_root, &new_cfg) {
                         respond_json(
                             req,
@@ -441,13 +487,13 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         return;
                     }
                     let runtime_changed = {
-                        let st = shared.state.read().unwrap();
+                        let st = read_or_recover(&shared.state);
                         st.config.plugins.runtime != new_cfg.plugins.runtime
                     };
                     if runtime_changed {
-                        let opts = shared.active_opts.lock().unwrap().clone();
+                        let opts = lock_or_recover(&shared.active_opts).clone();
                         if let Ok(refreshed) = analyze_and_check_with_options(&shared.project_root, &opts) {
-                            let mut st = shared.state.write().unwrap();
+                            let mut st = write_or_recover(&shared.state);
                             let kept_manifest = st.manifest.clone();
                             let kept_env = st.active_env.clone();
                             let kept_driver = st.driver_report.clone();
@@ -468,7 +514,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         }
                     }
                     let (cur_manifest, cur_spec) = {
-                        let mut st = shared.state.write().unwrap();
+                        let mut st = write_or_recover(&shared.state);
                         st.config = new_cfg.clone();
                         st.manifest.config = Some(new_cfg.clone());
                         st.manifest.runtime = st.spec.runtime.clone();
@@ -479,7 +525,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         &shared.runtime_dir,
                         &cur_manifest,
                     );
-                    *shared.account_env_status.write().unwrap() = refreshed_status;
+                    *write_or_recover(&shared.account_env_status) = refreshed_status;
                     let payload = serde_json::json!({
                         "ok": true,
                         "config": new_cfg,
@@ -498,9 +544,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Post, "/api/verify-api-route") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
             let target = serde_json::from_str::<serde_json::Value>(&req_body)
                 .ok()
                 .and_then(|v| {
@@ -514,7 +565,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 respond_json(req, 400, serde_json::json!({ "error": "Missing file_path or route" }).to_string());
                 return;
             }
-            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+            let cur_manifest = read_or_recover(&shared.state).manifest.clone();
             let live_sess_str = serialize_live_sessions_headers(shared);
             match driver_runner::verify_single_api_route(
                 &shared.project_root,
@@ -526,7 +577,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 Ok(route_report) => {
                     // Merge route results into state.api_report so the status view stays in sync
                     {
-                        let mut st = shared.state.write().unwrap();
+                        let mut st = write_or_recover(&shared.state);
                         let mut existing = st.api_report.take().unwrap_or(DriverVerificationReport {
                             driver: route_report.driver.clone(),
                             passed: true,
@@ -560,7 +611,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     }
                     let body = serde_json::json!({
                         "report": route_report,
-                        "api_report": shared.state.read().unwrap().api_report,
+                        "api_report": read_or_recover(&shared.state).api_report,
                     })
                     .to_string();
                     respond_json(req, 200, body);
@@ -574,19 +625,42 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             respond_json(request, 200, live_auth_status_json(shared).to_string());
         }
         (Method::Post, "/api/live-auth/login") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
-            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                    return;
+                }
+            };
+            let (cur_manifest, cur_cfg) = {
+                let st = read_or_recover(&shared.state);
+                (st.manifest.clone(), st.config.clone())
+            };
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
+                let raw_base_url = parsed
+                    .get("base_url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("http://localhost:3000");
+                if let Err(msg) = validate_target_base_url(raw_base_url, &cur_cfg) {
+                    respond_json(req, 400, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                    return;
+                }
+            }
             match perform_live_login(shared, &cur_manifest, &req_body) {
                 Ok(resp_val) => respond_json(req, 200, resp_val.to_string()),
                 Err(err) => respond_json(req, 500, serde_json::json!({ "ok": false, "error": err.to_string() }).to_string()),
             }
         }
         (Method::Post, "/api/live-auth/logout") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
             let account_id = serde_json::from_str::<serde_json::Value>(&req_body)
                 .ok()
                 .and_then(|v| {
@@ -596,7 +670,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         .map(|s| s.to_string())
                 });
             {
-                let mut map = shared.live_sessions.lock().unwrap();
+                let mut map = lock_or_recover(&shared.live_sessions);
                 if let Some(id) = account_id {
                     map.remove(&id);
                 } else {
@@ -606,24 +680,27 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             respond_json(req, 200, live_auth_status_json(shared).to_string());
         }
         (Method::Post, "/api/invoke-api") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
-            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
+            let (cur_manifest, cur_cfg, runtime_id) = {
+                let st = read_or_recover(&shared.state);
+                (
+                    st.manifest.clone(),
+                    st.config.clone(),
+                    st.spec.runtime.as_ref().map(|r| r.id.clone()).unwrap_or_default(),
+                )
+            };
 
             // Inject stored real Auth-Plugin headers for any configured non-guest account (with automatic .env login!)
             let mut parsed = serde_json::from_str::<serde_json::Value>(&req_body)
                 .unwrap_or_else(|_| serde_json::json!({}));
             // Default mode from project config (and force live_http for non-JS runtimes like Go/Phoenix/Python/Laravel)
-            let runtime_id = shared
-                .state
-                .read()
-                .unwrap()
-                .spec
-                .runtime
-                .as_ref()
-                .map(|r| r.id.clone())
-                .unwrap_or_default();
             let is_non_js_runtime = matches!(
                 runtime_id.as_str(),
                 "go-http" | "elixir-phoenix" | "python-fastapi-django" | "php-laravel"
@@ -656,11 +733,23 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     .unwrap_or("")
                     .trim()
                     .to_string();
-                let base_url = parsed
+                let raw_base_url = parsed
                     .get("base_url")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("http://localhost:3000")
-                    .to_string();
+                    .unwrap_or("http://localhost:3000");
+                let base_url = match validate_target_base_url(raw_base_url, &cur_cfg) {
+                    Ok(u) => u,
+                    Err(msg) => {
+                        respond_json(req, 400, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                        return;
+                    }
+                };
+                if let Some(route_str) = parsed.get("route").and_then(|v| v.as_str()) {
+                    if let Err(msg) = validate_relative_route(route_str) {
+                        respond_json(req, 400, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                        return;
+                    }
+                }
 
                 let is_guest = account_id == "guest"
                     || cur_manifest
@@ -671,7 +760,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         .unwrap_or(false);
 
                 if !is_guest && explicit_cookie.is_empty() {
-                    let mut stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                    let mut stored = lock_or_recover(&shared.live_sessions).get(&account_id).cloned();
                     let env_ready = is_account_env_ready(shared, &account_id);
                     if stored.is_none() && env_ready {
                         let login_payload = serde_json::json!({
@@ -682,7 +771,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         .to_string();
                         if let Ok(login_res) = perform_live_login(shared, &cur_manifest, &login_payload) {
                             if login_res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                                stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                                stored = lock_or_recover(&shared.live_sessions).get(&account_id).cloned();
                             }
                         }
                     }
@@ -741,33 +830,15 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 || file_name.contains('\\')
                 || (!is_png && !is_jpg)
             {
-                let _ = request.respond(
-                    Response::from_string("Invalid screenshot name").with_status_code(StatusCode(400)),
-                );
+                respond_text(request, 400, "Invalid screenshot name");
                 return;
             }
             let full = driver_runner::browser_screenshots_dir(&shared.project_root).join(file_name);
-            match std::fs::read(&full) {
-                Ok(bytes) => {
-                    let mut resp = Response::from_data(bytes);
-                    let ct = if is_jpg { "image/jpeg" } else { "image/png" };
-                    if let Ok(h) = Header::from_bytes("Content-Type", ct) {
-                        resp.add_header(h);
-                    }
-                    if let Ok(h) = Header::from_bytes("Cache-Control", "no-store") {
-                        resp.add_header(h);
-                    }
-                    let _ = request.respond(resp);
-                }
-                Err(_) => {
-                    let _ = request.respond(
-                        Response::from_string("Not Found").with_status_code(StatusCode(404)),
-                    );
-                }
-            }
+            let ct = if is_jpg { "image/jpeg" } else { "image/png" };
+            serve_file(request, &full, ct);
         }
         (Method::Get, "/api/coverage") => {
-            let st = shared.state.read().unwrap();
+            let st = read_or_recover(&shared.state);
             let cov = st.coverage.clone().unwrap_or_else(|| {
                 crate::coverage::compute_coverage(
                     &st.spec,
@@ -782,19 +853,24 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             respond_json(request, 200, body);
         }
         (Method::Get, "/api/watch/status") => {
-            let snap = shared.watch.lock().unwrap().clone();
+            let snap = lock_or_recover(&shared.watch).clone();
             let body = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
             respond_json(request, 200, body);
         }
         (Method::Post, "/api/watch/toggle") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
             let parsed = serde_json::from_str::<serde_json::Value>(&req_body)
                 .unwrap_or_else(|_| serde_json::json!({}));
-            let rt_opt = shared.state.read().unwrap().spec.runtime.clone();
+            let rt_opt = read_or_recover(&shared.state).spec.runtime.clone();
             let snap = {
-                let mut w = shared.watch.lock().unwrap();
+                let mut w = lock_or_recover(&shared.watch);
                 let next_enabled = parsed
                     .get("enabled")
                     .and_then(|v| v.as_bool())
@@ -893,7 +969,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 })
                 .unwrap_or_default();
             let job_opt = {
-                let mut jobs = shared.browser_jobs.lock().unwrap();
+                let mut jobs = lock_or_recover(&shared.browser_jobs);
                 if let Some(j) = jobs.get_mut(&job_id) {
                     if j.running {
                         j.elapsed_ms = now_epoch_ms().saturating_sub(j.started_at_ms);
@@ -922,10 +998,18 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Post, "/api/browser/run/start") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
-            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                    return;
+                }
+            };
+            let (cur_manifest, cur_cfg) = {
+                let st = read_or_recover(&shared.state);
+                (st.manifest.clone(), st.config.clone())
+            };
 
             let mut parsed = serde_json::from_str::<serde_json::Value>(&req_body)
                 .unwrap_or_else(|_| serde_json::json!({}));
@@ -935,16 +1019,26 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("guest")
                 .to_string();
-            let base_url = parsed
+            let raw_base_url = parsed
                 .get("base_url")
                 .and_then(|v| v.as_str())
-                .unwrap_or("http://localhost:3000")
-                .to_string();
+                .unwrap_or("http://localhost:3000");
+            let base_url = match validate_target_base_url(raw_base_url, &cur_cfg) {
+                Ok(u) => u,
+                Err(msg) => {
+                    respond_json(req, 400, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                    return;
+                }
+            };
             let req_route = parsed
                 .get("route")
                 .and_then(|v| v.as_str())
                 .unwrap_or("/en")
                 .to_string();
+            if let Err(msg) = validate_relative_route(&req_route) {
+                respond_json(req, 400, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                return;
+            }
 
             let is_guest = account_id == "guest"
                 || cur_manifest
@@ -955,7 +1049,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     .unwrap_or(false);
 
             if !is_guest {
-                let mut stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                let mut stored = lock_or_recover(&shared.live_sessions).get(&account_id).cloned();
                 let env_ready = is_account_env_ready(shared, &account_id);
                 if stored.is_none() && env_ready {
                     let login_payload = serde_json::json!({
@@ -966,7 +1060,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     .to_string();
                     if let Ok(login_res) = perform_live_login(shared, &cur_manifest, &login_payload) {
                         if login_res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                            stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                            stored = lock_or_recover(&shared.live_sessions).get(&account_id).cloned();
                         }
                     }
                 }
@@ -1027,7 +1121,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 error: None,
             };
             {
-                let mut jobs = shared.browser_jobs.lock().unwrap();
+                let mut jobs = lock_or_recover(&shared.browser_jobs);
                 // Keep map bounded
                 if jobs.len() > 24 {
                     jobs.retain(|_, v| v.running);
@@ -1056,7 +1150,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             let job_id_bg = job_id.clone();
             std::thread::spawn(move || {
                 let on_live = |ev: serde_json::Value| {
-                    let mut jobs = shared_bg.browser_jobs.lock().unwrap();
+                    let mut jobs = lock_or_recover(&shared_bg.browser_jobs);
                     if let Some(j) = jobs.get_mut(&job_id_bg) {
                         if let Some(p) = ev.get("phase").and_then(|v| v.as_str()) {
                             j.phase = p.to_string();
@@ -1099,7 +1193,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     Some(&job_id_bg),
                     Some(&on_live),
                 );
-                let mut jobs = shared_bg.browser_jobs.lock().unwrap();
+                let mut jobs = lock_or_recover(&shared_bg.browser_jobs);
                 if let Some(j) = jobs.get_mut(&job_id_bg) {
                     j.running = false;
                     j.finished = true;
@@ -1136,10 +1230,18 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             );
         }
         (Method::Post, "/api/browser/run") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
-            let cur_manifest = shared.state.read().unwrap().manifest.clone();
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                    return;
+                }
+            };
+            let (cur_manifest, cur_cfg) = {
+                let st = read_or_recover(&shared.state);
+                (st.manifest.clone(), st.config.clone())
+            };
 
             let mut parsed = serde_json::from_str::<serde_json::Value>(&req_body)
                 .unwrap_or_else(|_| serde_json::json!({}));
@@ -1149,11 +1251,23 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("guest")
                 .to_string();
-            let base_url = parsed
+            let raw_base_url = parsed
                 .get("base_url")
                 .and_then(|v| v.as_str())
-                .unwrap_or("http://localhost:3000")
-                .to_string();
+                .unwrap_or("http://localhost:3000");
+            let base_url = match validate_target_base_url(raw_base_url, &cur_cfg) {
+                Ok(u) => u,
+                Err(msg) => {
+                    respond_json(req, 400, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                    return;
+                }
+            };
+            if let Some(route_str) = parsed.get("route").and_then(|v| v.as_str()) {
+                if let Err(msg) = validate_relative_route(route_str) {
+                    respond_json(req, 400, serde_json::json!({ "ok": false, "error": msg }).to_string());
+                    return;
+                }
+            }
 
             let is_guest = account_id == "guest"
                 || cur_manifest
@@ -1164,7 +1278,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     .unwrap_or(false);
 
             if !is_guest {
-                let mut stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                let mut stored = lock_or_recover(&shared.live_sessions).get(&account_id).cloned();
                 let env_ready = is_account_env_ready(shared, &account_id);
                 if stored.is_none() && env_ready {
                     let login_payload = serde_json::json!({
@@ -1175,7 +1289,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     .to_string();
                     if let Ok(login_res) = perform_live_login(shared, &cur_manifest, &login_payload) {
                         if login_res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                            stored = shared.live_sessions.lock().unwrap().get(&account_id).cloned();
+                            stored = lock_or_recover(&shared.live_sessions).get(&account_id).cloned();
                         }
                     }
                 }
@@ -1225,15 +1339,15 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Post, "/api/reanalyze") => {
-            shared.bundle_cache.lock().unwrap().clear();
-            let opts = shared.active_opts.lock().unwrap().clone();
+            lock_or_recover(&shared.bundle_cache).clear();
+            let opts = lock_or_recover(&shared.active_opts).clone();
             match analyze_and_check_with_options(&shared.project_root, &opts) {
                 Ok(new_state) => match get_or_build_bundle(shared, &new_state.manifest) {
                     Ok(new_cache) => {
                         let body =
                             serde_json::to_string(&new_state).unwrap_or_else(|_| "{}".to_string());
-                        *shared.state.write().unwrap() = new_state;
-                        *shared.cache_dir.write().unwrap() = new_cache;
+                        *write_or_recover(&shared.state) = new_state;
+                        *write_or_recover(&shared.cache_dir) = new_cache;
                         respond_json(request, 200, body);
                     }
                     Err(err) => {
@@ -1254,12 +1368,17 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Post, "/api/select-component") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
 
             let (next_opts, next_manifest) = {
-                let mut opts = shared.active_opts.lock().unwrap().clone();
+                let mut opts = lock_or_recover(&shared.active_opts).clone();
                 opts.selected_page = None;
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
                     if let Some(comp) = parsed.get("component").and_then(|v| v.as_str()) {
@@ -1278,7 +1397,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         opts.component_file = None;
                     }
                 }
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 let m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
@@ -1291,10 +1410,10 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
 
             match get_or_build_bundle(shared, &next_manifest) {
                 Ok(new_cache) => {
-                    *shared.active_opts.lock().unwrap() = next_opts;
-                    *shared.cache_dir.write().unwrap() = new_cache;
+                    *lock_or_recover(&shared.active_opts) = next_opts;
+                    *write_or_recover(&shared.cache_dir) = new_cache;
                     let body = {
-                        let mut st = shared.state.write().unwrap();
+                        let mut st = write_or_recover(&shared.state);
                         st.active_env = next_manifest.env_vars.clone();
                         st.manifest = next_manifest;
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
@@ -1311,12 +1430,17 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Post, "/api/select-page") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
 
             let (next_opts, next_manifest) = {
-                let mut opts = shared.active_opts.lock().unwrap().clone();
+                let mut opts = lock_or_recover(&shared.active_opts).clone();
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
                     let target = parsed
                         .get("file_path")
@@ -1332,7 +1456,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     opts.components.clear();
                     opts.component_file = None;
                 }
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 let m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
@@ -1345,10 +1469,10 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
 
             match get_or_build_bundle(shared, &next_manifest) {
                 Ok(new_cache) => {
-                    *shared.active_opts.lock().unwrap() = next_opts;
-                    *shared.cache_dir.write().unwrap() = new_cache;
+                    *lock_or_recover(&shared.active_opts) = next_opts;
+                    *write_or_recover(&shared.cache_dir) = new_cache;
                     let body = {
-                        let mut st = shared.state.write().unwrap();
+                        let mut st = write_or_recover(&shared.state);
                         st.active_env = next_manifest.env_vars.clone();
                         st.manifest = next_manifest;
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
@@ -1365,9 +1489,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Post, "/api/select-story") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
             let story_id = serde_json::from_str::<serde_json::Value>(&req_body)
                 .ok()
                 .and_then(|v| {
@@ -1377,7 +1506,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 });
 
             let found_story = {
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 story_id
                     .as_deref()
                     .and_then(|id| st.spec.stories.iter().find(|s| s.id == id).cloned())
@@ -1392,7 +1521,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             };
 
             let (next_opts, next_manifest) = {
-                let mut opts = shared.active_opts.lock().unwrap().clone();
+                let mut opts = lock_or_recover(&shared.active_opts).clone();
                 opts.env_overrides = story.env_overrides.clone();
                 if story.target_kind == "page" {
                     opts.selected_page = Some(
@@ -1409,7 +1538,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     opts.component_file = story.target_file.clone();
                 }
 
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 let mut m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
@@ -1433,10 +1562,10 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
 
             match get_or_build_bundle(shared, &next_manifest) {
                 Ok(new_cache) => {
-                    *shared.active_opts.lock().unwrap() = next_opts;
-                    *shared.cache_dir.write().unwrap() = new_cache;
+                    *lock_or_recover(&shared.active_opts) = next_opts;
+                    *write_or_recover(&shared.cache_dir) = new_cache;
                     let body = {
-                        let mut st = shared.state.write().unwrap();
+                        let mut st = write_or_recover(&shared.state);
                         st.active_env = next_manifest.env_vars.clone();
                         st.manifest = next_manifest;
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
@@ -1453,12 +1582,17 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Post, "/api/env") => {
-            let mut req_body = String::new();
             let mut req = request;
-            let _ = req.as_reader().read_to_string(&mut req_body);
+            let req_body = match read_body_limited(&mut req, MAX_JSON_BODY_BYTES) {
+                Ok(b) => b,
+                Err((status, msg)) => {
+                    respond_json(req, status, serde_json::json!({ "error": msg }).to_string());
+                    return;
+                }
+            };
 
             let (next_opts, next_manifest) = {
-                let mut opts = shared.active_opts.lock().unwrap().clone();
+                let mut opts = lock_or_recover(&shared.active_opts).clone();
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
                     if parsed.get("reset").and_then(|v| v.as_bool()) == Some(true) {
                         opts.env_overrides.clear();
@@ -1498,7 +1632,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         }
                     }
                 }
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 let m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
@@ -1511,10 +1645,10 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
 
             match get_or_build_bundle(shared, &next_manifest) {
                 Ok(new_cache) => {
-                    *shared.active_opts.lock().unwrap() = next_opts;
-                    *shared.cache_dir.write().unwrap() = new_cache;
+                    *lock_or_recover(&shared.active_opts) = next_opts;
+                    *write_or_recover(&shared.cache_dir) = new_cache;
                     let body = {
-                        let mut st = shared.state.write().unwrap();
+                        let mut st = write_or_recover(&shared.state);
                         st.active_env = next_manifest.env_vars.clone();
                         st.manifest = next_manifest;
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
@@ -1532,7 +1666,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
         }
         (Method::Post, "/api/verify") => {
             // Backwards-compatible synchronous full-project verify
-            let mut verify_opts = shared.active_opts.lock().unwrap().clone();
+            let mut verify_opts = lock_or_recover(&shared.active_opts).clone();
             verify_opts.driver = crate::DriverSelection::All;
             verify_opts.selected_page = None;
             verify_opts.components.clear();
@@ -1544,7 +1678,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             ) {
                 Ok(verified) => {
                     let body = {
-                        let mut st = shared.state.write().unwrap();
+                        let mut st = write_or_recover(&shared.state);
                         let kept_manifest = st.manifest.clone();
                         let kept_env = st.active_env.clone();
                         *st = verified;
@@ -1564,14 +1698,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             }
         }
         (Method::Post, "/api/snapshot") => {
-            let snap = shared.state.read().unwrap().snapshot.clone();
+            let snap = read_or_recover(&shared.state).snapshot.clone();
             match snapshot_store::save_snapshot(&shared.project_root, &snap) {
                 Ok(_) => {
-                    let opts = shared.active_opts.lock().unwrap().clone();
+                    let opts = lock_or_recover(&shared.active_opts).clone();
                     if let Ok(refreshed) =
                         analyze_and_check_with_options(&shared.project_root, &opts)
                     {
-                        let mut st = shared.state.write().unwrap();
+                        let mut st = write_or_recover(&shared.state);
                         let kept_manifest = st.manifest.clone();
                         let kept_env = st.active_env.clone();
                         let kept_driver = st.driver_report.clone();
@@ -1587,7 +1721,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         st.api_report = kept_api;
                     }
                     let body = {
-                        let st = shared.state.read().unwrap();
+                        let st = read_or_recover(&shared.state);
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
                     };
                     respond_json(request, 200, body);
@@ -1605,9 +1739,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             let _ = try_serve_public_asset(request, &shared.project_root, other_path);
         }
         _ => {
-            let _ = request.respond(
-                Response::from_string("Not Found").with_status_code(StatusCode(404)),
-            );
+            respond_text(request, 404, "Not Found");
         }
     }
 }

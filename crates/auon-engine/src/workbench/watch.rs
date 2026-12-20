@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use super::http_util::now_epoch_ms;
+use super::http_util::{lock_or_recover, now_epoch_ms, read_or_recover};
 use super::verify::{start_background_verification_targeted, TargetedVerifyRequest};
 use super::WorkbenchShared;
 #[derive(Debug, Clone, Serialize)]
@@ -151,7 +151,7 @@ pub(super) fn spawn_runtime_watcher_thread(shared: Arc<WorkbenchShared>) {
         loop {
             std::thread::sleep(std::time::Duration::from_millis(700));
             let (enabled, runtime_id, watch_paths, ignore_patterns, extensions) = {
-                let w = shared.watch.lock().unwrap();
+                let w = lock_or_recover(&shared.watch);
                 (
                     w.enabled,
                     w.runtime_id.clone(),
@@ -171,7 +171,7 @@ pub(super) fn spawn_runtime_watcher_thread(shared: Arc<WorkbenchShared>) {
                 &extensions,
             );
             {
-                let mut w = shared.watch.lock().unwrap();
+                let mut w = lock_or_recover(&shared.watch);
                 w.watched_files = current.len();
             }
             let Some(prev) = baseline.as_ref() else {
@@ -210,11 +210,11 @@ pub(super) fn spawn_runtime_watcher_thread(shared: Arc<WorkbenchShared>) {
             let mut impact = auon_analyzer::runtimes::classify_watch_change(&runtime_id, &primary_file);
 
             // Clear sandbox bundle cache so next view picks up fresh code
-            shared.bundle_cache.lock().unwrap().clear();
+            lock_or_recover(&shared.bundle_cache).clear();
 
             // Targeted Watch-Mode: if a Next.js page.tsx changed, run ONLY that route + its co-located @story in Chromium (~3s)!
             let targeted_req = {
-                let st = shared.state.read().unwrap();
+                let st = read_or_recover(&shared.state);
                 let norm_primary = primary_file.replace('\\', "/").to_lowercase();
                 let matched_page = st
                     .spec
@@ -261,7 +261,7 @@ pub(super) fn spawn_runtime_watcher_thread(shared: Arc<WorkbenchShared>) {
             };
 
             {
-                let mut w = shared.watch.lock().unwrap();
+                let mut w = lock_or_recover(&shared.watch);
                 let now = now_epoch_ms();
                 w.last_change_at_ms = Some(now);
                 w.trigger_count += 1;

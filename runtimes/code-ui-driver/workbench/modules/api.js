@@ -1,8 +1,18 @@
 // @ts-check
 
+function getCsrfToken() {
+  const meta = document.querySelector('meta[name="auon-csrf"]');
+  return meta ? meta.getAttribute("content") || "" : "";
+}
+
 /** @param {string} url @param {RequestInit} [opts] */
-async function fetchJson(url, opts) {
-  const res = await fetch(url, opts);
+async function fetchJson(url, opts = {}) {
+  const headers = new Headers(opts.headers || {});
+  const csrf = getCsrfToken();
+  if (csrf && !headers.has("X-Auon-Token")) {
+    headers.set("X-Auon-Token", csrf);
+  }
+  const res = await fetch(url, { ...opts, headers });
   const text = await res.text();
   let data = null;
   try {

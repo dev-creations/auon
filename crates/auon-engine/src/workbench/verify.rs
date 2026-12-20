@@ -6,7 +6,7 @@ use auon_driver_proto::{BranchExecutionResult, DriverVerificationReport};
 
 use crate::verify_project_with_progress;
 use super::auth::serialize_live_sessions_headers;
-use super::http_util::now_epoch_ms;
+use super::http_util::{lock_or_recover, now_epoch_ms, read_or_recover, write_or_recover};
 use super::WorkbenchShared;
 #[derive(Debug, Clone, Serialize, Default)]
 pub(super) struct PhaseProgress {
@@ -58,7 +58,7 @@ pub(super) struct TargetedVerifyRequest {
 }
 
 pub(super) fn build_failed_only_verify_request(shared: &Arc<WorkbenchShared>) -> Option<TargetedVerifyRequest> {
-    let st = shared.state.read().unwrap();
+    let st = read_or_recover(&shared.state);
     let core_failed = st.logic_report.as_ref().map(|r| !r.passed).unwrap_or(false)
         || st.driver_report.as_ref().map(|r| !r.passed).unwrap_or(false);
     let api_failed = st.api_report.as_ref().map(|r| !r.passed).unwrap_or(false);
@@ -136,10 +136,10 @@ pub(super) fn start_background_verification_targeted(
     let has_targeted_browser =
         !only_browser_routes.is_empty() || !only_browser_story_ids.is_empty();
 
-    let mut job_guard = shared.verify_job.lock().unwrap();
+    let mut job_guard = lock_or_recover(&shared.verify_job);
     if job_guard.running {
         let mut snap = job_guard.clone();
-        if let Some(started) = *shared.verify_started.lock().unwrap() {
+        if let Some(started) = *lock_or_recover(&shared.verify_started) {
             snap.elapsed_ms = started.elapsed().as_millis() as u64;
         }
         return snap;
@@ -148,7 +148,7 @@ pub(super) fn start_background_verification_targeted(
     let eff_filter = engine_filter.clone().unwrap_or_else(|| "all".to_string());
     let next_id = job_guard.job_id + 1;
     let initial_totals = {
-        let st = shared.state.read().unwrap();
+        let st = read_or_recover(&shared.state);
         let browser_cfg = st
             .config
             .plugins
@@ -249,13 +249,13 @@ pub(super) fn start_background_verification_targeted(
         partial_ui_report: None,
         error: None,
     };
-    *shared.verify_started.lock().unwrap() = Some(Instant::now());
+    *lock_or_recover(&shared.verify_started) = Some(Instant::now());
     let snap = job_guard.clone();
     drop(job_guard);
 
     let sh = Arc::clone(shared);
     std::thread::spawn(move || {
-        let mut verify_opts = sh.active_opts.lock().unwrap().clone();
+        let mut verify_opts = lock_or_recover(&sh.active_opts).clone();
         verify_opts.driver = crate::DriverSelection::All;
         verify_opts.selected_page = None;
         verify_opts.components.clear();
@@ -267,8 +267,8 @@ pub(super) fn start_background_verification_targeted(
 
         let sh_cb = Arc::clone(&sh);
         let on_progress = move |ev: serde_json::Value| {
-            let mut job = sh_cb.verify_job.lock().unwrap();
-            if let Some(started) = *sh_cb.verify_started.lock().unwrap() {
+            let mut job = lock_or_recover(&sh_cb.verify_job);
+            if let Some(started) = *lock_or_recover(&sh_cb.verify_started) {
                 job.elapsed_ms = started.elapsed().as_millis() as u64;
             }
             let phase = ev
@@ -364,17 +364,14 @@ pub(super) fn start_background_verification_targeted(
             Some(&on_progress),
         );
 
-        let elapsed = sh
-            .verify_started
-            .lock()
-            .unwrap()
+        let elapsed = lock_or_recover(&sh.verify_started)
             .map(|i| i.elapsed().as_millis() as u64)
             .unwrap_or(0);
 
         match res {
             Ok(verified) => {
                 {
-                    let mut st = sh.state.write().unwrap();
+                    let mut st = write_or_recover(&sh.state);
                     let kept_manifest = st.manifest.clone();
                     let kept_env = st.active_env.clone();
                     let prev_driver = st.driver_report.clone();
@@ -428,7 +425,7 @@ pub(super) fn start_background_verification_targeted(
                     }
                     let _ = crate::agent_logs::write_run_logs(&sh.project_root, &st, eng_lbl, elapsed);
                 }
-                let mut job = sh.verify_job.lock().unwrap();
+                let mut job = lock_or_recover(&sh.verify_job);
                 job.elapsed_ms = elapsed;
                 job.running = false;
                 job.finished = true;
@@ -440,7 +437,7 @@ pub(super) fn start_background_verification_targeted(
                 }
             }
             Err(err) => {
-                let mut job = sh.verify_job.lock().unwrap();
+                let mut job = lock_or_recover(&sh.verify_job);
                 job.elapsed_ms = elapsed;
                 job.running = false;
                 job.finished = true;

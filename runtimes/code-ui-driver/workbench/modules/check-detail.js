@@ -43,6 +43,10 @@ function renderCompactSelectors(opts) {
  * @param {boolean} running
  */
 function renderPreviewStage(imageUrl, urlLabel, statusLabel, running) {
+  const safeImageUrl =
+    typeof imageUrl === "string" && imageUrl.startsWith("/api/browser-screenshot/")
+      ? imageUrl
+      : null;
   return `
     <div class="preview-stage">
       <div class="preview-stage-bar">
@@ -51,8 +55,8 @@ function renderPreviewStage(imageUrl, urlLabel, statusLabel, running) {
       </div>
       <div class="preview-stage-body">
         ${
-          imageUrl
-            ? `<img class="preview-img" src="${esc(imageUrl)}" alt="Browser preview of ${esc(urlLabel)}" />`
+          safeImageUrl
+            ? `<img class="preview-img" src="${esc(safeImageUrl)}" alt="Browser preview of ${esc(urlLabel)}" />`
             : `<div class="preview-empty">${running ? "Waiting for browser frame…" : "Click Run to launch a real browser check and capture a live preview."}</div>`
         }
       </div>
@@ -259,7 +263,7 @@ export function renderPageDetail(root, ctx) {
     ? `<div class="card">
          <div class="card-head">
            <h2 class="card-title">Health Checks</h2>
-           <span class="mono-sm muted">${result?.http_status ? `HTTP ${result.http_status}` : ""} ${result?.duration_ms ? `· ${formatMs(result.duration_ms)}` : ""}</span>
+           <span class="mono-sm muted">${result?.http_status ? `HTTP ${esc(result.http_status)}` : ""} ${result?.duration_ms ? `· ${formatMs(result.duration_ms)}` : ""}</span>
          </div>
          <div class="check-list">
            ${checks
@@ -365,7 +369,7 @@ export function renderApiDetail(root, ctx) {
   if (busy) statusBadge = `<span class="badge badge-warn">Requesting…</span>`;
   else if (statusResult) {
     const ok = statusResult.ok !== false && statusResult.passed !== false && (!statusResult.status || statusResult.status < 500);
-    statusBadge = `<span class="badge ${ok ? "badge-pass" : "badge-fail"}">${statusResult.status ? `HTTP ${statusResult.status}` : ok ? "Passed" : "Failed"}</span>`;
+    statusBadge = `<span class="badge ${ok ? "badge-pass" : "badge-fail"}">${statusResult.status ? `HTTP ${esc(statusResult.status)}` : ok ? "Passed" : "Failed"}</span>`;
   }
 
   const durationVal = statusResult?.duration_ms ?? statusResult?.durationMs ?? null;
@@ -373,7 +377,7 @@ export function renderApiDetail(root, ctx) {
     ? `<div class="card">
          <div class="card-head">
            <h2 class="card-title">Latest Response</h2>
-           <span class="mono-sm muted">${statusResult.status ? `HTTP ${statusResult.status}` : ""} ${durationVal != null ? `· ${formatMs(durationVal)}` : ""}</span>
+           <span class="mono-sm muted">${statusResult.status ? `HTTP ${esc(statusResult.status)}` : ""} ${durationVal != null ? `· ${formatMs(durationVal)}` : ""}</span>
          </div>
          <div class="card-body">
            ${statusResult.error ? `<div class="step-error" style="margin-bottom:8px">${esc(statusResult.error)}</div>` : `<div class="muted-sm">Request completed cleanly.</div>`}

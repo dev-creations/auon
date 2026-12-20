@@ -33,10 +33,24 @@ pub fn load_config(project_root: &Path) -> Result<AuonProjectConfig, EngineError
             eng.browsers.push("chromium".to_string());
         }
     }
+    // Sanitize untrusted storage paths on load so repo configs cannot escape project_root
+    if cfg.storage.validate().is_err() {
+        if !auon_ir::config::is_safe_relative_storage_path(&cfg.storage.dir) {
+            cfg.storage.dir = ".auon".to_string();
+        }
+        if let Some(custom) = &cfg.storage.logs_dir {
+            if !custom.trim().is_empty()
+                && !auon_ir::config::is_safe_relative_storage_path(custom)
+            {
+                cfg.storage.logs_dir = None;
+            }
+        }
+    }
     Ok(cfg)
 }
 
 pub fn save_config(project_root: &Path, cfg: &AuonProjectConfig) -> Result<PathBuf, EngineError> {
+    cfg.validate().map_err(EngineError::Server)?;
     let path = config_path(project_root);
     let json = serde_json::to_string_pretty(cfg)?;
     std::fs::write(&path, format!("{json}\n"))?;
