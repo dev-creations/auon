@@ -21,13 +21,14 @@ repository = "https://github.com/dev-creations/auon"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 walkdir = "2"
 clap = { version = "4", features = ["derive"] }
-oxc_allocator = "0.61"
-oxc_ast = "0.61"
-oxc_parser = "0.61"
-oxc_span = "0.61"
+oxc_allocator = "0.163"
+oxc_ast = "0.163"
+oxc_parser = "0.163"
+oxc_span = "0.163"
 tiny_http = "0.12"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+getrandom = "0.4"

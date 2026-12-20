@@ -302,12 +302,10 @@ pub fn extract_nextjs_api_schemas(
     let mut schemas = Vec::new();
 
     for stmt in &program.body {
-        let Statement::ExportNamedDeclaration(exp) = stmt else {
+        let Statement::ExportDeclaration(exp) = stmt else {
             continue;
         };
-        let Some(decl) = &exp.declaration else {
-            continue;
-        };
+        let decl = &exp.declaration;
 
         match decl {
             Declaration::FunctionDeclaration(f) => {
@@ -321,6 +319,7 @@ pub fn extract_nextjs_api_schemas(
                 let schema = analyze_handler_body(
                     method,
                     &body.statements,
+                    None,
                     fn_src,
                     &base_path_params,
                     &zod_objects,
@@ -329,7 +328,7 @@ pub fn extract_nextjs_api_schemas(
             }
             Declaration::VariableDeclaration(vd) => {
                 for d in &vd.declarations {
-                    let BindingPatternKind::BindingIdentifier(id) = &d.id.kind else {
+                    let BindingPattern::BindingIdentifier(id) = &d.id else {
                         continue;
                     };
                     let method = id.name.as_str();
@@ -340,9 +339,14 @@ pub fn extract_nextjs_api_schemas(
                     let fn_src = slice_span(source, d.span);
                     match init {
                         Expression::ArrowFunctionExpression(af) => {
+                            let (stmts, expr) = match af.body.as_function_body() {
+                                Some(body) => (body.statements.as_slice(), None),
+                                None => (&[][..], af.body.as_expression()),
+                            };
                             let schema = analyze_handler_body(
                                 method,
-                                &af.body.statements,
+                                stmts,
+                                expr,
                                 fn_src,
                                 &base_path_params,
                                 &zod_objects,
@@ -354,6 +358,7 @@ pub fn extract_nextjs_api_schemas(
                                 let schema = analyze_handler_body(
                                     method,
                                     &body.statements,
+                                    None,
                                     fn_src,
                                     &base_path_params,
                                     &zod_objects,
@@ -435,15 +440,15 @@ fn collect_zod_object_schemas(program: &Program<'_>) -> BTreeMap<String, Vec<Api
     for stmt in &program.body {
         let decl = match stmt {
             Statement::VariableDeclaration(vd) => Some(vd.as_ref()),
-            Statement::ExportNamedDeclaration(exp) => match &exp.declaration {
-                Some(Declaration::VariableDeclaration(vd)) => Some(vd.as_ref()),
+            Statement::ExportDeclaration(exp) => match &exp.declaration {
+                Declaration::VariableDeclaration(vd) => Some(vd.as_ref()),
                 _ => None,
             },
             _ => None,
         };
         let Some(vd) = decl else { continue };
         for d in &vd.declarations {
-            let BindingPatternKind::BindingIdentifier(id) = &d.id.kind else {
+            let BindingPattern::BindingIdentifier(id) = &d.id else {
                 continue;
             };
             let Some(init) = &d.init else { continue };
@@ -543,6 +548,7 @@ struct ResponseAccum {
 fn analyze_handler_body(
     method: &str,
     stmts: &[Statement<'_>],
+    expr: Option<&Expression<'_>>,
     fn_src: &str,
     base_path_params: &[ApiParamSchema],
     zod_objects: &BTreeMap<String, Vec<ApiParamSchema>>,
@@ -550,6 +556,9 @@ fn analyze_handler_body(
     let mut col = HandlerCollector::default();
     for s in stmts {
         col.visit_stmt(s);
+    }
+    if let Some(e) = expr {
+        col.visit_expr(e);
     }
 
     // Refine path param types based on handler code (e.g. `Number.parseInt(id)` -> number)
@@ -693,7 +702,7 @@ impl HandlerCollector {
 
     fn visit_var_decl(&mut self, pattern: &BindingPattern<'_>, init: &Expression<'_>) {
         // 1. Check inline Zod `const schema = z.object(...)` inside handler
-        if let BindingPatternKind::BindingIdentifier(id) = &pattern.kind {
+        if let BindingPattern::BindingIdentifier(id) = pattern {
             if let Some(fields) = parse_zod_object_expr(init) {
                 for f in fields {
                     self.body_fields.insert(f.name.clone(), f);
@@ -704,17 +713,17 @@ impl HandlerCollector {
 
         // 2. Check `await request.json()` or alias of body variable (`const record = body && ... ? body : {}`)
         if is_request_json_expr(init) {
-            match &pattern.kind {
-                BindingPatternKind::BindingIdentifier(id) => {
+            match pattern {
+                BindingPattern::BindingIdentifier(id) => {
                     self.body_vars.insert(id.name.to_string());
                 }
-                BindingPatternKind::ObjectPattern(obj) => {
+                BindingPattern::ObjectPattern(obj) => {
                     for prop in &obj.properties {
                         if let Some(name) = property_key_name(&prop.key) {
                             let ty = infer_type_from_name(&name);
-                            let required = !matches!(prop.value.kind, BindingPatternKind::AssignmentPattern(_));
+                            let required = !matches!(prop.value, BindingPattern::AssignmentPattern(_));
                             self.upsert_body_field(&name, &ty, required, "request.json");
-                            if let BindingPatternKind::BindingIdentifier(var_id) = &prop.value.kind {
+                            if let BindingPattern::BindingIdentifier(var_id) = &prop.value {
                                 self.body_field_vars.insert(var_id.name.to_string(), name);
                             }
                         }
@@ -722,7 +731,7 @@ impl HandlerCollector {
                 }
                 _ => {}
             }
-        } else if let BindingPatternKind::BindingIdentifier(id) = &pattern.kind {
+        } else if let BindingPattern::BindingIdentifier(id) = pattern {
             if expr_aliases_body_var(init, &self.body_vars) {
                 self.body_vars.insert(id.name.to_string());
             }
@@ -747,12 +756,12 @@ impl HandlerCollector {
                 self.upsert_body_field(&field_name, &field_ty, false, "request.json");
                 self.body_field_vars.insert(id.name.to_string(), field_name);
             }
-        } else if let BindingPatternKind::ObjectPattern(obj) = &pattern.kind {
+        } else if let BindingPattern::ObjectPattern(obj) = pattern {
             if expr_aliases_body_var(init, &self.body_vars) {
                 for prop in &obj.properties {
                     if let Some(name) = property_key_name(&prop.key) {
                         let ty = infer_type_from_name(&name);
-                        let required = !matches!(prop.value.kind, BindingPatternKind::AssignmentPattern(_));
+                        let required = !matches!(prop.value, BindingPattern::AssignmentPattern(_));
                         self.upsert_body_field(&name, &ty, required, "request.json");
                     }
                 }
@@ -958,7 +967,7 @@ fn collect_response_body_fields(expr: &Expression<'_>, acc: &mut ResponseAccum) 
                 if key == "error" {
                     if let Expression::StringLiteral(s) = &p.value {
                         if acc.error_example.is_none() {
-                            acc.error_example = Some(s.value.to_string());
+                            acc.error_example = Some(s.value.display().to_string());
                         }
                     }
                 }
@@ -1115,7 +1124,7 @@ fn extract_direct_search_param_call(call: &CallExpression<'_>) -> Option<(String
     let Expression::StringLiteral(lit) = first else {
         return None;
     };
-    let name = lit.value.to_string();
+    let name = lit.value.display().to_string();
     let ty = if prop == "getAll" {
         "array".to_string()
     } else {
@@ -1236,7 +1245,7 @@ fn extract_typeof_type(expr: &Expression<'_>) -> Option<String> {
     if let Expression::BinaryExpression(b) = expr {
         if matches!(&b.left, Expression::UnaryExpression(u) if u.operator == UnaryOperator::Typeof) {
             if let Expression::StringLiteral(s) = &b.right {
-                return Some(s.value.to_string());
+                return Some(s.value.display().to_string());
             }
         }
     }
@@ -1263,7 +1272,7 @@ fn extract_status_from_init(expr: &Expression<'_>) -> Option<u16> {
 fn property_key_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(s) => Some(s.value.to_string()),
+        PropertyKey::StringLiteral(s) => Some(s.value.display().to_string()),
         _ => None,
     }
 }
@@ -1368,7 +1377,7 @@ export async function POST(request: Request) {
 "#;
         let alloc = Allocator::default();
         let ret = Parser::new(&alloc, src, SourceType::ts()).parse();
-        assert!(ret.errors.is_empty());
+        assert!(ret.diagnostics.is_empty());
         let schemas = extract_nextjs_api_schemas("/api/decks", src, &ret.program);
         assert_eq!(schemas.len(), 2);
 

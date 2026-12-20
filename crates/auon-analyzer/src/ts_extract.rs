@@ -37,9 +37,9 @@ pub fn analyze_file_with_runtime(
     });
 
     let ret = Parser::new(&allocator, source, source_type).parse();
-    if !ret.errors.is_empty() {
+    if !ret.diagnostics.is_empty() {
         let msg = ret
-            .errors
+            .diagnostics
             .iter()
             .map(|e| e.to_string())
             .collect::<Vec<_>>()
@@ -80,7 +80,7 @@ pub fn analyze_file_with_runtime(
     for stmt in &program.body {
         match stmt {
             Statement::ImportDeclaration(imp) => {
-                let src_mod = imp.source.value.to_string();
+                let src_mod = imp.source.value.display().to_string();
                 if let Some(specifiers) = &imp.specifiers {
                     for sp in specifiers {
                         let (local_name, imported_name, is_def) = match sp {
@@ -189,24 +189,55 @@ pub fn analyze_file_with_runtime(
                     spec,
                 );
             }
-            Statement::ExportNamedDeclaration(exp) => {
-                if let Some(decl) = &exp.declaration {
-                    match decl {
-                        Declaration::TSTypeAliasDeclaration(d) => {
-                            extract_type_alias(rel_path, source, d, spec);
+            Statement::ExportDeclaration(exp) => {
+                match &exp.declaration {
+                    Declaration::TSTypeAliasDeclaration(d) => {
+                        extract_type_alias(rel_path, source, d, spec);
+                    }
+                    Declaration::TSInterfaceDeclaration(d) => {
+                        extract_interface(rel_path, source, d, leading_pair.as_ref(), spec);
+                    }
+                    Declaration::FunctionDeclaration(f) => {
+                        if api_route_path.is_some() {
+                            if let Some(id) = &f.id {
+                                let m = id.name.as_str();
+                                if is_http_method(m) {
+                                    api_methods.insert(m.to_string());
+                                    if let Some(body) = &f.body {
+                                        collect_api_route_facts(
+                                            &body.statements,
+                                            source,
+                                            &mut api_statuses,
+                                            &mut api_error_codes,
+                                            &mut api_json_keys,
+                                        );
+                                    }
+                                }
+                            }
                         }
-                        Declaration::TSInterfaceDeclaration(d) => {
-                            extract_interface(rel_path, source, d, leading_pair.as_ref(), spec);
-                        }
-                        Declaration::FunctionDeclaration(f) => {
-                            if api_route_path.is_some() {
-                                if let Some(id) = &f.id {
-                                    let m = id.name.as_str();
+                        extract_function_or_component(
+                            rel_path,
+                            source,
+                            f,
+                            is_client,
+                            is_server_file,
+                            false,
+                            true,
+                            leading_pair.as_ref(),
+                            &imported_modules,
+                            spec,
+                        );
+                    }
+                    Declaration::VariableDeclaration(v) => {
+                        if api_route_path.is_some() {
+                            for d in &v.declarations {
+                                if let BindingPattern::BindingIdentifier(bi) = &d.id {
+                                    let m = bi.name.as_str();
                                     if is_http_method(m) {
                                         api_methods.insert(m.to_string());
-                                        if let Some(body) = &f.body {
-                                            collect_api_route_facts(
-                                                &body.statements,
+                                        if let Some(init) = &d.init {
+                                            collect_api_route_facts_expr(
+                                                init,
                                                 source,
                                                 &mut api_statuses,
                                                 &mut api_error_codes,
@@ -216,57 +247,25 @@ pub fn analyze_file_with_runtime(
                                     }
                                 }
                             }
-                            extract_function_or_component(
-                                rel_path,
-                                source,
-                                f,
-                                is_client,
-                                is_server_file,
-                                false,
-                                true,
-                                leading_pair.as_ref(),
-                                &imported_modules,
-                                spec,
-                            );
                         }
-                        Declaration::VariableDeclaration(v) => {
-                            if api_route_path.is_some() {
-                                for d in &v.declarations {
-                                    if let BindingPatternKind::BindingIdentifier(bi) = &d.id.kind {
-                                        let m = bi.name.as_str();
-                                        if is_http_method(m) {
-                                            api_methods.insert(m.to_string());
-                                            if let Some(init) = &d.init {
-                                                collect_api_route_facts_expr(
-                                                    init,
-                                                    source,
-                                                    &mut api_statuses,
-                                                    &mut api_error_codes,
-                                                    &mut api_json_keys,
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            extract_var_components_or_functions(
-                                rel_path,
-                                source,
-                                v,
-                                is_client,
-                                is_server_file,
-                                true,
-                                leading_pair.as_ref(),
-                                &imported_modules,
-                                spec,
-                            );
-                        }
-                        _ => {}
+                        extract_var_components_or_functions(
+                            rel_path,
+                            source,
+                            v,
+                            is_client,
+                            is_server_file,
+                            true,
+                            leading_pair.as_ref(),
+                            &imported_modules,
+                            spec,
+                        );
                     }
-                } else if exp.source.is_none() {
-                    for sp in &exp.specifiers {
-                        named_reexports.insert(sp.local.name().to_string());
-                    }
+                    _ => {}
+                }
+            }
+            Statement::ExportNamedDeclaration(exp) => {
+                for sp in &exp.specifiers {
+                    named_reexports.insert(sp.local.name().to_string());
                 }
             }
             Statement::ExportDefaultDeclaration(exp) => {
@@ -506,9 +505,9 @@ pub fn analyze_overlay_file(
     let allocator = Allocator::default();
     let source_type = SourceType::ts();
     let ret = Parser::new(&allocator, source, source_type).parse();
-    if !ret.errors.is_empty() {
+    if !ret.diagnostics.is_empty() {
         let msg = ret
-            .errors
+            .diagnostics
             .iter()
             .map(|e| e.to_string())
             .collect::<Vec<_>>()
@@ -532,19 +531,15 @@ pub fn analyze_overlay_file(
             Statement::TSInterfaceDeclaration(decl) => {
                 extract_interface(rel_path, source, decl, leading_jsdoc.as_ref(), spec);
             }
-            Statement::ExportNamedDeclaration(exp) => {
-                if let Some(decl) = &exp.declaration {
-                    match decl {
-                        Declaration::TSTypeAliasDeclaration(d) => {
-                            extract_type_alias(rel_path, source, d, spec);
-                        }
-                        Declaration::TSInterfaceDeclaration(d) => {
-                            extract_interface(rel_path, source, d, leading_jsdoc.as_ref(), spec);
-                        }
-                        _ => {}
-                    }
+            Statement::ExportDeclaration(exp) => match &exp.declaration {
+                Declaration::TSTypeAliasDeclaration(d) => {
+                    extract_type_alias(rel_path, source, d, spec);
                 }
-            }
+                Declaration::TSInterfaceDeclaration(d) => {
+                    extract_interface(rel_path, source, d, leading_jsdoc.as_ref(), spec);
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -774,8 +769,8 @@ fn collect_dynamic_imports_from_var(
     imported_components: &mut Vec<String>,
 ) {
     for decl in &var_decl.declarations {
-        let local_name = match &decl.id.kind {
-            BindingPatternKind::BindingIdentifier(bi) => Some(bi.name.to_string()),
+        let local_name = match &decl.id {
+            BindingPattern::BindingIdentifier(bi) => Some(bi.name.to_string()),
             _ => None,
         };
         if let Some(init) = &decl.init {
@@ -813,7 +808,7 @@ fn collect_string_outcomes_in_stmts(stmts: &[Statement<'_>], out: &mut BTreeSet<
             Statement::SwitchStatement(sw) => {
                 for c in &sw.cases {
                     if let Some(Expression::StringLiteral(s)) = &c.test {
-                        out.insert(s.value.to_string());
+                        out.insert(s.value.display().to_string());
                     }
                     collect_string_outcomes_in_stmts(&c.consequent, out);
                 }
@@ -834,9 +829,9 @@ fn extract_string_eq_expr(expr: &Expression<'_>, out: &mut BTreeSet<String>) {
                     | BinaryOperator::Inequality
             ) {
                 if let Expression::StringLiteral(s) = &bin.right {
-                    out.insert(s.value.to_string());
+                    out.insert(s.value.display().to_string());
                 } else if let Expression::StringLiteral(s) = &bin.left {
-                    out.insert(s.value.to_string());
+                    out.insert(s.value.display().to_string());
                 }
             }
         }
@@ -925,7 +920,7 @@ fn collect_api_route_facts_expr(
                         }
                     } else if key == "code" {
                         if let Expression::StringLiteral(s) = &prop.value {
-                            error_codes.insert(s.value.to_string());
+                            error_codes.insert(s.value.display().to_string());
                         }
                     }
                     collect_api_route_facts_expr(&prop.value, source, statuses, error_codes, json_keys);
@@ -969,7 +964,11 @@ fn collect_api_route_facts_expr(
             }
         }
         Expression::ArrowFunctionExpression(af) => {
-            collect_api_route_facts(&af.body.statements, source, statuses, error_codes, json_keys);
+            if let Some(b) = af.body.as_function_body() {
+                collect_api_route_facts(&b.statements, source, statuses, error_codes, json_keys);
+            } else if let Some(e) = af.body.as_expression() {
+                collect_api_route_facts_expr(e, source, statuses, error_codes, json_keys);
+            }
         }
         Expression::FunctionExpression(fe) => {
             if let Some(b) = &fe.body {
@@ -1082,7 +1081,7 @@ fn parse_union_type(source: &str, union: &TSUnionType<'_>) -> TypeKind {
     for t in &union.types {
         if let TSType::TSLiteralType(lit) = t {
             if let TSLiteral::StringLiteral(s) = &lit.literal {
-                string_vals.push(s.value.to_string());
+                string_vals.push(s.value.display().to_string());
                 continue;
             }
         }
@@ -1115,7 +1114,7 @@ fn parse_union_type(source: &str, union: &TSUnionType<'_>) -> TypeKind {
                                         || pname.ends_with("Kind")
                                         || pname.ends_with("Type"))
                                 {
-                                    found_tag = Some((pname, s.value.to_string()));
+                                    found_tag = Some((pname, s.value.display().to_string()));
                                     continue;
                                 }
                             }
@@ -1222,7 +1221,7 @@ fn extract_props_from_params(params: &FormalParameters<'_>, source: &str) -> Vec
     let Some(first) = params.items.first() else {
         return Vec::new();
     };
-    let Some(ann) = &first.pattern.type_annotation else {
+    let Some(ann) = &first.type_annotation else {
         return Vec::new();
     };
     match &ann.type_annotation {
@@ -1252,7 +1251,7 @@ fn extract_var_components_or_functions(
     spec: &mut ProjectSpec,
 ) {
     for decl in &var_decl.declarations {
-        let BindingPatternKind::BindingIdentifier(bi) = &decl.id.kind else {
+        let BindingPattern::BindingIdentifier(bi) = &decl.id else {
             continue;
         };
         let Some(init) = &decl.init else { continue };
@@ -1264,14 +1263,22 @@ fn extract_var_components_or_functions(
             col,
         };
 
-        let (is_async, params, return_type_opt, body_stmts, body_is_stub, is_server_action) = match init {
+        let (is_async, params, return_type_opt, body_stmts, body_expr, body_is_stub, is_server_action) = match init {
             Expression::ArrowFunctionExpression(af) => {
-                let is_stub = is_stub_body(&af.body, source);
-                let srv = is_server_file || af.body.directives.iter().any(|d| d.directive.as_str() == "use server");
+                let (stmts, expr, is_stub, srv) = if let Some(b) = af.body.as_function_body() {
+                    (
+                        Some(b.statements.as_slice()),
+                        None,
+                        is_stub_body(b, source),
+                        is_server_file || b.directives.iter().any(|d| d.directive.as_str() == "use server"),
+                    )
+                } else {
+                    (None, af.body.as_expression(), false, is_server_file)
+                };
                 let rt = af.return_type.as_ref().map(|r| {
                     unwrap_promise_type(slice_text(source, r.type_annotation.span()).trim())
                 });
-                (af.r#async, &af.params, rt, af.body.statements.as_slice(), is_stub, srv)
+                (af.r#async, &af.params, rt, stmts, expr, is_stub, srv)
             }
             Expression::FunctionExpression(fe) => {
                 let Some(b) = &fe.body else { continue };
@@ -1280,7 +1287,7 @@ fn extract_var_components_or_functions(
                 let rt = fe.return_type.as_ref().map(|r| {
                     unwrap_promise_type(slice_text(source, r.type_annotation.span()).trim())
                 });
-                (fe.r#async, &fe.params, rt, b.statements.as_slice(), is_stub, srv)
+                (fe.r#async, &fe.params, rt, Some(b.statements.as_slice()), None, is_stub, srv)
             }
             _ => continue,
         };
@@ -1298,7 +1305,8 @@ fn extract_var_components_or_functions(
             body_is_stub,
             params,
             return_type_opt,
-            Some(body_stmts),
+            body_stmts,
+            body_expr,
             leading_jsdoc,
             imported_modules,
             spec,
@@ -1359,6 +1367,7 @@ fn extract_function_or_component(
         &func.params,
         return_type,
         func.body.as_ref().map(|b| b.statements.as_slice()),
+        None,
         leading_jsdoc,
         imported_modules,
         spec,
@@ -1380,6 +1389,7 @@ fn extract_body_and_register(
     formal_params: &FormalParameters<'_>,
     return_type: Option<String>,
     body_stmts: Option<&[Statement<'_>]>,
+    body_expr: Option<&Expression<'_>>,
     leading_jsdoc: Option<&(String, usize)>,
     imported_modules: &[ImportedSymbol],
     spec: &mut ProjectSpec,
@@ -1390,7 +1400,7 @@ fn extract_body_and_register(
 
     let mut ui_map = ExtractedUiMap::default();
     let mut contains_jsx = false;
-    if let Some(stmts) = body_stmts {
+    if body_stmts.is_some() || body_expr.is_some() {
         let mut collector = UiBodyCollector {
             source,
             map: &mut ui_map,
@@ -1402,7 +1412,12 @@ fn extract_body_and_register(
             fetch_set: BTreeSet::new(),
             member_set: BTreeSet::new(),
         };
-        collector.visit_statements(stmts);
+        if let Some(stmts) = body_stmts {
+            collector.visit_statements(stmts);
+        }
+        if let Some(expr) = body_expr {
+            collector.visit_expr(expr);
+        }
         let UiBodyCollector {
             called_set,
             handled_set,
@@ -1467,12 +1482,11 @@ fn extract_body_and_register(
     {
         let mut params = Vec::new();
         for p in &formal_params.items {
-            let pname = match &p.pattern.kind {
-                BindingPatternKind::BindingIdentifier(bi) => bi.name.to_string(),
+            let pname = match &p.pattern {
+                BindingPattern::BindingIdentifier(bi) => bi.name.to_string(),
                 _ => slice_text(source, p.pattern.span()).trim().to_string(),
             };
             let ts_type = p
-                .pattern
                 .type_annotation
                 .as_ref()
                 .map(|a| slice_text(source, a.type_annotation.span()).trim().to_string())
@@ -1564,7 +1578,7 @@ fn is_stub_body(body: &FunctionBody<'_>, source: &str) -> bool {
 fn property_key_name(key: &PropertyKey<'_>, source: &str) -> String {
     match key {
         PropertyKey::StaticIdentifier(id) => id.name.to_string(),
-        PropertyKey::StringLiteral(s) => s.value.to_string(),
+        PropertyKey::StringLiteral(s) => s.value.display().to_string(),
         other => slice_text(source, other.span()).trim().to_string(),
     }
 }
@@ -1628,7 +1642,7 @@ impl<'a> UiBodyCollector<'a> {
                 for case in &sw.cases {
                     if let Some(test) = &case.test {
                         if let Expression::StringLiteral(s) = test {
-                            self.handled_set.insert(s.value.to_string());
+                            self.handled_set.insert(s.value.display().to_string());
                         }
                         self.visit_expr(test);
                     }
@@ -1663,13 +1677,13 @@ impl<'a> UiBodyCollector<'a> {
                         | BinaryOperator::Inequality
                 ) {
                     if let Expression::StringLiteral(s) = &bin.right {
-                        self.handled_set.insert(s.value.to_string());
+                        self.handled_set.insert(s.value.display().to_string());
                     } else if let Expression::StringLiteral(s) = &bin.left {
-                        self.handled_set.insert(s.value.to_string());
+                        self.handled_set.insert(s.value.display().to_string());
                     }
                 } else if matches!(bin.operator, BinaryOperator::In) {
                     if let Expression::StringLiteral(s) = &bin.left {
-                        self.handled_set.insert(s.value.to_string());
+                        self.handled_set.insert(s.value.display().to_string());
                     }
                     self.handled_set.insert("ok".to_string());
                 }
@@ -1721,6 +1735,11 @@ impl<'a> UiBodyCollector<'a> {
                 for prop_kind in &obj.properties {
                     match prop_kind {
                         ObjectPropertyKind::ObjectProperty(prop) => self.visit_expr(&prop.value),
+                        ObjectPropertyKind::MethodProperty(m) => {
+                            if let Some(b) = &m.value.body {
+                                self.visit_statements(&b.statements);
+                            }
+                        }
                         ObjectPropertyKind::SpreadProperty(sp) => self.visit_expr(&sp.argument),
                     }
                 }
@@ -1755,7 +1774,11 @@ impl<'a> UiBodyCollector<'a> {
             }
             Expression::AssignmentExpression(a) => self.visit_expr(&a.right),
             Expression::ArrowFunctionExpression(af) => {
-                self.visit_statements(&af.body.statements);
+                if let Some(b) = af.body.as_function_body() {
+                    self.visit_statements(&b.statements);
+                } else if let Some(e) = af.body.as_expression() {
+                    self.visit_expr(e);
+                }
             }
             Expression::FunctionExpression(fe) => {
                 if let Some(b) = &fe.body {
@@ -2042,7 +2065,7 @@ fn extract_fetch_call(call: &CallExpression<'_>, source: &str) -> Option<(String
                 if let ObjectPropertyKind::ObjectProperty(prop) = prop_kind {
                     if property_key_name(&prop.key, source) == "method" {
                         if let Expression::StringLiteral(s) = &prop.value {
-                            method = s.value.to_uppercase();
+                            method = s.value.display().to_string().to_uppercase();
                         }
                     }
                 }
@@ -2054,7 +2077,7 @@ fn extract_fetch_call(call: &CallExpression<'_>, source: &str) -> Option<(String
 
 fn extract_route_prefix(expr: &Expression<'_>) -> Option<String> {
     match expr {
-        Expression::StringLiteral(s) => Some(strip_query(&s.value)),
+        Expression::StringLiteral(s) => Some(strip_query(&s.value.display().to_string())),
         Expression::TemplateLiteral(tl) => tl
             .quasis
             .first()
@@ -2077,10 +2100,10 @@ fn jsx_element_name(name: &JSXElementName<'_>, source: &str) -> String {
 
 fn jsx_attr_string(val: &Option<JSXAttributeValue<'_>>) -> Option<String> {
     match val {
-        Some(JSXAttributeValue::StringLiteral(s)) => Some(s.value.to_string()),
+        Some(JSXAttributeValue::StringLiteral(s)) => Some(s.value.display().to_string()),
         Some(JSXAttributeValue::ExpressionContainer(ec)) => {
             if let Some(Expression::StringLiteral(s)) = ec.expression.as_expression() {
-                Some(s.value.to_string())
+                Some(s.value.display().to_string())
             } else {
                 None
             }
@@ -2098,7 +2121,7 @@ fn jsx_attr_usize(val: &Option<JSXAttributeValue<'_>>) -> Option<usize> {
                 None
             }
         }
-        Some(JSXAttributeValue::StringLiteral(s)) => s.value.parse::<usize>().ok(),
+        Some(JSXAttributeValue::StringLiteral(s)) => s.value.as_str().and_then(|v| v.parse::<usize>().ok()),
         _ => None,
     }
 }

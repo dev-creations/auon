@@ -19,3 +19,4 @@ tiny_http.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
 hex.workspace = true
+getrandom.workspace = true
