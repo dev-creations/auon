@@ -301,8 +301,12 @@ pub fn routes_match(pattern: &str, candidate: &str) -> bool {
         }
         if (ps.starts_with('[') && ps.ends_with(']'))
             || (ps.starts_with('{') && ps.ends_with('}'))
+            || (ps.starts_with('<') && ps.ends_with('>'))
+            || (ps.starts_with(':') && ps.len() > 1)
             || (cs.starts_with('[') && cs.ends_with(']'))
             || (cs.starts_with('{') && cs.ends_with('}'))
+            || (cs.starts_with('<') && cs.ends_with('>'))
+            || (cs.starts_with(':') && cs.len() > 1)
             || ps == "*"
             || cs == "*"
         {

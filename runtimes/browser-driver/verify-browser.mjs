@@ -76,23 +76,28 @@ function parseCookieHeaderToPlaywrightCookies(cookieHeader, baseUrl) {
   return cookies;
 }
 
+function sampleParamValue(name) {
+  const low = String(name || "").toLowerCase();
+  if (low === "page") return "2";
+  if (low.includes("pinyin")) return "hao3";
+  if (low.includes("character")) return encodeURIComponent("好");
+  if (low.includes("letter")) return "a";
+  if (low.includes("query")) return "ni";
+  if (low === "level") return "1";
+  if (low.includes("level") || low.includes("slug")) return "hsk-1";
+  if (low.endsWith("id") || low === "id") return "1";
+  return "sample";
+}
+
 function materializeBrowserRoute(routePattern, locale = "en") {
   let out = String(routePattern || "/");
-  out = out.replace(/\[lang\]|\[locale\]/gi, locale);
+  out = out.replace(/\[lang\]|\[locale\]|\{lang\}|\{locale\}|:lang\b|:locale\b/gi, locale);
   out = out.replace(/\[\[\.\.\.[^\]]+\]\]/g, "");
   out = out.replace(/\[\.\.\.[^\]]+\]/g, "sample");
-  out = out.replace(/\[([^\]]+)\]/g, (_m, name) => {
-    const low = String(name).toLowerCase();
-    if (low === "page") return "2";
-    if (low.includes("pinyin")) return "hao3";
-    if (low.includes("character")) return encodeURIComponent("好");
-    if (low.includes("letter")) return "a";
-    if (low.includes("query")) return "ni";
-    if (low === "level") return "1";
-    if (low.includes("level") || low.includes("slug")) return "hsk-1";
-    if (low.endsWith("id") || low === "id") return "1";
-    return "sample";
-  });
+  out = out.replace(/\[([^\]]+)\]/g, (_m, name) => sampleParamValue(name));
+  out = out.replace(/\{([^}]+)\}/g, (_m, name) => sampleParamValue(name));
+  out = out.replace(/<([^>]+)>/g, (_m, name) => sampleParamValue(name.split(":").pop()));
+  out = out.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, (_m, name) => sampleParamValue(name));
   return out.replace(/\/+/g, "/") || "/";
 }
 

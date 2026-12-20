@@ -1,4 +1,5 @@
 pub mod jsdoc;
+pub mod native_comments;
 pub mod runtimes;
 pub mod ts_extract;
 

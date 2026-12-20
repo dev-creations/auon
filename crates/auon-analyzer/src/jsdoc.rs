@@ -28,7 +28,7 @@ pub struct ParsedJsDoc {
     pub effect_target: Option<String>,
     pub http_contracts: Vec<HttpContract>,
     pub logic_cases: Vec<ParsedLogicCase>,
-    pub story: Option<UserStorySpec>,
+    pub stories: Vec<UserStorySpec>,
 }
 
 impl ParsedJsDoc {
@@ -43,7 +43,7 @@ impl ParsedJsDoc {
             || self.effect_target.is_some()
             || !self.http_contracts.is_empty()
             || !self.logic_cases.is_empty()
-            || self.story.is_some()
+            || !self.stories.is_empty()
     }
 }
 
@@ -366,7 +366,7 @@ pub fn parse_jsdoc(raw_comment: &str, file: &str, start_line: usize) -> ParsedJs
                         .filter(|s| !s.is_empty())
                         .collect::<Vec<_>>()
                         .join("_");
-                    parsed.story = Some(UserStorySpec {
+                    parsed.stories.push(UserStorySpec {
                         id: format!("story_{slug}"),
                         title,
                         feature,
@@ -396,7 +396,7 @@ pub fn parse_jsdoc(raw_comment: &str, file: &str, start_line: usize) -> ParsedJs
                 hc.doc = Some(joined.clone());
             }
         }
-        if let Some(st) = &mut parsed.story {
+        for st in &mut parsed.stories {
             if st.description.is_none() {
                 st.description = Some(joined.clone());
             }
@@ -411,25 +411,67 @@ fn normalize_jsdoc_lines(raw: &str) -> Vec<(usize, String)> {
     let mut inner = raw.trim();
     if let Some(s) = inner.strip_prefix("/**") {
         inner = s;
+        if let Some(t) = inner.strip_suffix("*/") {
+            inner = t;
+        }
     } else if let Some(s) = inner.strip_prefix("/*") {
         inner = s;
-    }
-    if let Some(s) = inner.strip_suffix("*/") {
+        if let Some(t) = inner.strip_suffix("*/") {
+            inner = t;
+        }
+    } else if let Some(s) = inner.strip_prefix("\"\"\"") {
         inner = s;
+        if let Some(t) = inner.strip_suffix("\"\"\"") {
+            inner = t;
+        }
+    } else if let Some(s) = inner.strip_prefix("'''") {
+        inner = s;
+        if let Some(t) = inner.strip_suffix("'''") {
+            inner = t;
+        }
     }
 
-    inner
+    let stripped: Vec<String> = inner
         .lines()
         .map(|line| {
             let trimmed_start = line.trim_start();
-            let after_star = if let Some(rest) = trimmed_start.strip_prefix('*') {
+            let after_marker = if let Some(rest) = trimmed_start.strip_prefix("///") {
+                rest.strip_prefix(' ').unwrap_or(rest)
+            } else if let Some(rest) = trimmed_start.strip_prefix("//!") {
+                rest.strip_prefix(' ').unwrap_or(rest)
+            } else if let Some(rest) = trimmed_start.strip_prefix("//") {
+                rest.strip_prefix(' ').unwrap_or(rest)
+            } else if trimmed_start.starts_with('#') && !trimmed_start.starts_with("#[") {
+                let rest = &trimmed_start[1..];
+                rest.strip_prefix(' ').unwrap_or(rest)
+            } else if let Some(rest) = trimmed_start.strip_prefix('*') {
                 // Keep indentation AFTER the single optional space following `*`
                 rest.strip_prefix(' ').unwrap_or(rest)
             } else {
                 line
             };
-            let indent = after_star.chars().take_while(|c| *c == ' ' || *c == '\t').count();
-            (indent, after_star.to_string())
+            after_marker.to_string()
+        })
+        .collect();
+
+    // Dedent common leading whitespace across non-empty lines (preserves relative sub-block indents in docstrings/blocks)
+    let min_indent = stripped
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.chars().take_while(|c| *c == ' ' || *c == '\t').count())
+        .min()
+        .unwrap_or(0);
+
+    stripped
+        .into_iter()
+        .map(|line| {
+            let dedented: String = if line.trim().is_empty() {
+                String::new()
+            } else {
+                line.chars().skip(min_indent).collect()
+            };
+            let indent = dedented.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+            (indent, dedented)
         })
         .collect()
 }
@@ -1264,7 +1306,7 @@ mod tests {
  * @step expect api GET /api/decks -> 200
  */"#;
         let parsed = parse_jsdoc(raw, "app/[lang]/(studio)/dashboard/page.tsx", 12);
-        let st = parsed.story.expect("story parsed");
+        let st = parsed.stories.into_iter().next().expect("story parsed");
         assert_eq!(st.title, "Dashboard zeigt Lernmodule");
         assert_eq!(st.role.as_deref(), Some("admin"));
         assert_eq!(st.target_kind, "page");
@@ -1298,7 +1340,7 @@ mod tests {
  * @cleanup click "deck-delete-{{deckId}}"
  */"#;
         let parsed = parse_jsdoc(raw, "app/[lang]/decks/page.tsx", 80);
-        let st = parsed.story.expect("story parsed");
+        let st = parsed.stories.into_iter().next().expect("story parsed");
         assert_eq!(st.steps.len(), 3);
         assert_eq!(
             st.steps[2],

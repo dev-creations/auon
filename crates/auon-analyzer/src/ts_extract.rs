@@ -150,7 +150,7 @@ pub fn analyze_file_with_runtime(
             for hc in parsed.http_contracts {
                 spec.http_contracts.push(hc);
             }
-            if let Some(st) = parsed.story {
+            for st in parsed.stories {
                 spec.stories.push(st);
             }
         }
@@ -299,28 +299,67 @@ pub fn analyze_file_with_runtime(
         }
     }
 
-    // Also parse standalone `/** @effect ... */` or `/** @http ... */` JSDoc blocks (e.g. in `lib/auth-client.ts`)
-    for c in &program.comments {
-        let cstart = c.span.start as usize;
-        if consumed_comment_starts.contains(&cstart) || !c.is_block() {
+    // Also parse standalone & in-function comments (`/** ... */`, `/* ... */`, and grouped `// ...`
+    // placed at the end of functions/pages/handlers) without duplicating leading JSDoc blocks.
+    let consumed_lines: BTreeSet<usize> = consumed_comment_starts
+        .iter()
+        .map(|&off| line_col(source, off).0)
+        .collect();
+    let fn_spans = crate::native_comments::extract_function_spans(
+        source,
+        crate::native_comments::CommentLang::JsTs,
+    );
+    let native_blocks = crate::native_comments::extract_comment_blocks(
+        source,
+        crate::native_comments::CommentLang::JsTs,
+    );
+    for blk in &native_blocks {
+        if consumed_lines.contains(&blk.start_line)
+            || !crate::native_comments::contains_auon_tag(&blk.raw)
+        {
             continue;
         }
-        let raw = &source[cstart..c.span.end as usize];
-        if !raw.starts_with("/**") {
+        let line = blk.start_line;
+        let parsed = parse_jsdoc(&blk.raw, rel_path, line);
+        if !parsed.has_contracts() {
             continue;
         }
-        let (line, col) = line_col(source, cstart);
-        let parsed = parse_jsdoc(raw, rel_path, line);
         let loc = SourceLocation {
             file: rel_path.to_string(),
             line,
-            col,
+            col: 1,
         };
+        let enclosing_fn =
+            crate::native_comments::find_associated_function(blk, &fn_spans, source);
+
         for hc in parsed.http_contracts {
             spec.http_contracts.push(hc);
         }
-        if let Some(st) = parsed.story {
+        for mut st in parsed.stories {
+            if st.target.is_empty() {
+                if let Some(encl) = enclosing_fn {
+                    if let Some(route) = &encl.route {
+                        st.target_kind = "page".to_string();
+                        st.target = route.clone();
+                    }
+                }
+            }
             spec.stories.push(st);
+        }
+        if !parsed.logic_cases.is_empty() {
+            if let Some(encl) = enclosing_fn {
+                for lc in parsed.logic_cases {
+                    spec.logic_cases.push(auon_ir::LogicCaseSpec {
+                        function_name: encl.name.clone(),
+                        module_path: rel_path.to_string(),
+                        case_name: lc.case_name,
+                        args_json: lc.args_json,
+                        expected_json: lc.expected_json,
+                        expected_throws: lc.expected_throws,
+                        location: lc.location,
+                    });
+                }
+            }
         }
         if let Some(eff_target) = parsed.effect_target {
             let is_fetch = eff_target.starts_with("GET ")
@@ -564,7 +603,7 @@ pub fn analyze_overlay_file(
         for hc in parsed.http_contracts {
             spec.http_contracts.push(hc);
         }
-        if let Some(st) = parsed.story {
+        for st in parsed.stories {
             spec.stories.push(st);
         }
 
