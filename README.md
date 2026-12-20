@@ -11,13 +11,14 @@ Instead of maintaining disconnected unit tests, API checks, flaky E2E suites, an
 Auon turns your codebase into a single, executable source of truth:
 
 - **Zero-Annotation Discovery:** Point `auon` at an existing project and immediately discover pages, dynamic routes, API endpoints, interactive components, and coverage gaps — without writing a single test first.
-- **Co-Located Contracts:** Express expected behavior right where the code lives using lightweight JSDoc tags:
+- **Co-Located Native Contracts:** Express expected behavior right where the code lives using **native language comments** (`//`, `///`, `/* */`, `/** */`, `#`, `"""..."""`, `@doc """..."""`):
   - `@case` — Pure business logic contracts above domain functions.
   - `@http` — Live HTTP/API status, latency, and JSON schema contracts above route handlers.
+  - `@state` / `@always` / `@eventually` — Formal SAT-checked system state invariants in any language.
   - `@ui.action` & `@effect` — Deterministic UI branch & race-condition contracts above interactive client components (no backend required).
-  - `@story` & `@cleanup` — Real end-to-end user journeys co-located on page components, executed in real browsers with guaranteed `try / finally` cleanup and variable capture.
+  - `@story` & `@cleanup` — Real end-to-end user journeys placed **directly at the end inside your handler/controller/LiveView/page functions** (no separate story file and no manual `@target` needed), executed in real browsers with guaranteed `try / finally` cleanup and variable capture.
 - **Modular Architecture:**
-  - **Runtime Plugins:** Auto-detects **Next.js (App Router)**, **Go (net/http / Gin / Chi)**, **Elixir (Phoenix / LiveView)**, **Python (FastAPI / Django)**, **PHP (Laravel)**, and **Generic TypeScript** — overridable via `auon.config.json`.
+  - **Runtime Plugins (All 6+ Ecosystems):** Auto-detects **Node.js (Express / Fastify / Hono / Koa)**, **Next.js (App Router)**, **PHP (Laravel / Symfony / Slim)**, **Elixir (Phoenix / LiveView)**, **Python (FastAPI / Django / Flask)**, **Rust (Axum / Actix-Web / Rocket)**, **Go (`net/http` / Chi / Gin / Echo / Fiber)**, and **Generic TypeScript** — overridable via `auon.config.json`.
   - **Browser Matrix:** Pluggable Playwright adapters for **Chromium**, **Firefox**, and **WebKit (Safari)** with live screencast, network inspection, console/hydration checks, and layout overflow detection.
   - **Extensible Engines & Protocol:** Built-in engines (`auon-core`, `http-api`, `browser-e2e`) plus an open JSON-RPC 2.0 protocol (`auon-driver-v1`) for custom external drivers (e.g., Unity, mobile, or custom harnesses).
 - **Strict Blame Attribution:** Every failure is attributed to an exact layer (`SPEC_DEFECT` → `SNAPSHOT_DRIFT` → `UI_STATIC_DEFECT` → `UI_RUNTIME_DEFECT` → `BACKEND_DEFECT` → `BROWSER_DEFECT` → `ENVIRONMENT_DRIFT` / `RUNTIME_BUG`).
@@ -149,21 +150,24 @@ export async function POST(request: Request) { ... }
 export function NewsletterForm() { ... }
 ```
 
-#### Real Browser E2E User Story with Automatic `@cleanup` (`@story`)
+#### Real Browser E2E User Story at the End of a Function (`@story` + `@cleanup`)
 
-```tsx
-/**
- * @story Create, rename, and delete a deck
- * @feature Decks
- * @as admin
- * @step expect visible "decks-page-title"
- * @step fill "deck-create-input" = "Auon Deck {{run_id}}"
- * @step click "deck-create-submit"
- * @step expect route "/en/decks/:deckId"
- * @step expect text "Auon Deck {{run_id}}"
- * @cleanup api DELETE /api/decks/{{deckId}} -> 204
- */
-export default async function DecksPage() { ... }
+Place `@story` directly at the end inside your handler, controller, LiveView, or page function — Auon infers the route automatically in **Node.js, PHP, Elixir, Python, Rust, Go**, and **Next.js**:
+
+```rust
+// Rust (Axum) — see examples/ for Node.js, PHP, Elixir, Python, Rust & Go
+pub async fn tasks_page() -> Html<&'static str> {
+    Html(r#"<h1 data-testid="tasks-heading">Tasks</h1>..."#)
+
+    // @story Create and clean up a task
+    // @feature Tasks
+    // @step expect visible "tasks-heading"
+    // @step fill "task-title" = "Ship {{run_id}}"
+    // @step submit
+    // @step expect api POST /api/tasks -> 201 save taskId = response.id
+    // @step expect text "Ship {{run_id}}"
+    // @cleanup api DELETE /api/tasks/{{taskId}} -> 204
+}
 ```
 
 ### 4. Run Verification from the CLI
@@ -200,11 +204,20 @@ auon docs ./my-app --format html --out docs/product-spec.html
 auon trace ./my-app --input traces.jsonl --export-repro repro.json
 ```
 
-### 5. Try the Included Playground
+### 5. Try the Included Examples & Playground
 
-You can test Auon immediately against the bundled sample Next.js app in `playground/nextjs-register`:
+Explore lightweight, dependency-free examples for all 6 backend ecosystems in [`examples/`](examples/README.md) (`nodejs`, `php`, `elixir`, `python`, `rust`, `go`) or the full Next.js App Router playground in `playground/nextjs-register`:
 
 ```bash
+# Run instant discovery & formal check on any language example
+cargo run -p auon-cli -- discover ./examples/rust
+cargo run -p auon-cli -- check ./examples/python
+cargo run -p auon-cli -- check ./examples/elixir
+cargo run -p auon-cli -- check ./examples/php
+cargo run -p auon-cli -- check ./examples/go
+cargo run -p auon-cli -- check ./examples/nodejs
+
+# Full Next.js + deterministic UI sandbox playground
 cargo run -p auon-cli -- check ./playground/nextjs-register
 cargo run -p auon-cli -- verify ./playground/nextjs-register
 cargo run -p auon-cli -- workbench ./playground/nextjs-register --port 4173
@@ -268,7 +281,7 @@ Create an `auon.config.json` in your project root (or configure it directly from
 
 - `crates/` — Rust workspace (8 crates):
   - `auon-ir` — Canonical `SpecIR`, diagnostics, blame layers, dynamic route matching, config (`auon.config.json`), and contract snapshots (`auon.snapshot.json`)
-  - `auon-analyzer` — Native Rust TS/TSX parser (`oxc_parser`), JSDoc contract parser, modular runtime plugins (`nextjs-app-router`, `go-http`, `elixir-phoenix`, `python-fastapi-django`, `php-laravel`, `generic-ts`), and overlay merger
+  - `auon-analyzer` — Native Rust TS/TSX parser (`oxc_parser`), universal native comment & in-function story extractor (`//`, `///`, `/* */`, `#`, docstrings), modular runtime plugins (`nextjs-app-router`, `nodejs`, `php-laravel`, `elixir-phoenix`, `python-fastapi-django`, `rust-web`, `go-http`, `generic-ts`), and overlay merger
   - `auon-model-checker` — Pure Rust SAT/domain model checker (`AUON001`–`AUON012`, `AUON101`–`AUON106`) and reusable expression evaluator
   - `auon-driver-proto` — Unified JSON-RPC 2.0 protocol (`auon-driver-v1`), `VerificationDriver` trait, and `StdioJsonRpcDriver`
   - `auon-driver-http` — Native Rust HTTP/1.1 API driver (`BACKEND_DEFECT`)
@@ -281,16 +294,23 @@ Create an `auon.config.json` in your project root (or configure it directly from
   - `runtimes/trace-sdk/` — Lightweight runtime trace SDK emitting `auon-driver-v1` JSONL events
   - `runtimes/examples/` — Reference external JSON-RPC driver (`mock-external-driver.mjs`)
 - `skills/auon/` — Installable AI Agent Skill ([SKILL.md](skills/auon/SKILL.md) and [contract-syntax.md](skills/auon/references/contract-syntax.md))
-- `docs/` — [Architecture](docs/ARCHITECTURE.md) and [Driver Protocol (`auon-driver-v1`)](docs/DRIVER_PROTOCOL.md)
+- `examples/` — Lightweight, dependency-free native comment examples for [Node.js, PHP, Elixir, Python, Rust, and Go](examples/README.md)
+- `docs/` — [Documentation Hub](docs/README.md): [Platforms](docs/PLATFORMS.md), [API Tests](docs/API_TESTS.md), [Browser E2E](docs/BROWSER_E2E.md), [Stories & Cleanup](docs/STORIES.md), [Contracts & Model Check](docs/CONTRACTS_AND_CHECK.md), [Architecture](docs/ARCHITECTURE.md), and [Driver Protocol (`auon-driver-v1`)](docs/DRIVER_PROTOCOL.md)
 - `playground/` — Self-contained sample projects and non-invasive contract overlays
 
 ---
 
 ## Documentation
 
+- [**Documentation Hub**](docs/README.md)
+- [Supported Platforms & Native Comments (PHP, Elixir, Node.js, Python, Rust, Go)](docs/PLATFORMS.md)
+- [API Testing (`@http` & Live HTTP)](docs/API_TESTS.md)
+- [Browser E2E Testing (Playwright)](docs/BROWSER_E2E.md)
+- [User Stories (`@story`) & Automatic `@cleanup`](docs/STORIES.md)
+- [Contracts, SAT Model Checking, Snapshots & Living Docs](docs/CONTRACTS_AND_CHECK.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Driver Protocol (`auon-driver-v1`) & SDK](docs/DRIVER_PROTOCOL.md)
-- [Contract & CLI Reference](skills/auon/references/contract-syntax.md)
+- [Compact Contract & CLI Reference](skills/auon/references/contract-syntax.md)
 
 ## Versioning & Releases
 

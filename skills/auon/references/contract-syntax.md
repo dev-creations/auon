@@ -2,7 +2,7 @@
 
 ## 1. Story Steps (`@step`)
 
-Every `@story` block requires a title, optional `@feature <Group>`, optional `@as guest|user|admin`, optional `@target` (omitted when co-located on `page.tsx`), at least one `@step`, and optional `@cleanup` lines.
+Every `@story` block requires a title, optional `@feature <Group>`, optional `@as guest|user|admin`, optional `@target` (omitted when placed inside or above a page/controller/LiveView/handler function in Node.js, Next.js, PHP, Elixir, Python, Rust, or Go), at least one `@step`, and optional `@cleanup` lines. Use native comments (`//`, `///`, `/* */`, `/** */`, `#`, `"""..."""`, `@doc """..."""`).
 
 ### Actions
 - `@step goto "/en/dashboard"` — Navigate browser to route (supports `{{var}}`).
@@ -154,5 +154,5 @@ Supported `@ui.action` branch effects:
 }
 ```
 
-Supported `plugins.runtime.adapter` values: `"auto"` | `"nextjs-app-router"` | `"python-fastapi-django"` | `"php-laravel"` | `"generic-ts"`.
+Supported `plugins.runtime.adapter` values: `"auto"` | `"nextjs-app-router"` | `"nodejs"` | `"php-laravel"` | `"elixir-phoenix"` | `"python-fastapi-django"` | `"rust-web"` | `"go-http"` | `"generic-ts"`.
 Supported `browsers` values: `"chromium"` | `"firefox"` | `"webkit"` (Safari).

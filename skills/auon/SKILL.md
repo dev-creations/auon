@@ -1,16 +1,16 @@
 ---
 name: auon
-description: Write, run, and debug Auon verification contracts (`@case`, `@ui.action`, `@http`, `@story`, `@cleanup`) and living product documentation in TypeScript / Next.js projects. Use whenever adding tests, documenting user stories, verifying routes/APIs/business logic, fixing Auon failures, or configuring `auon.config.json`.
+description: Write, run, and debug Auon verification contracts (`@case`, `@ui.action`, `@http`, `@state`, `@story`, `@cleanup`) and living product documentation across Node.js, TypeScript/Next.js, PHP, Elixir, Python, Rust, and Go projects. Use whenever adding tests, documenting user stories, verifying routes/APIs/business logic, fixing Auon failures, or configuring `auon.config.json`.
 ---
 
 # Auon — AI Verification Workflow & Contract Authoring
 
-Auon turns **co-located JSDoc contracts** inside your production TypeScript/Next.js codebase into executable verification across four layers — and generates living product docs (`auon docs`) from the same source of truth:
+Auon turns **co-located native language comments** (`//`, `///`, `/* */`, `/** */`, `#`, Python `"""..."""`, Elixir `@doc """..."""`) inside your production codebase (**Node.js, TypeScript/Next.js, PHP, Elixir, Python, Rust, Go**) into executable verification across four layers — and generates living product docs (`auon docs`) from the same source of truth:
 
-1. **Pure Business Logic (`@case`)** — directly above domain functions (`lib/**`, `services/**`).
-2. **HTTP / API Contracts (`@http`)** — directly above Next.js Route Handlers (`app/api/**/route.ts`).
-3. **Deterministic UI Branch Contracts (`@ui.action`)** — directly above interactive Client Components (`"use client"`) to verify error/loading/race states without a backend.
-4. **Real Browser E2E User Stories (`@story` + `@cleanup`)** — co-located directly on Next.js `page.tsx` files, executed in real Playwright browsers (Chromium, Firefox, WebKit/Safari) against the live app.
+1. **Pure Business Logic (`@case`) & Formal Invariants (`@state` / `@always`)** — directly above domain functions/types.
+2. **HTTP / API Contracts (`@http`)** — directly above route handlers/controllers in any supported language.
+3. **Deterministic UI Branch Contracts (`@ui.action`)** — directly above interactive React/Next.js Client Components (`"use client"`) to verify error/loading/race states without a backend.
+4. **Real Browser E2E User Stories (`@story` + `@cleanup`)** — placed **directly at the end inside your handler, controller, LiveView, or page function** (no extra file or `@target` needed), executed in real Playwright browsers (Chromium, Firefox, WebKit/Safari) against the live app.
 
 > Read `references/contract-syntax.md` for the complete tag, assertion, config, and CLI reference.
 
@@ -26,7 +26,7 @@ Auon turns **co-located JSDoc contracts** inside your production TypeScript/Next
 | Real user journey, RSC rendering, auth redirects, DB mutations (CRUD) | Above default export in `app/**/page.tsx` | `@story` (+ `@cleanup`) | Real Chromium (Playwright) |
 
 **Golden Rules:**
-- **Always co-locate.** Put `@story` on the `page.tsx` where the journey starts/completes, `@case` on the function it verifies, `@http` on the route handler. Never create detached spec files unless the target repo must remain untouched (in which case use `--overlay`).
+- **Always co-locate using native comments.** Prefer placing `@story` at the end inside the page/controller/LiveView/handler function where the journey starts (Auon auto-resolves the route without `@target`), `@case` on the function it verifies, `@http` on the route handler. Never create detached spec files unless the target repo must remain untouched (in which case use `--overlay`).
 - **Prefer real journeys over shallow smoke checks.** If a page creates, edits, or deletes data, write a full mutating `@story` with `{{run_id}}`, variable capture (`:param` or `save var = response.path`), and guaranteed `@cleanup` — not just `expect visible "main"`.
 - **Every mutating `@story` MUST define `@cleanup`.** Cleanup steps run inside `try / finally` even when an earlier step fails, leaving zero orphan test records.
 - **Never target hidden sentinel elements** (`<span hidden />` or `display:none`) with `expect visible`. Target real user-visible elements (`data-testid`, headings, inputs, buttons).
@@ -168,7 +168,7 @@ Auon attributes every defect to a strict layer — fix upstream defects first:
 ## 5. Configuration, Multi-Browser, Runtimes & Living Docs
 
 - Project config lives in `auon.config.json` (schema v2). Never hardcode real passwords or secrets in `auon.config.json` — reference `.env` keys via `email_env` / `password_env` / `token_env`.
-- **Runtimes (`plugins.runtime.adapter`):** `"auto"` (default) auto-detects **Next.js App Router** (`nextjs-app-router`), **Python FastAPI / Django** (`python-fastapi-django`), **PHP Laravel** (`php-laravel`), or **Generic TypeScript** (`generic-ts`) — and can be overridden explicitly.
+- **Runtimes (`plugins.runtime.adapter`):** `"auto"` (default) auto-detects **Next.js App Router** (`nextjs-app-router`), **Node.js** (`nodejs`), **PHP Laravel / Symfony / Slim** (`php-laravel`), **Elixir Phoenix / LiveView** (`elixir-phoenix`), **Python FastAPI / Django / Flask** (`python-fastapi-django`), **Rust Axum / Actix / Rocket** (`rust-web`), **Go HTTP** (`go-http`), or **Generic TypeScript** (`generic-ts`) — and can be overridden explicitly.
 - **Multi-Browser Matrix (`plugins.engines[].browsers`):** Configure `["chromium"]`, `["chromium", "firefox"]`, or `["chromium", "firefox", "webkit"]` (WebKit = Safari engine).
 - **Storage & AI Logs (`storage`):** Defaults to `.auon/` (auto-gitignored via `.auon/.gitignore`) with SQLite history at `.auon/history.sqlite` and AI logs at `.auon/logs/{failures.md,last-run.json,events.jsonl}`. Override via `storage.dir`, `storage.logs_dir`, `storage.logs_enabled`, or `storage.auto_gitignore`.
 - Generate living product documentation hydrated with the latest SQLite run:
