@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1](https://github.com/dev-creations/auon/compare/v1.1.0...v1.1.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **security:** harden Workbench server, storage config, and UI sandbox ([9fbce53](https://github.com/dev-creations/auon/commit/9fbce53391b7a07408880667ba128621d1671e20))
+* **security:** pass driver secrets via stdin and harden HTTP, browser, and parsers ([8b63121](https://github.com/dev-creations/auon/commit/8b6312149545eb691e29ae7f0089a85b6c37b198))
+
 ## [1.1.0](https://github.com/dev-creations/auon/compare/v1.0.0...v1.1.0) (2026-12-20)
 
 
