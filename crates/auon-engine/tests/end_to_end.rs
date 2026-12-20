@@ -1,8 +1,13 @@
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::thread;
+use std::time::Duration;
 use auon_engine::{
     analyze_and_check, docgen, snapshot_store, verify_project, verify_project_with_options,
     verify_runtime_trace_file, DriverSelection, RunOptions,
@@ -435,12 +440,40 @@ fn verifies_playwright_browser_driver_end_to_end_and_detects_browser_defect() {
     // Serve a live interactive HTML app on a local port so Playwright Chromium tests real DOM + navigation!
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    struct StopServer {
+        stop: Arc<AtomicBool>,
+        port: u16,
+    }
+    impl Drop for StopServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(("127.0.0.1", self.port));
+        }
+    }
+    let _server_guard = StopServer {
+        stop: Arc::clone(&stop),
+        port,
+    };
+
+    let stop_bg = Arc::clone(&stop);
     thread::spawn(move || {
-        for _ in 0..12 {
-            if let Ok((mut stream, _)) = listener.accept() {
+        while let Ok((mut stream, _)) = listener.accept() {
+            if stop_bg.load(Ordering::SeqCst) {
+                break;
+            }
+            thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
                 let req = String::from_utf8_lossy(&buf[..n]);
+                if req.starts_with("GET /favicon.ico") {
+                    let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                    return;
+                }
                 let (status, ctype, body) = if req.starts_with("GET /dashboard") {
                     (200, "text/html; charset=utf-8", "<!doctype html><html><body><h1>Dashboard</h1></body></html>")
                 } else if req.starts_with("GET /broken") {
@@ -474,7 +507,7 @@ fn verifies_playwright_browser_driver_end_to_end_and_detects_browser_defect() {
                     body.len()
                 );
                 let _ = stream.write_all(resp.as_bytes());
-            }
+            });
         }
     });
 
