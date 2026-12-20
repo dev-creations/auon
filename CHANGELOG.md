@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.1.0](https://github.com/dev-creations/auon/compare/v1.0.0...v1.1.0) (2026-12-20)
+
+
+### Features
+
+* **analyzer:** add Go HTTP and Elixir Phoenix runtime plugins ([5e9184d](https://github.com/dev-creations/auon/commit/5e9184d2f682a04757709fbba2d7b66a7d6fcb23))
+* **workbench:** redesign UI with clean light layout and progressive disclosure ([016a056](https://github.com/dev-creations/auon/commit/016a0567a65402cc37a41105c788e11aecbabac9))
+
+
+### Bug Fixes
+
+* **api:** force live_http transport for non-JS runtimes and pass API mode from UI ([32bd6c1](https://github.com/dev-creations/auon/commit/32bd6c191f2ec4006a01869e2e3d2e8ce9767727))
+* **api:** read manifest.api_routes in single-call live_http detection ([14898be](https://github.com/dev-creations/auon/commit/14898be055d73a18500fe832e575787ab7b438a8))
+
 ## 1.0.0 (2026-12-17)
 
 
