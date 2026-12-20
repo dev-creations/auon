@@ -63,7 +63,11 @@ pub fn parse_expr(input: &str) -> Result<Expr, String> {
     if tokens.is_empty() {
         return Err("Empty expression".to_string());
     }
-    let mut parser = ExprParser { tokens, pos: 0 };
+    let mut parser = ExprParser {
+        tokens,
+        pos: 0,
+        depth: 0,
+    };
     let expr = parser.parse_iff()?;
     if parser.pos < parser.tokens.len() {
         return Err(format!(
@@ -222,12 +226,29 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
     Ok(tokens)
 }
 
+const MAX_EXPR_DEPTH: usize = 64;
+
 struct ExprParser {
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
 }
 
 impl ExprParser {
+    fn enter(&mut self) -> Result<(), String> {
+        if self.depth >= MAX_EXPR_DEPTH {
+            return Err(format!(
+                "Expression nesting exceeds maximum depth ({MAX_EXPR_DEPTH})"
+            ));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.pos)
     }
@@ -256,8 +277,10 @@ impl ExprParser {
         let left = self.parse_or()?;
         if matches!(self.peek(), Some(Token::Implies)) {
             self.next();
-            let right = self.parse_implies()?;
-            Ok(Expr::Implies(Box::new(left), Box::new(right)))
+            self.enter()?;
+            let right = self.parse_implies();
+            self.leave();
+            Ok(Expr::Implies(Box::new(left), Box::new(right?)))
         } else {
             Ok(left)
         }
@@ -286,8 +309,10 @@ impl ExprParser {
     fn parse_unary(&mut self) -> Result<Expr, String> {
         if matches!(self.peek(), Some(Token::Bang)) {
             self.next();
-            let inner = self.parse_unary()?;
-            return Ok(Expr::Not(Box::new(inner)));
+            self.enter()?;
+            let inner = self.parse_unary();
+            self.leave();
+            return Ok(Expr::Not(Box::new(inner?)));
         }
         self.parse_cmp()
     }
@@ -315,7 +340,10 @@ impl ExprParser {
     fn parse_atom(&mut self) -> Result<Expr, String> {
         match self.next() {
             Some(Token::LParen) => {
-                let inner = self.parse_iff()?;
+                self.enter()?;
+                let inner = self.parse_iff();
+                self.leave();
+                let inner = inner?;
                 if !matches!(self.next(), Some(Token::RParen)) {
                     return Err("Missing closing parenthesis `)`".to_string());
                 }
@@ -660,5 +688,13 @@ mod tests {
             eval_invariant_on_json(r#"route == "/dashboard" => user != null"#, &st),
             Some(true)
         );
+    }
+
+    #[test]
+    fn rejects_deeply_nested_expressions() {
+        let deep = format!("{}true{}", "(".repeat(128), ")".repeat(128));
+        assert!(parse_expr(&deep).is_err());
+        let deep_not = format!("{}true", "!".repeat(128));
+        assert!(parse_expr(&deep_not).is_err());
     }
 }

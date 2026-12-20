@@ -1,10 +1,12 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::process::Command;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use thiserror::Error;
+
+const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
 
 use auon_driver_proto::{
     BranchExecutionResult, DriverVerificationReport, ObservedUiState, OracleCheck, TraceEvent,
@@ -347,6 +349,20 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
+fn has_crlf_or_nul(s: &str) -> bool {
+    s.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+}
+
+fn validate_http_method(method: &str) -> Result<String, HttpDriverError> {
+    let m = method.trim().to_ascii_uppercase();
+    if m.is_empty() || m.len() > 16 || !m.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Err(HttpDriverError::InvalidUrl(format!(
+            "Invalid HTTP method `{method}`"
+        )));
+    }
+    Ok(m)
+}
+
 /// Executes a real HTTP/1.1 request natively in Rust (`TcpStream`) for `http://`
 /// and cleanly falls back to `curl.exe` / `curl` for `https://`.
 pub fn execute_http_request(
@@ -356,8 +372,20 @@ pub fn execute_http_request(
     body: Option<&[u8]>,
     timeout_ms: u64,
 ) -> Result<HttpResponseData, HttpDriverError> {
+    let safe_method = validate_http_method(method)?;
+    if has_crlf_or_nul(url) || url.chars().any(|c| c.is_whitespace()) {
+        return Err(HttpDriverError::InvalidUrl(url.to_string()));
+    }
+    if let Some(ct) = content_type {
+        if has_crlf_or_nul(ct) {
+            return Err(HttpDriverError::InvalidUrl(format!(
+                "Invalid Content-Type header `{ct}`"
+            )));
+        }
+    }
+
     if url.starts_with("https://") {
-        return execute_https_via_curl(method, url, content_type, body, timeout_ms);
+        return execute_https_via_curl(&safe_method, url, content_type, body, timeout_ms);
     }
     let rest = url
         .strip_prefix("http://")
@@ -367,28 +395,64 @@ pub fn execute_http_request(
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, "/"),
     };
-    let (host, port) = match host_port.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse::<u16>().unwrap_or(80)),
-        None => (host_port, 80),
+    if host_port.is_empty() || host_port.contains('@') {
+        return Err(HttpDriverError::InvalidUrl(url.to_string()));
+    }
+    let (host, port) = if let Some(after_bracket) = host_port.strip_prefix('[') {
+        let (ipv6, tail) = after_bracket
+            .split_once(']')
+            .ok_or_else(|| HttpDriverError::InvalidUrl(url.to_string()))?;
+        let p = if let Some(p_str) = tail.strip_prefix(':') {
+            p_str
+                .parse::<u16>()
+                .map_err(|_| HttpDriverError::InvalidUrl(url.to_string()))?
+        } else if tail.is_empty() {
+            80
+        } else {
+            return Err(HttpDriverError::InvalidUrl(url.to_string()));
+        };
+        (ipv6, p)
+    } else if let Some((h, p)) = host_port.rsplit_once(':') {
+        let port = p
+            .parse::<u16>()
+            .map_err(|_| HttpDriverError::InvalidUrl(url.to_string()))?;
+        (h, port)
+    } else {
+        (host_port, 80)
     };
+    if host.is_empty() {
+        return Err(HttpDriverError::InvalidUrl(url.to_string()));
+    }
 
     let started = Instant::now();
-    let mut stream = TcpStream::connect((host, port)).map_err(|e| HttpDriverError::Connection {
-        url: url.to_string(),
-        detail: e.to_string(),
-    })?;
-    let timeout = Duration::from_millis(timeout_ms);
+    let timeout = Duration::from_millis(timeout_ms.max(500));
+    let sock_addr = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| HttpDriverError::Connection {
+            url: url.to_string(),
+            detail: e.to_string(),
+        })?
+        .next()
+        .ok_or_else(|| HttpDriverError::Connection {
+            url: url.to_string(),
+            detail: "DNS resolution returned no addresses".to_string(),
+        })?;
+    let mut stream =
+        TcpStream::connect_timeout(&sock_addr, timeout).map_err(|e| HttpDriverError::Connection {
+            url: url.to_string(),
+            detail: e.to_string(),
+        })?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
     let body_slice = body.unwrap_or(&[]);
     let mut req = format!(
-        "{method} {path_and_query} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\nUser-Agent: auon-driver-http/0.1\r\n"
+        "{safe_method} {path_and_query} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\nUser-Agent: auon-driver-http/0.1\r\n"
     );
     if let Some(ct) = content_type {
         req.push_str(&format!("Content-Type: {ct}\r\n"));
     }
-    if !body_slice.is_empty() || matches!(method, "POST" | "PUT" | "PATCH") {
+    if !body_slice.is_empty() || matches!(safe_method.as_str(), "POST" | "PUT" | "PATCH") {
         req.push_str(&format!("Content-Length: {}\r\n", body_slice.len()));
     }
     req.push_str("\r\n");
@@ -405,11 +469,18 @@ pub fn execute_http_request(
 
     let mut raw_resp = Vec::new();
     stream
+        .take((MAX_HTTP_RESPONSE_BYTES as u64).saturating_add(1))
         .read_to_end(&mut raw_resp)
         .map_err(|e| HttpDriverError::Connection {
             url: url.to_string(),
             detail: e.to_string(),
         })?;
+    if raw_resp.len() > MAX_HTTP_RESPONSE_BYTES {
+        return Err(HttpDriverError::Connection {
+            url: url.to_string(),
+            detail: format!("HTTP response exceeded maximum size ({MAX_HTTP_RESPONSE_BYTES} bytes)"),
+        });
+    }
     let duration_ms = started.elapsed().as_millis() as u64;
 
     parse_http_response(&raw_resp, duration_ms).ok_or_else(|| HttpDriverError::Connection {
@@ -459,7 +530,7 @@ fn parse_http_response(raw: &[u8], duration_ms: u64) -> Option<HttpResponseData>
 
 fn decode_chunked(mut bytes: &[u8]) -> String {
     let mut out = Vec::new();
-    while !bytes.is_empty() {
+    while !bytes.is_empty() && out.len() < MAX_HTTP_RESPONSE_BYTES {
         let Some(pos) = bytes.windows(2).position(|w| w == b"\r\n") else {
             break;
         };
@@ -471,16 +542,24 @@ fn decode_chunked(mut bytes: &[u8]) -> String {
         if len == 0 {
             break;
         }
-        let start = pos + 2;
-        if start + len > bytes.len() {
-            out.extend_from_slice(&bytes[start..]);
+        let Some(start) = pos.checked_add(2) else {
+            break;
+        };
+        let Some(end) = start.checked_add(len) else {
+            break;
+        };
+        if end > bytes.len() {
+            let remaining = MAX_HTTP_RESPONSE_BYTES.saturating_sub(out.len());
+            let slice = &bytes[start.min(bytes.len())..];
+            out.extend_from_slice(&slice[..slice.len().min(remaining)]);
             break;
         }
-        out.extend_from_slice(&bytes[start..start + len]);
-        bytes = if start + len + 2 <= bytes.len() {
-            &bytes[start + len + 2..]
-        } else {
-            &[]
+        let remaining = MAX_HTTP_RESPONSE_BYTES.saturating_sub(out.len());
+        let chunk = &bytes[start..end];
+        out.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+        bytes = match end.checked_add(2) {
+            Some(next) if next <= bytes.len() => &bytes[next..],
+            _ => &[],
         };
     }
     String::from_utf8_lossy(&out).to_string()
@@ -494,28 +573,50 @@ fn execute_https_via_curl(
     timeout_ms: u64,
 ) -> Result<HttpResponseData, HttpDriverError> {
     let started = Instant::now();
+    let max_secs = ((timeout_ms / 1000).max(1)).to_string();
     let mut cmd = Command::new("curl");
     cmd.args([
         "-sS",
+        "--globoff",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
         "-X",
         method,
         "--max-time",
-        &((timeout_ms / 1000).max(1)).to_string(),
+        &max_secs,
         "-w",
         "\n__AUON_STATUS__:%{http_code}",
     ]);
     if let Some(ct) = content_type {
         cmd.args(["-H", &format!("Content-Type: {ct}")]);
     }
-    if let Some(b) = body {
-        cmd.args(["--data-raw", &String::from_utf8_lossy(b)]);
+    let has_body = body.map(|b| !b.is_empty()).unwrap_or(false);
+    if has_body {
+        cmd.args(["--data-binary", "@-"]);
+        cmd.stdin(Stdio::piped());
     }
-    cmd.arg(url);
+    cmd.arg("--").arg(url);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    let out = cmd.output().map_err(|e| HttpDriverError::Connection {
+    let mut child = cmd.spawn().map_err(|e| HttpDriverError::Connection {
         url: url.to_string(),
         detail: format!("curl error: {e}"),
     })?;
+    if let (Some(mut sin), Some(b)) = (child.stdin.take(), body) {
+        let bytes = b.to_vec();
+        std::thread::spawn(move || {
+            let _ = sin.write_all(&bytes);
+            let _ = sin.flush();
+        });
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| HttpDriverError::Connection {
+            url: url.to_string(),
+            detail: format!("curl error: {e}"),
+        })?;
     let duration_ms = started.elapsed().as_millis() as u64;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let (body_part, status_part) = stdout
@@ -639,5 +740,41 @@ mod tests {
         assert_eq!(report.failed_branches, 1);
         assert!(!report.passed);
         assert_eq!(report.results[2].blame, Some(BlameLayer::BackendDefect));
+    }
+
+    #[test]
+    fn rejects_crlf_injection_and_invalid_methods() {
+        assert!(execute_http_request(
+            "GET",
+            "http://127.0.0.1:80/ok\r\nX-Injected: 1",
+            None,
+            None,
+            1000
+        )
+        .is_err());
+        assert!(execute_http_request(
+            "GET\r\nX-Evil: 1",
+            "http://127.0.0.1:80/",
+            None,
+            None,
+            1000
+        )
+        .is_err());
+        assert!(execute_http_request(
+            "POST",
+            "http://127.0.0.1:80/",
+            Some("application/json\r\nX-Evil: 1"),
+            Some(b"{}"),
+            1000
+        )
+        .is_err());
+        assert!(execute_http_request("GET", "file:///etc/passwd", None, None, 1000).is_err());
+    }
+
+    #[test]
+    fn decode_chunked_handles_overflow_and_valid_chunks_safely() {
+        assert_eq!(decode_chunked(b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"), "hello world");
+        // Malicious huge chunk length must not panic/overflow
+        let _ = decode_chunked(b"ffffffffffffffff\r\nabc");
     }
 }

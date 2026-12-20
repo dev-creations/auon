@@ -147,8 +147,22 @@ async function compileTailwindStylesheets(projectRoot, stylesheets) {
     h.update(s.rel);
     h.update(s.raw);
   }
-  const cacheDir = path.join(os.tmpdir(), "auon-cache", "tailwind-css");
-  fs.mkdirSync(cacheDir, { recursive: true });
+  const userTag = String(
+    typeof process.getuid === "function"
+      ? `uid${process.getuid()}`
+      : (process.env.USER || process.env.USERNAME || "local").replace(/[^a-zA-Z0-9_-]/g, "_")
+  );
+  const baseCacheRoot = process.env.AUON_CACHE_DIR
+    ? path.resolve(process.env.AUON_CACHE_DIR)
+    : path.join(os.tmpdir(), `auon-cache-${userTag}`);
+  const cacheDir = path.join(baseCacheRoot, "tailwind-css");
+  fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(baseCacheRoot, 0o700);
+      fs.chmodSync(cacheDir, 0o700);
+    } catch {}
+  }
   const cacheFile = path.join(cacheDir, `${h.digest("hex").slice(0, 16)}.css`);
   if (fs.existsSync(cacheFile)) {
     return fs.readFileSync(cacheFile, "utf8");
@@ -1885,6 +1899,7 @@ export function mountSandbox(container) {
 
   if (typeof window !== "undefined") {
     window.addEventListener("message", (event) => {
+      if (window.parent && event.source !== window.parent) return;
       const msg = event.data;
       if (!msg || msg.target !== "auon-sandbox") return;
       if (msg.cmd === "set_mode") runtime.setMode(msg.mode);

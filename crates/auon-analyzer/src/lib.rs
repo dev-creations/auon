@@ -218,6 +218,7 @@ fn is_secret_env_name(name: &str) -> bool {
     let u = name.to_uppercase();
     u.contains("SECRET")
         || u.contains("PASSWORD")
+        || u.contains("PASSWD")
         || u.contains("TOKEN")
         || u.contains("PRIVATE")
         || u.contains("DATABASE_URL")
@@ -227,6 +228,20 @@ fn is_secret_env_name(name: &str) -> bool {
         || u.contains("STRIPE_")
         || u.contains("SENTRY_AUTH")
         || u.contains("WEBHOOK")
+        || u.contains("DSN")
+        || u.contains("COOKIE")
+        || u.contains("SESSION")
+        || u.contains("CREDENTIAL")
+        || u.contains("MONGO")
+        || u.contains("POSTGRES")
+        || u.contains("MYSQL")
+        || u.contains("AMQP")
+        || u.contains("SMTP")
+        || u.contains("SIGNING")
+        || u.contains("SALT")
+        || u.contains("BEARER")
+        || u.contains("OAUTH")
+        || u.contains("AUTH")
         || u.ends_with("_KEY")
 }
 
@@ -271,7 +286,7 @@ fn build_env_var_specs(
                     raw_val.split(" #").next().unwrap_or(raw_val).trim()
                 };
                 let val = unquoted.to_string();
-                let looks_like_cred_url = val.contains("://") && val.contains('@');
+                let looks_like_cred_url = val.contains("://") && (val.contains('@') || val.contains('?'));
                 if is_safe_default_env_name(&key) && !looks_like_cred_url {
                     env_file_defaults.insert(key, if val.is_empty() { None } else { Some(val) });
                 } else {

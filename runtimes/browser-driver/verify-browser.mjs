@@ -19,15 +19,33 @@ function parseArgs(argv) {
     else if (argv[i] === "--cache") args.cache = argv[++i];
     else if (argv[i] === "--screenshots-dir") args.screenshotsDir = argv[++i];
     else if (argv[i] === "--live-sessions") args.liveSessionsJson = argv[++i];
+    else if (argv[i] === "--live-sessions-stdin") args.liveSessionsStdin = true;
     else if (argv[i] === "--only-routes") args.onlyRoutesJson = argv[++i];
     else if (argv[i] === "--only-stories") args.onlyStoriesJson = argv[++i];
     else if (argv[i] === "--single") args.singleJson = argv[++i];
+    else if (argv[i] === "--single-stdin") args.singleStdin = true;
     else if (argv[i] === "--list-browsers") args.listBrowsers = true;
     else if (argv[i] === "--stream-progress") args.streamProgress = true;
     else if (argv[i] === "--live-stream") args.liveStream = true;
     else if (argv[i] === "--run-id") args.runId = argv[++i];
   }
   return args;
+}
+
+async function readStdinUtf8() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function sameOrigin(urlA, urlB) {
+  try {
+    return new URL(urlA).origin === new URL(urlB).origin;
+  } catch {
+    return false;
+  }
 }
 
 function emitProgress(enabled, payload) {
@@ -470,8 +488,23 @@ async function createAuthContext(browser, { baseUrl, viewport, cookie, authHeade
   }
   const context = await browser.newContext({
     viewport: viewport || { width: 1280, height: 800 },
-    extraHTTPHeaders,
   });
+  // Scope auth headers strictly to the target app's origin so third-party CDNs/analytics never receive tokens.
+  if (Object.keys(extraHTTPHeaders).length > 0 && baseUrl) {
+    await context.route("**/*", async (route) => {
+      const req = route.request();
+      if (sameOrigin(req.url(), baseUrl)) {
+        await route.continue({
+          headers: {
+            ...req.headers(),
+            ...extraHTTPHeaders,
+          },
+        });
+      } else {
+        await route.continue();
+      }
+    });
+  }
   const pwCookies = parseCookieHeaderToPlaywrightCookies(mergedCookie, baseUrl);
   if (pwCookies.length > 0) {
     await context.addCookies(pwCookies);
@@ -1074,10 +1107,10 @@ async function runStoryInBrowser(browser, {
   const page = await context.newPage();
   await isolateDevHmrSockets(page);
 
-  const storyVars = {
+  const storyVars = Object.assign(Object.create(null), {
     run_id: `${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 5)}`,
     timestamp: String(Date.now()),
-  };
+  });
   const consoleLogs = [];
   const pageErrors = [];
   const stepResults = [];
@@ -1202,7 +1235,7 @@ async function runStoryInBrowser(browser, {
             ? resolvedPath
             : `${cleanBase}${resolvedPath.startsWith("/") ? "" : "/"}${resolvedPath}`;
           const method = String(cl.method || "DELETE").toUpperCase();
-          const hdrs = { ...(authHeaders || {}) };
+          const hdrs = sameOrigin(targetUrl, cleanBase) ? { ...(authHeaders || {}) } : {};
           const fetchOpts = { method, headers: hdrs };
           if (resolvedBody) {
             hdrs["content-type"] = hdrs["content-type"] || "application/json";
@@ -1434,6 +1467,11 @@ async function main() {
   if (args.listBrowsers) {
     process.stdout.write(JSON.stringify({ browsers: listBrowserAdapters() }));
     return;
+  }
+  if (args.singleStdin) {
+    args.singleJson = (await readStdinUtf8()).trim();
+  } else if (args.liveSessionsStdin) {
+    args.liveSessionsJson = (await readStdinUtf8()).trim();
   }
   if (!args.manifest) {
     throw new Error("Usage: node verify-browser.mjs --manifest <path> [--screenshots-dir <dir>] [--single <json>] [--list-browsers] [--stream-progress]");

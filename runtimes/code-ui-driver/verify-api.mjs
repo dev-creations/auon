@@ -21,14 +21,44 @@ function parseArgs(argv) {
     else if (argv[i] === "--stream-progress") args.streamProgress = true;
     else if (argv[i] === "--only-route") args.onlyRoute = argv[++i];
     else if (argv[i] === "--invoke") args.invokeJson = argv[++i];
+    else if (argv[i] === "--invoke-stdin") args.invokeStdin = true;
     else if (argv[i] === "--live-login") args.liveLoginJson = argv[++i];
+    else if (argv[i] === "--live-login-stdin") args.liveLoginStdin = true;
     else if (argv[i] === "--check-env-auth") args.checkEnvAuth = true;
     else if (argv[i] === "--live-sessions") args.liveSessionsJson = argv[++i];
+    else if (argv[i] === "--live-sessions-stdin") args.liveSessionsStdin = true;
   }
   if (!args.manifest || !args.cache) {
-    throw new Error("Usage: node verify-api.mjs --manifest <path> --cache <dir> [--stream-progress] [--only-route <file>] [--invoke <json>] [--live-login <json>] [--check-env-auth]");
+    throw new Error("Usage: node verify-api.mjs --manifest <path> --cache <dir> [--stream-progress] [--only-route <file>] [--invoke <json>|--invoke-stdin] [--live-login <json>|--live-login-stdin] [--check-env-auth]");
   }
   return args;
+}
+
+async function readStdinUtf8() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const SENSITIVE_RESPONSE_HEADERS = new Set([
+  "set-cookie",
+  "cookie",
+  "authorization",
+  "proxy-authorization",
+  "x-api-key",
+]);
+
+function collectSanitizedHeaders(headers) {
+  const out = {};
+  try {
+    headers?.forEach((v, k) => {
+      const low = String(k || "").toLowerCase();
+      out[k] = SENSITIVE_RESPONSE_HEADERS.has(low) ? "[REDACTED]" : v;
+    });
+  } catch {}
+  return out;
 }
 
 function buildCurlCommand({ method, url, contentType, body, accountId, authPluginId }) {
@@ -593,10 +623,7 @@ async function invokeHandler(mod, method, url, reqInit, params, sessionMode) {
   try {
     json = JSON.parse(text);
   } catch {}
-  const respHeaders = {};
-  try {
-    res.headers?.forEach((v, k) => { respHeaders[k] = v; });
-  } catch {}
+  const respHeaders = collectSanitizedHeaders(res.headers);
   return { status: res.status, text, json, headers: respHeaders, durationMs };
 }
 
@@ -632,6 +659,13 @@ function buildRequestInitForHttpCase(method, hcCase) {
 
 async function main() {
   const args = parseArgs(process.argv);
+  if (args.liveLoginStdin) {
+    args.liveLoginJson = (await readStdinUtf8()).trim();
+  } else if (args.invokeStdin) {
+    args.invokeJson = (await readStdinUtf8()).trim();
+  } else if (args.liveSessionsStdin) {
+    args.liveSessionsJson = (await readStdinUtf8()).trim();
+  }
   const manifest = JSON.parse(fs.readFileSync(args.manifest, "utf8"));
   const cacheDir = path.resolve(args.cache);
   fs.mkdirSync(cacheDir, { recursive: true });
@@ -753,8 +787,7 @@ async function main() {
         const text = await res.text();
         let json = null;
         try { json = JSON.parse(text); } catch {}
-        const respHeaders = {};
-        res.headers?.forEach((v, k) => { respHeaders[k] = v; });
+        const respHeaders = collectSanitizedHeaders(res.headers);
         console.log(JSON.stringify({
           ok: true,
           mode: "live",
@@ -951,8 +984,7 @@ async function main() {
         const text = await res.text();
         let json = null;
         try { json = JSON.parse(text); } catch {}
-        const respHeaders = {};
-        res.headers?.forEach((v, k) => { respHeaders[k] = v; });
+        const respHeaders = collectSanitizedHeaders(res.headers);
         return {
           ok: true,
           resp: { status: res.status, text, json, headers: respHeaders, durationMs },

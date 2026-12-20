@@ -279,7 +279,8 @@ function prepareStoryManifest(story, baseManifest) {
   if (!compEntry && story.target_file) {
     const absFile = path.join(baseManifest.root_dir, story.target_file);
     const src = fs.existsSync(absFile) ? fs.readFileSync(absFile, "utf8") : "";
-    const isDefault = new RegExp(`export\\s+default\\s+(?:async\\s+)?function\\s+${story.target}\\b`).test(src);
+    const escapedTarget = String(story.target || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const isDefault = new RegExp(`export\\s+default\\s+(?:async\\s+)?function\\s+${escapedTarget}\\b`).test(src);
     compEntry = {
       name: story.target,
       file_path: story.target_file,

@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Instant;
+
+const MAX_RPC_LINE_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
 
 use auon_ir::{routes_match, BlameLayer, UiExpectedEffect};
 
@@ -101,6 +103,17 @@ impl StdioJsonRpcDriver {
             .stdout
             .take()
             .ok_or_else(|| "Failed to open driver stdout".to_string())?;
+        // Drain stderr continuously in a background thread so noisy drivers never deadlock on a full pipe buffer.
+        if let Some(mut stderr) = child.stderr.take() {
+            std::thread::spawn(move || {
+                let mut sink = [0u8; 4096];
+                while let Ok(n) = stderr.read(&mut sink) {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            });
+        }
 
         Ok(Self {
             child,
@@ -126,16 +139,23 @@ impl StdioJsonRpcDriver {
             .flush()
             .map_err(|e| format!("Failed to flush driver stdin: {e}"))?;
 
-        let mut resp_line = String::new();
-        let bytes = self
-            .stdout
-            .read_line(&mut resp_line)
+        let mut resp_bytes = Vec::new();
+        let bytes = (&mut self.stdout)
+            .take((MAX_RPC_LINE_BYTES as u64).saturating_add(1))
+            .read_until(b'\n', &mut resp_bytes)
             .map_err(|e| format!("Failed to read driver response for `{method}`: {e}"))?;
         if bytes == 0 {
             return Err(format!(
                 "External driver terminated unexpectedly during `{method}`"
             ));
         }
+        if resp_bytes.len() > MAX_RPC_LINE_BYTES {
+            return Err(format!(
+                "External driver response for `{method}` exceeded {MAX_RPC_LINE_BYTES} bytes"
+            ));
+        }
+        let resp_line = String::from_utf8(resp_bytes)
+            .map_err(|e| format!("Driver response for `{method}` is not valid UTF-8: {e}"))?;
         let resp: JsonRpcResponse = serde_json::from_str(resp_line.trim()).map_err(|e| {
             format!(
                 "Invalid JSON-RPC response for `{method}` ({e}): {}",

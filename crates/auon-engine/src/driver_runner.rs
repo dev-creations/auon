@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -58,8 +58,57 @@ pub fn browser_screenshots_dir(project_root: &Path) -> PathBuf {
     isolated_cache_dir(project_root).join("browser_screenshots")
 }
 
-/// Creates an isolated cache directory outside the target repository (in the OS temp directory)
-/// so `auon verify` / `auon workbench` never leave untracked files in external Git repositories.
+fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("Refusing to use symlinked cache directory: {}", path.display()),
+                ));
+            }
+        }
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(path)?;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(path)
+    }
+}
+
+fn private_cache_root() -> PathBuf {
+    if let Ok(custom) = std::env::var("AUON_CACHE_DIR") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            let _ = ensure_private_dir(&p);
+            return p;
+        }
+    }
+    let user_raw = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "local".to_string());
+    let safe_user: String = user_raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .take(32)
+        .collect();
+    let tag = if safe_user.is_empty() { "local" } else { safe_user.as_str() };
+    let root = std::env::temp_dir().join(format!("auon-cache-{tag}"));
+    let _ = ensure_private_dir(&root);
+    root
+}
+
+/// Creates an isolated, per-user private (`0700` on Unix) cache directory outside the target repository
+/// so `auon verify` / `auon workbench` never leave untracked files in external Git repositories or leak
+/// screenshots/manifests to other local users.
 pub fn isolated_cache_dir(project_root: &Path) -> PathBuf {
     let canon = project_root
         .canonicalize()
@@ -74,9 +123,9 @@ pub fn isolated_cache_dir(project_root: &Path) -> PathBuf {
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect::<String>();
-    std::env::temp_dir()
-        .join("auon-cache")
-        .join(format!("{slug}_{}", &hash[..10]))
+    let dir = private_cache_root().join(format!("{slug}_{}", &hash[..10]));
+    let _ = ensure_private_dir(&dir);
+    dir
 }
 
 pub fn build_deterministic_bundle(
@@ -134,7 +183,7 @@ fn run_node_verifier(
     cache_dir: &Path,
     on_progress: Option<ProgressCallback<'_>>,
 ) -> Result<DriverVerificationReport, EngineError> {
-    run_node_verifier_with_args(script, label, manifest_path, cache_dir, &[], on_progress)
+    run_node_verifier_with_args(script, label, manifest_path, cache_dir, &[], None, on_progress)
 }
 
 fn run_node_verifier_with_args(
@@ -143,6 +192,7 @@ fn run_node_verifier_with_args(
     manifest_path: &Path,
     cache_dir: &Path,
     extra_args: &[String],
+    stdin_payload: Option<&str>,
     on_progress: Option<ProgressCallback<'_>>,
 ) -> Result<DriverVerificationReport, EngineError> {
     let mut cmd = Command::new("node");
@@ -157,12 +207,16 @@ fn run_node_verifier_with_args(
     if on_progress.is_some() {
         cmd.arg("--stream-progress");
     }
+    if stdin_payload.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = cmd
         .spawn()
         .map_err(|e| EngineError::Driver(format!("Failed to start {label}: {e}")))?;
 
+    let stdin_pipe = child.stdin.take();
     let mut stdout_pipe = child
         .stdout
         .take()
@@ -173,6 +227,13 @@ fn run_node_verifier_with_args(
         .ok_or_else(|| EngineError::Driver(format!("No stderr pipe for {label}")))?;
 
     let (stdout_res, stderr_text) = std::thread::scope(|s| {
+        if let (Some(mut sin), Some(payload)) = (stdin_pipe, stdin_payload) {
+            s.spawn(move || {
+                let _ = sin.write_all(payload.as_bytes());
+                let _ = sin.flush();
+                drop(sin);
+            });
+        }
         let out_handle = s.spawn(move || {
             let mut buf = String::new();
             let _ = stdout_pipe.read_to_string(&mut buf);
@@ -213,6 +274,30 @@ fn run_node_verifier_with_args(
         ))
     })?;
     Ok(report)
+}
+
+fn run_command_with_stdin(
+    cmd: &mut Command,
+    label: &str,
+    stdin_payload: Option<&str>,
+) -> Result<std::process::Output, EngineError> {
+    if stdin_payload.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| EngineError::Driver(format!("Failed to start {label}: {e}")))?;
+    if let (Some(mut sin), Some(payload)) = (child.stdin.take(), stdin_payload) {
+        let bytes = payload.as_bytes().to_vec();
+        std::thread::spawn(move || {
+            let _ = sin.write_all(&bytes);
+            let _ = sin.flush();
+        });
+    }
+    child
+        .wait_with_output()
+        .map_err(|e| EngineError::Driver(format!("Waiting for {label} failed: {e}")))
 }
 
 pub fn run_headless_verification(
@@ -412,9 +497,8 @@ pub fn run_api_verification_with_options(
     }
 
     let mut extra_args: Vec<String> = Vec::new();
-    if let Some(sess) = live_sessions_json {
-        extra_args.push("--live-sessions".to_string());
-        extra_args.push(sess.to_string());
+    if live_sessions_json.is_some() {
+        extra_args.push("--live-sessions-stdin".to_string());
     }
 
     let report = run_node_verifier_with_args(
@@ -423,6 +507,7 @@ pub fn run_api_verification_with_options(
         &manifest_path,
         &cache_dir,
         &extra_args,
+        live_sessions_json,
         on_progress,
     )?;
     if let Some(cb) = on_progress {
@@ -457,12 +542,10 @@ pub fn verify_single_api_route(
         .arg(&cache_dir)
         .arg("--only-route")
         .arg(only_route);
-    if let Some(sess) = live_sessions_json {
-        cmd.arg("--live-sessions").arg(sess);
+    if live_sessions_json.is_some() {
+        cmd.arg("--live-sessions-stdin");
     }
-    let output = cmd
-        .output()
-        .map_err(|e| EngineError::Driver(format!("Failed to start API route verifier: {e}")))?;
+    let output = run_command_with_stdin(&mut cmd, "API route verifier", live_sessions_json)?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -490,16 +573,14 @@ pub fn invoke_api_route(
     std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
 
     let script = runtime_dir.join("verify-api.mjs");
-    let output = Command::new("node")
-        .arg(&script)
+    let mut cmd = Command::new("node");
+    cmd.arg(&script)
         .arg("--manifest")
         .arg(&manifest_path)
         .arg("--cache")
         .arg(&cache_dir)
-        .arg("--invoke")
-        .arg(invoke_json)
-        .output()
-        .map_err(|e| EngineError::Driver(format!("Failed to invoke API handler: {e}")))?;
+        .arg("--invoke-stdin");
+    let output = run_command_with_stdin(&mut cmd, "API handler", Some(invoke_json))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -527,16 +608,14 @@ pub fn live_login_api(
     std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
 
     let script = runtime_dir.join("verify-api.mjs");
-    let output = Command::new("node")
-        .arg(&script)
+    let mut cmd = Command::new("node");
+    cmd.arg(&script)
         .arg("--manifest")
         .arg(&manifest_path)
         .arg("--cache")
         .arg(&cache_dir)
-        .arg("--live-login")
-        .arg(login_json)
-        .output()
-        .map_err(|e| EngineError::Driver(format!("Failed to start live login: {e}")))?;
+        .arg("--live-login-stdin");
+    let output = run_command_with_stdin(&mut cmd, "live login", Some(login_json))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -626,9 +705,8 @@ pub fn run_browser_suite_filtered_with_progress(
         "--screenshots-dir".to_string(),
         screenshots_dir.to_string_lossy().to_string(),
     ];
-    if let Some(ls) = live_sessions_json {
-        extra.push("--live-sessions".to_string());
-        extra.push(ls.to_string());
+    if live_sessions_json.is_some() {
+        extra.push("--live-sessions-stdin".to_string());
     }
     if !only_routes.is_empty() {
         extra.push("--only-routes".to_string());
@@ -645,6 +723,7 @@ pub fn run_browser_suite_filtered_with_progress(
         &manifest_path,
         &cache_dir,
         &extra,
+        live_sessions_json,
         on_progress,
     )?;
     if let Some(cb) = on_progress {
@@ -698,8 +777,7 @@ pub fn run_single_browser_check_streaming(
         .arg(&cache_dir)
         .arg("--screenshots-dir")
         .arg(&screenshots_dir)
-        .arg("--single")
-        .arg(single_json);
+        .arg("--single-stdin");
     if on_live.is_some() {
         cmd.arg("--live-stream");
     }
@@ -708,11 +786,13 @@ pub fn run_single_browser_check_streaming(
     }
 
     let mut child = cmd
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| EngineError::Driver(format!("Failed to start Chromium test: {e}")))?;
 
+    let stdin_pipe = child.stdin.take();
     let mut stdout_pipe = child
         .stdout
         .take()
@@ -723,6 +803,13 @@ pub fn run_single_browser_check_streaming(
         .ok_or_else(|| EngineError::Driver("No stderr pipe for Chromium runner".into()))?;
 
     let (stdout_res, stderr_text) = std::thread::scope(|s| {
+        if let Some(mut sin) = stdin_pipe {
+            s.spawn(move || {
+                let _ = sin.write_all(single_json.as_bytes());
+                let _ = sin.flush();
+                drop(sin);
+            });
+        }
         let out_handle = s.spawn(move || {
             let mut buf = String::new();
             let _ = stdout_pipe.read_to_string(&mut buf);
