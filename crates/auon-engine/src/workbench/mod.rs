@@ -22,10 +22,10 @@ use auth::{
 };
 use http_util::{
     add_security_headers, bundle_cache_key, generate_csrf_token, get_or_build_bundle,
-    lock_or_recover, now_epoch_ms, read_body_limited, read_or_recover, respond_json, respond_text,
-    sanitize_filename_stem, serve_file, serve_file_with_frame_policy, try_serve_public_asset,
-    validate_relative_route, validate_target_base_url, validate_workbench_request, write_or_recover,
-    MAX_JSON_BODY_BYTES,
+    lock_or_recover, manifest_has_bundleable_sandbox_target, now_epoch_ms, read_body_limited,
+    read_or_recover, respond_json, respond_text, sanitize_filename_stem, serve_file,
+    serve_file_with_frame_policy, try_serve_public_asset, validate_relative_route,
+    validate_target_base_url, validate_workbench_request, write_or_recover, MAX_JSON_BODY_BYTES,
 };
 use verify::{
     build_failed_only_verify_request, start_background_verification_targeted,
@@ -116,10 +116,12 @@ pub fn serve_workbench_with_options(
 
     let init_key = bundle_cache_key(&initial_state.manifest);
     let init_out = base_cache_dir.join("wb_bundles").join(&init_key);
-    let initial_cache_dir = if initial_state.manifest.components.is_empty() {
-        let _ = std::fs::create_dir_all(&init_out);
-        init_out.clone()
-    } else {
+    let init_runtime_id = initial_state.spec.runtime.as_ref().map(|r| r.id.as_str());
+    let initial_cache_dir =
+        if !manifest_has_bundleable_sandbox_target(init_runtime_id, &initial_state.manifest) {
+            let _ = std::fs::create_dir_all(&init_out);
+            init_out.clone()
+        } else {
         match driver_runner::build_deterministic_bundle_in_dir(
             runtime_dir,
             &initial_state.manifest,
@@ -1342,22 +1344,31 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             lock_or_recover(&shared.bundle_cache).clear();
             let opts = lock_or_recover(&shared.active_opts).clone();
             match analyze_and_check_with_options(&shared.project_root, &opts) {
-                Ok(new_state) => match get_or_build_bundle(shared, &new_state.manifest) {
-                    Ok(new_cache) => {
-                        let body =
-                            serde_json::to_string(&new_state).unwrap_or_else(|_| "{}".to_string());
-                        *write_or_recover(&shared.state) = new_state;
-                        *write_or_recover(&shared.cache_dir) = new_cache;
-                        respond_json(request, 200, body);
-                    }
-                    Err(err) => {
-                        respond_json(
-                            request,
-                            500,
-                            serde_json::json!({ "error": err.to_string() }).to_string(),
-                        );
-                    }
-                },
+                Ok(new_state) => {
+                    let rt_id = new_state.spec.runtime.as_ref().map(|r| r.id.as_str());
+                    let new_cache = match get_or_build_bundle(shared, &new_state.manifest, rt_id) {
+                        Ok(dir) => dir,
+                        Err(_) if !http_util::is_js_ts_sandbox_runtime(rt_id) => {
+                            let key = bundle_cache_key(&new_state.manifest);
+                            let fallback = shared.base_cache_dir.join("wb_bundles").join(&key);
+                            let _ = std::fs::create_dir_all(&fallback);
+                            fallback
+                        }
+                        Err(err) => {
+                            respond_json(
+                                request,
+                                500,
+                                serde_json::json!({ "error": err.to_string() }).to_string(),
+                            );
+                            return;
+                        }
+                    };
+                    let body =
+                        serde_json::to_string(&new_state).unwrap_or_else(|_| "{}".to_string());
+                    *write_or_recover(&shared.state) = new_state;
+                    *write_or_recover(&shared.cache_dir) = new_cache;
+                    respond_json(request, 200, body);
+                }
                 Err(err) => {
                     respond_json(
                         request,
@@ -1377,7 +1388,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 }
             };
 
-            let (next_opts, next_manifest) = {
+            let (next_opts, next_manifest, runtime_id) = {
                 let mut opts = lock_or_recover(&shared.active_opts).clone();
                 opts.selected_page = None;
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
@@ -1398,6 +1409,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     }
                 }
                 let st = read_or_recover(&shared.state);
+                let rt = st.spec.runtime.as_ref().map(|r| r.id.clone());
                 let m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
@@ -1405,10 +1417,10 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     opts.selected_page.as_deref(),
                     &opts.env_overrides,
                 );
-                (opts, m)
+                (opts, m, rt)
             };
 
-            match get_or_build_bundle(shared, &next_manifest) {
+            match get_or_build_bundle(shared, &next_manifest, runtime_id.as_deref()) {
                 Ok(new_cache) => {
                     *lock_or_recover(&shared.active_opts) = next_opts;
                     *write_or_recover(&shared.cache_dir) = new_cache;
@@ -1439,7 +1451,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 }
             };
 
-            let (next_opts, next_manifest) = {
+            let (next_opts, next_manifest, runtime_id) = {
                 let mut opts = lock_or_recover(&shared.active_opts).clone();
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
                     let target = parsed
@@ -1457,6 +1469,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     opts.component_file = None;
                 }
                 let st = read_or_recover(&shared.state);
+                let rt = st.spec.runtime.as_ref().map(|r| r.id.clone());
                 let m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
@@ -1464,10 +1477,10 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     opts.selected_page.as_deref(),
                     &opts.env_overrides,
                 );
-                (opts, m)
+                (opts, m, rt)
             };
 
-            match get_or_build_bundle(shared, &next_manifest) {
+            match get_or_build_bundle(shared, &next_manifest, runtime_id.as_deref()) {
                 Ok(new_cache) => {
                     *lock_or_recover(&shared.active_opts) = next_opts;
                     *write_or_recover(&shared.cache_dir) = new_cache;
@@ -1520,7 +1533,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 return;
             };
 
-            let (next_opts, next_manifest) = {
+            let (next_opts, next_manifest, runtime_id) = {
                 let mut opts = lock_or_recover(&shared.active_opts).clone();
                 opts.env_overrides = story.env_overrides.clone();
                 if story.target_kind == "page" {
@@ -1539,6 +1552,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 }
 
                 let st = read_or_recover(&shared.state);
+                let rt = st.spec.runtime.as_ref().map(|r| r.id.clone());
                 let mut m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
@@ -1557,10 +1571,10 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         }
                     }
                 }
-                (opts, m)
+                (opts, m, rt)
             };
 
-            match get_or_build_bundle(shared, &next_manifest) {
+            match get_or_build_bundle(shared, &next_manifest, runtime_id.as_deref()) {
                 Ok(new_cache) => {
                     *lock_or_recover(&shared.active_opts) = next_opts;
                     *write_or_recover(&shared.cache_dir) = new_cache;
@@ -1591,7 +1605,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 }
             };
 
-            let (next_opts, next_manifest) = {
+            let (next_opts, next_manifest, runtime_id) = {
                 let mut opts = lock_or_recover(&shared.active_opts).clone();
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&req_body) {
                     if parsed.get("reset").and_then(|v| v.as_bool()) == Some(true) {
@@ -1633,6 +1647,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     }
                 }
                 let st = read_or_recover(&shared.state);
+                let rt = st.spec.runtime.as_ref().map(|r| r.id.clone());
                 let m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
@@ -1640,10 +1655,10 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     opts.selected_page.as_deref(),
                     &opts.env_overrides,
                 );
-                (opts, m)
+                (opts, m, rt)
             };
 
-            match get_or_build_bundle(shared, &next_manifest) {
+            match get_or_build_bundle(shared, &next_manifest, runtime_id.as_deref()) {
                 Ok(new_cache) => {
                     *lock_or_recover(&shared.active_opts) = next_opts;
                     *write_or_recover(&shared.cache_dir) = new_cache;

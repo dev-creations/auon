@@ -912,10 +912,19 @@ export async function ${fn}(...args) {
   return lines.join("\n");
 }
 
+const BUNDLEABLE_JS_EXT_RE = /\.(?:[cm]?[jt]sx?)$/i;
+
+function isBundleableJsFile(filePath) {
+  return typeof filePath === "string" && BUNDLEABLE_JS_EXT_RE.test(filePath);
+}
+
 function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
   const selectedPage = manifest.selected_page || null;
-  const usePageMode = Boolean(selectedPage);
-  const useComponentMode = !usePageMode && Array.isArray(manifest.components) && manifest.components.length > 0;
+  const usePageMode = Boolean(selectedPage && isBundleableJsFile(selectedPage.file_path));
+  const bundleableComponents = Array.isArray(manifest.components)
+    ? manifest.components.filter((c) => isBundleableJsFile(c.file_path))
+    : [];
+  const useComponentMode = !usePageMode && bundleableComponents.length > 0;
 
   let routeImports = "";
   let routeMapEntries = "";
@@ -943,7 +952,7 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
   } else if (useComponentMode) {
     const providerImports = [];
     const compWrappers = {};
-    manifest.components.forEach((c, i) => {
+    bundleableComponents.forEach((c, i) => {
       const absFile = path.join(manifest.root_dir, c.file_path);
       if (fs.existsSync(absFile)) {
         try {
@@ -966,7 +975,7 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
 
     routeImports = [
       ...providerImports,
-      ...manifest.components.map((c, i) => {
+      ...bundleableComponents.map((c, i) => {
         const abs = JSON.stringify(path.join(manifest.root_dir, c.file_path));
         return c.is_default_export
           ? `import Comp_${i} from ${abs};`
@@ -974,7 +983,7 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
       }),
     ].join("\n");
 
-    routeMapEntries = manifest.components
+    routeMapEntries = bundleableComponents
       .map((c, i) => {
         const compExpr = compWrappers[i]
           ? `(props) => React.createElement(${compWrappers[i]}, null, React.createElement(Comp_${i}, props))`
@@ -984,12 +993,14 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
       .join(",\n");
 
     const propsInit = {};
-    for (const c of manifest.components) {
+    for (const c of bundleableComponents) {
       propsInit[c.name] = c.props || {};
     }
     componentPropsMap = JSON.stringify(propsInit);
   } else {
-    const clientSafeRoutes = manifest.routes.filter((r) => !r.is_async_rsc);
+    const clientSafeRoutes = (manifest.routes || []).filter(
+      (r) => !r.is_async_rsc && isBundleableJsFile(r.file_path)
+    );
     routeImports = clientSafeRoutes
       .map((r, i) => `import Page_${i} from ${JSON.stringify(path.join(manifest.root_dir, r.file_path))};`)
       .join("\n");
@@ -1002,7 +1013,8 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
   // Skip raw CSS imports in esbuild when Tailwind v4 already compiled sandbox-app.css!
   const cssImports = hasCompiledTailwind
     ? ""
-    : manifest.stylesheets
+    : (manifest.stylesheets || [])
+        .filter((s) => typeof s === "string" && s.toLowerCase().endsWith(".css"))
         .map((s) => `import ${JSON.stringify(path.join(manifest.root_dir, s))};`)
         .join("\n");
 
@@ -2017,11 +2029,11 @@ export async function buildBundle({ manifest, outDir, headlessOnly = false, brow
     ? null
     : await compileTailwindStylesheets(projectRoot, manifest.stylesheets);
   const hasCompiledTailwind = Boolean(compiledTailwindCss);
-  const isPageMode = Boolean(manifest.selected_page);
+  const isPageMode = Boolean(manifest.selected_page && isBundleableJsFile(manifest.selected_page.file_path));
   const hasServerComponents =
     isPageMode ||
     (manifest.components || []).some(
-      (c) => !isUseClientModule(path.join(projectRoot, c.file_path))
+      (c) => isBundleableJsFile(c.file_path) && !isUseClientModule(path.join(projectRoot, c.file_path))
     );
 
   // Choose ONE single React installation so target libraries (react-hook-form, radix-ui) never load dual React!

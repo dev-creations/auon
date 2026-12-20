@@ -321,11 +321,57 @@ pub(super) fn bundle_cache_key(manifest: &BranchManifest) -> String {
     digest[..16].to_string()
 }
 
+pub(super) fn is_js_ts_sandbox_runtime(runtime_id: Option<&str>) -> bool {
+    matches!(runtime_id, None | Some("" | "nextjs-app-router" | "generic-ts"))
+}
+
+pub(super) fn is_bundleable_react_file(file_path: &str, allow_plain_js_ts: bool) -> bool {
+    let low = file_path.to_ascii_lowercase();
+    if low.ends_with(".tsx") || low.ends_with(".jsx") {
+        return true;
+    }
+    allow_plain_js_ts
+        && (low.ends_with(".ts")
+            || low.ends_with(".js")
+            || low.ends_with(".mjs")
+            || low.ends_with(".cjs"))
+}
+
+/// Returns `true` only if the manifest actually points at a JS/TS/React page or component
+/// that can be bundled into the deterministic `esbuild` UI sandbox.
+/// Prevents invoking `esbuild` on Go/Rust/Python/PHP/Elixir/Node-server routes (e.g. `.go`, `.rs`, `.py`, `.php`, `.ex`).
+pub(super) fn manifest_has_bundleable_sandbox_target(
+    runtime_id: Option<&str>,
+    manifest: &BranchManifest,
+) -> bool {
+    let is_js_rt = is_js_ts_sandbox_runtime(runtime_id);
+    if let Some(sp) = &manifest.selected_page {
+        return is_bundleable_react_file(&sp.file_path, is_js_rt);
+    }
+    if !manifest.components.is_empty() {
+        return manifest
+            .components
+            .iter()
+            .any(|c| is_bundleable_react_file(&c.file_path, is_js_rt));
+    }
+    is_js_rt
+        && manifest
+            .routes
+            .iter()
+            .any(|r| !r.is_async_rsc && is_bundleable_react_file(&r.file_path, true))
+}
+
 pub(super) fn get_or_build_bundle(
     shared: &WorkbenchShared,
     manifest: &BranchManifest,
+    runtime_id: Option<&str>,
 ) -> Result<PathBuf, EngineError> {
     let key = bundle_cache_key(manifest);
+    let out_dir = shared.base_cache_dir.join("wb_bundles").join(&key);
+    if !manifest_has_bundleable_sandbox_target(runtime_id, manifest) {
+        let _ = std::fs::create_dir_all(&out_dir);
+        return Ok(out_dir);
+    }
     {
         let cache = lock_or_recover(&shared.bundle_cache);
         if let Some(cached_dir) = cache.get(&key) {
@@ -334,7 +380,6 @@ pub(super) fn get_or_build_bundle(
             }
         }
     }
-    let out_dir = shared.base_cache_dir.join("wb_bundles").join(&key);
     let built = driver_runner::build_deterministic_bundle_in_dir(
         &shared.runtime_dir,
         manifest,
@@ -497,5 +542,102 @@ mod tests {
         assert_ne!(t1, t2);
         assert!(constant_time_eq(t1.as_bytes(), t1.as_bytes()));
         assert!(!constant_time_eq(t1.as_bytes(), t2.as_bytes()));
+    }
+
+    #[test]
+    fn skips_esbuild_sandbox_for_non_js_runtimes_and_non_js_routes() {
+        use auon_driver_proto::{ComponentMountEntry, RouteEntry};
+        use std::collections::BTreeMap;
+
+        let empty_manifest = BranchManifest {
+            project_name: "demo".into(),
+            root_dir: ".".into(),
+            default_route: "/".into(),
+            selected_page: None,
+            routes: vec![RouteEntry {
+                route: "/".into(),
+                file_path: "cmd/devtarget/main.go".into(),
+                component_name: None,
+                is_async_rsc: false,
+                dynamic_params: vec![],
+            }],
+            components: vec![],
+            stylesheets: vec![],
+            effects: vec![],
+            scenarios: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            env_vars: BTreeMap::new(),
+            config: None,
+            runtime: None,
+        };
+
+        // Non-JS runtimes (Go, Rust, Python, PHP, Elixir, Node.js server) with no selected React component must NOT trigger esbuild
+        for rt in [
+            "go-http",
+            "rust-web",
+            "python-fastapi-django",
+            "php-laravel",
+            "elixir-phoenix",
+            "nodejs",
+        ] {
+            assert!(
+                !manifest_has_bundleable_sandbox_target(Some(rt), &empty_manifest),
+                "runtime {rt} with .go route should skip esbuild sandbox"
+            );
+        }
+        // Even in Next.js runtime, a non-JS route alone is never bundleable
+        assert!(!manifest_has_bundleable_sandbox_target(
+            Some("nextjs-app-router"),
+            &empty_manifest
+        ));
+
+        // Selecting a .go/.rs/.py/.php/.ex page explicitly must skip esbuild
+        let mut go_selected = empty_manifest.clone();
+        go_selected.selected_page = Some(RouteEntry {
+            route: "/tasks".into(),
+            file_path: "cmd/devtarget/main.go".into(),
+            component_name: None,
+            is_async_rsc: false,
+            dynamic_params: vec![],
+        });
+        assert!(!manifest_has_bundleable_sandbox_target(
+            Some("go-http"),
+            &go_selected
+        ));
+
+        // Next.js .tsx page IS bundleable
+        let mut next_manifest = empty_manifest.clone();
+        next_manifest.routes = vec![RouteEntry {
+            route: "/register".into(),
+            file_path: "src/app/register/page.tsx".into(),
+            component_name: Some("RegisterPage".into()),
+            is_async_rsc: false,
+            dynamic_params: vec![],
+        }];
+        assert!(manifest_has_bundleable_sandbox_target(
+            Some("nextjs-app-router"),
+            &next_manifest
+        ));
+
+        // Explicit .tsx component mount in hybrid Go+SPA project IS bundleable
+        let mut hybrid_comp = empty_manifest;
+        hybrid_comp.components = vec![ComponentMountEntry {
+            name: "LoginForm".into(),
+            file_path: "web/src/LoginForm.tsx".into(),
+            route: "/__component/LoginForm".into(),
+            is_default_export: false,
+            props: BTreeMap::new(),
+            has_contracts: false,
+            inputs: vec![],
+            detected_fetches: vec![],
+            detected_members: vec![],
+        }];
+        assert!(manifest_has_bundleable_sandbox_target(
+            Some("go-http"),
+            &hybrid_comp
+        ));
     }
 }
