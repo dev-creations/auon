@@ -713,7 +713,7 @@ async function main() {
   // Interactive single-call mode for Workbench API Tester
   if (args.invokeJson) {
     const spec = JSON.parse(args.invokeJson);
-    const matchedRoute = apiRoutes.find((r) => r.route === spec.route || r.route === spec.url);
+    const matchedRoute = (manifest.api_routes || []).find((r) => r.route === spec.route || r.route === spec.url);
     const isJsHandler = !matchedRoute?.file_path || /\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(matchedRoute.file_path);
     const configuredMode = spec.mode || httpEngine.mode || (isJsHandler ? "in_process" : "live_http");
     const mode = !isJsHandler || configuredMode === "live" || configuredMode === "live_http" ? "live" : "in_process";
