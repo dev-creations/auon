@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.3.0](https://github.com/dev-creations/auon/compare/v1.2.0...v1.3.0) (2026-12-21)
+
+
+### Features
+
+* **config:** add exclude_routes and per-account route scoping across engines ([ab57a39](https://github.com/dev-creations/auon/commit/ab57a399701b1c15afa9253b78fd2c6a033926a1))
+
+
+### Bug Fixes
+
+* **drivers:** add IPv4/IPv6 localhost fallback in HTTP driver and warn on empty_list HTTP 404 ([8ce7b12](https://github.com/dev-creations/auon/commit/8ce7b12d727a3211fbf54956d7b7dff26ff72691))
+* **ir:** prefer static sibling routes over dynamic params in find_api_route ([55f0c39](https://github.com/dev-creations/auon/commit/55f0c39bd7a4e669d2a11c418d001203c233e10b))
+* **sandbox:** auto-resolve mount GET fetches, wire intercept gate and discover SPA CSS ([539a4c8](https://github.com/dev-creations/auon/commit/539a4c863eedbba09d7480cc9f8acd3b61806572))
+
 ## [1.2.0](https://github.com/dev-creations/auon/compare/v1.1.1...v1.2.0) (2026-12-21)
 
 
