@@ -426,22 +426,46 @@ pub fn execute_http_request(
 
     let started = Instant::now();
     let timeout = Duration::from_millis(timeout_ms.max(500));
-    let sock_addr = (host, port)
+    let mut addrs: Vec<std::net::SocketAddr> = (host, port)
         .to_socket_addrs()
         .map_err(|e| HttpDriverError::Connection {
             url: url.to_string(),
             detail: e.to_string(),
         })?
-        .next()
-        .ok_or_else(|| HttpDriverError::Connection {
+        .collect();
+    if addrs.is_empty() {
+        return Err(HttpDriverError::Connection {
             url: url.to_string(),
             detail: "DNS resolution returned no addresses".to_string(),
-        })?;
-    let mut stream =
-        TcpStream::connect_timeout(&sock_addr, timeout).map_err(|e| HttpDriverError::Connection {
-            url: url.to_string(),
-            detail: e.to_string(),
-        })?;
+        });
+    }
+    // Prefer IPv4 addresses first so dual-stack `localhost` on Windows doesn't stall on an unreachable `[::1]`
+    // when the target server binds IPv4-only (`127.0.0.1`), while still falling back across every resolved address.
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0 } else { 1 });
+    let per_addr_timeout = if addrs.len() > 1 {
+        Duration::from_millis((timeout.as_millis() as u64 / addrs.len() as u64).max(400))
+    } else {
+        timeout
+    };
+    let mut last_err: Option<std::io::Error> = None;
+    let mut stream_opt: Option<TcpStream> = None;
+    for addr in &addrs {
+        match TcpStream::connect_timeout(addr, per_addr_timeout) {
+            Ok(s) => {
+                stream_opt = Some(s);
+                break;
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+    let mut stream = stream_opt.ok_or_else(|| HttpDriverError::Connection {
+        url: url.to_string(),
+        detail: last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "Unable to connect to any resolved address".to_string()),
+    })?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
@@ -776,5 +800,30 @@ mod tests {
         assert_eq!(decode_chunked(b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"), "hello world");
         // Malicious huge chunk length must not panic/overflow
         let _ = decode_chunked(b"ffffffffffffffff\r\nabc");
+    }
+
+    #[test]
+    fn connects_to_ipv4_only_server_via_localhost_fallback() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}",
+                );
+            }
+        });
+        let resp = execute_http_request(
+            "GET",
+            &format!("http://localhost:{port}/health"),
+            None,
+            None,
+            2000,
+        )
+        .expect("localhost must connect cleanly to IPv4-only listener");
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, "{\"ok\":true}");
     }
 }

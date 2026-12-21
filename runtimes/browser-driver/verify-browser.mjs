@@ -763,8 +763,16 @@ async function runPageCheckInBrowser(browser, {
         : `Navigation failed: ${navError}`,
     });
   } else {
-    const isEmptyListFallback404 = Boolean(layout.isSoft404 && usedFallbackPlaceholder);
-    const statusOk = navStatus > 0 && navStatus < 400 && (!layout.isSoft404 || isEmptyListFallback404);
+    const isEmptyListFallback404 = Boolean(
+      usedFallbackPlaceholder && (layout.isSoft404 || navStatus === 404)
+    );
+    const statusOk =
+      isEmptyListFallback404 || (navStatus > 0 && navStatus < 400 && !layout.isSoft404);
+    const effectiveConsoleErrors = isEmptyListFallback404
+      ? hardConsoleErrors.filter(
+          (e) => !/failed to load resource.*status of 404/i.test(String(e?.text || ""))
+        )
+      : hardConsoleErrors;
     checks.push({
       label: isEmptyListFallback404
         ? `No test entity (parent list empty)`
@@ -775,7 +783,7 @@ async function runPageCheckInBrowser(browser, {
       warning: isEmptyListFallback404,
       warning_kind: isEmptyListFallback404 ? "empty_list" : undefined,
       detail: isEmptyListFallback404
-        ? `Parent list currently has no entries — fallback "${concretePath}" returned 404 as expected ("${layout.heading || "Not Found"}"). Optionally configure a fixed ID via route_params in auon.config.json.`
+        ? `Parent list currently has no entries — fallback "${concretePath}" returned HTTP ${navStatus} as expected ("${layout.heading || "Not Found"}"). Optionally configure a fixed ID via route_params or exclude via exclude_routes in auon.config.json.`
         : statusOk
           ? `${browserLabel} loaded ${finalUrl} with HTTP ${navStatus} (${durationMs}ms)`
           : layout.isSoft404
@@ -806,11 +814,11 @@ async function runPageCheckInBrowser(browser, {
     });
     checks.push({
       label: "No console errors",
-      passed: hardConsoleErrors.length === 0,
+      passed: effectiveConsoleErrors.length === 0,
       detail:
-        hardConsoleErrors.length === 0
+        effectiveConsoleErrors.length === 0
           ? "0 console.error messages"
-          : `${hardConsoleErrors.length} errors: ${hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ")}`,
+          : `${effectiveConsoleErrors.length} errors: ${effectiveConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ")}`,
     });
     for (const rw of runtimeWarningChecks) {
       checks.push(rw);
@@ -1365,9 +1373,68 @@ function isAuthedPath(routeOrFile) {
   );
 }
 
+function matchesRoutePattern(route, pattern) {
+  const norm = (s) => {
+    const noQ = String(s || "").split("?")[0].trim();
+    const trimmed = noQ.replace(/\/+$/, "");
+    if (!trimmed) return "/";
+    return (trimmed.startsWith("/") ? trimmed : `/${trimmed}`).toLowerCase();
+  };
+  const patRaw = String(pattern || "").trim();
+  if (!patRaw) return false;
+  if (patRaw === "*" || patRaw === "**" || patRaw === "/*" || patRaw === "/**") return true;
+
+  const r = norm(route);
+  const p = norm(patRaw);
+  if (r === p) return true;
+
+  const rSegs = r.split("/").filter(Boolean);
+  const pSegs = p.split("/").filter(Boolean);
+  const isParam = (seg) =>
+    seg.startsWith(":") || (seg.startsWith("[") && seg.endsWith("]")) || (seg.startsWith("{") && seg.endsWith("}"));
+
+  const matchSegs = (ri, pi) => {
+    if (pi >= pSegs.length) return ri >= rSegs.length;
+    const head = pSegs[pi];
+    if (head === "**") {
+      if (pi === pSegs.length - 1) return true;
+      for (let skip = ri; skip <= rSegs.length; skip++) {
+        if (matchSegs(skip, pi + 1)) return true;
+      }
+      return false;
+    }
+    if (head === "*" && pi === pSegs.length - 1) {
+      return ri < rSegs.length;
+    }
+    if (ri >= rSegs.length) return false;
+    if (head === "*" || isParam(head) || head === rSegs[ri]) {
+      return matchSegs(ri + 1, pi + 1);
+    }
+    return false;
+  };
+  return matchSegs(0, 0);
+}
+
+function isRouteExcluded(route, patterns) {
+  if (!Array.isArray(patterns) || patterns.length === 0) return false;
+  return patterns.some((pat) => matchesRoutePattern(route, pat));
+}
+
+function accountAppliesToRoute(account, route) {
+  if (!account) return true;
+  const excludes = account.exclude_routes || account.ignore_routes || [];
+  if (isRouteExcluded(route, excludes)) return false;
+  const includes = account.include_routes || [];
+  if (Array.isArray(includes) && includes.length > 0) {
+    return includes.some((pat) => matchesRoutePattern(route, pat));
+  }
+  return true;
+}
+
 function selectSuiteTargets(manifest, browserCfg, filterOpts = null) {
   const scope = browserCfg?.scope || "all_pages";
   const includeStories = browserCfg?.include_stories !== false;
+  const excludedRoutes = browserCfg?.exclude_routes || browserCfg?.ignore_routes || [];
   const onlyRoutes = Array.isArray(filterOpts?.onlyRoutes) ? filterOpts.onlyRoutes : [];
   const onlyStories = Array.isArray(filterOpts?.onlyStories) ? filterOpts.onlyStories : [];
   const hasTargetedFilter = onlyRoutes.length > 0 || onlyStories.length > 0;
@@ -1403,6 +1470,8 @@ function selectSuiteTargets(manifest, browserCfg, filterOpts = null) {
       ) {
         continue;
       }
+    } else if (isRouteExcluded(r.route, excludedRoutes)) {
+      continue;
     }
     const concrete = materializeBrowserRoute(r.route);
     if (seen.has(concrete)) continue;
@@ -1598,7 +1667,12 @@ async function main() {
 
     const runTargetAtIndex = async (idx) => {
       const t = targets[idx];
-      const useAuth = Boolean(t.isAuthed && primaryAuth && authContext);
+      const useAuth = Boolean(
+        t.isAuthed &&
+          primaryAuth &&
+          authContext &&
+          accountAppliesToRoute(primaryAuth.account, t.route)
+      );
       const accountId = useAuth ? primaryAuth.account.id : "guest";
       const authHeaders = useAuth ? primaryAuth.headers : null;
       const sharedContext = useAuth ? authContext : guestContext;
