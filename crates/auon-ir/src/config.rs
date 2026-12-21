@@ -250,6 +250,10 @@ pub struct EnginePluginConfig {
     /// Optional concrete URL overrides per dynamic route
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub route_params: BTreeMap<String, String>,
+    /// Optional route patterns excluded from automatic sweeps (`browser` pages or `http-api` routes).
+    /// Supports exact paths, `:param` / `[param]` / `{param}`, and wildcards (`*`, `**`).
+    #[serde(default, alias = "ignore_routes", skip_serializing_if = "Vec::is_empty")]
+    pub exclude_routes: Vec<String>,
     #[serde(default)]
     pub description: Option<String>,
 }
@@ -304,6 +308,98 @@ pub struct AccountConfig {
     pub token_env: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Optional route patterns this account is scoped to (if non-empty, only matching routes are tested).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include_routes: Vec<String>,
+    /// Optional route patterns excluded for this account (e.g. separate auth domains like `/api/internal/*`).
+    #[serde(default, alias = "ignore_routes", skip_serializing_if = "Vec::is_empty")]
+    pub exclude_routes: Vec<String>,
+}
+
+impl AccountConfig {
+    /// Returns true if this account should be tested against `route` according to its
+    /// `include_routes` and `exclude_routes` scoping rules.
+    pub fn applies_to_route(&self, route: &str) -> bool {
+        if self.exclude_routes.iter().any(|p| matches_route_pattern(route, p)) {
+            return false;
+        }
+        if !self.include_routes.is_empty()
+            && !self.include_routes.iter().any(|p| matches_route_pattern(route, p))
+        {
+            return false;
+        }
+        true
+    }
+}
+
+/// Matches a concrete or parameterized route (e.g. `/api/v1/monitors/[id]`, `/status/[slug]/logo/[hash]`)
+/// against a pattern supporting `:param`, `[param]`, `{param}`, single-segment `*`, and prefix/glob `/*` / `/**`.
+pub fn matches_route_pattern(route: &str, pattern: &str) -> bool {
+    let norm_path = |s: &str| -> String {
+        let no_q = s.split('?').next().unwrap_or(s).trim();
+        let trimmed = no_q.trim_end_matches('/');
+        if trimmed.is_empty() {
+            "/".to_string()
+        } else if trimmed.starts_with('/') {
+            trimmed.to_ascii_lowercase()
+        } else {
+            format!("/{}", trimmed.to_ascii_lowercase())
+        }
+    };
+
+    let pat_raw = pattern.trim();
+    if pat_raw.is_empty() {
+        return false;
+    }
+    if pat_raw == "*" || pat_raw == "**" || pat_raw == "/*" || pat_raw == "/**" {
+        return true;
+    }
+
+    let r = norm_path(route);
+    let p = norm_path(pat_raw);
+    if r == p {
+        return true;
+    }
+
+    let r_segs: Vec<&str> = r.split('/').filter(|s| !s.is_empty()).collect();
+    let p_segs: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect();
+
+    let is_param_seg = |seg: &str| -> bool {
+        seg.starts_with(':')
+            || (seg.starts_with('[') && seg.ends_with(']'))
+            || (seg.starts_with('{') && seg.ends_with('}'))
+    };
+
+    fn match_segs(r: &[&str], p: &[&str], is_param: &dyn Fn(&str) -> bool) -> bool {
+        if p.is_empty() {
+            return r.is_empty();
+        }
+        let head = p[0];
+        if head == "**" {
+            if p.len() == 1 {
+                return true;
+            }
+            for skip in 0..=r.len() {
+                if match_segs(&r[skip..], &p[1..], is_param) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        // Trailing `/*` acts as a subtree prefix glob (e.g. `/api/v1/*` matches `/api/v1/monitors/[id]`)
+        if head == "*" && p.len() == 1 {
+            return !r.is_empty();
+        }
+        if r.is_empty() {
+            return false;
+        }
+        if head == "*" || is_param(head) || head == r[0] {
+            return match_segs(&r[1..], &p[1..], is_param);
+        }
+        false
+    }
+
+    match_segs(&r_segs, &p_segs, &is_param_seg)
 }
 
 fn default_true() -> bool {
@@ -348,6 +444,7 @@ pub fn default_engines() -> Vec<EnginePluginConfig> {
             include_stories: None,
             concurrency: None,
             route_params: BTreeMap::new(),
+            exclude_routes: Vec::new(),
             description: Some(
                 "OXC Static UI, Model Checker, @case business logic & @ui.action contracts"
                     .to_string(),
@@ -365,6 +462,7 @@ pub fn default_engines() -> Vec<EnginePluginConfig> {
             include_stories: None,
             concurrency: None,
             route_params: BTreeMap::new(),
+            exclude_routes: Vec::new(),
             description: Some(
                 "Verifies real API routes & @http contracts via live HTTP or in-process across all configured accounts"
                     .to_string(),
@@ -382,6 +480,7 @@ pub fn default_engines() -> Vec<EnginePluginConfig> {
             include_stories: Some(true),
             concurrency: Some(4),
             route_params: BTreeMap::new(),
+            exclude_routes: Vec::new(),
             description: Some(
                 "Modular E2E browser tests (Chromium, Firefox, WebKit/Safari) against your running app (pages, @story + @cleanup, console, network, screenshots)"
                     .to_string(),
@@ -401,6 +500,8 @@ pub fn default_accounts() -> Vec<AccountConfig> {
             password_env: None,
             token_env: None,
             enabled: true,
+            include_routes: Vec::new(),
+            exclude_routes: Vec::new(),
         },
         AccountConfig {
             id: "user".to_string(),
@@ -411,6 +512,8 @@ pub fn default_accounts() -> Vec<AccountConfig> {
             password_env: Some("AUON_USER_PASSWORD".to_string()),
             token_env: None,
             enabled: true,
+            include_routes: Vec::new(),
+            exclude_routes: Vec::new(),
         },
         AccountConfig {
             id: "admin".to_string(),
@@ -421,6 +524,8 @@ pub fn default_accounts() -> Vec<AccountConfig> {
             password_env: Some("AUON_ADMIN_PASSWORD".to_string()),
             token_env: None,
             enabled: true,
+            include_routes: Vec::new(),
+            exclude_routes: Vec::new(),
         },
     ]
 }
@@ -472,5 +577,34 @@ mod tests {
 
         cfg.plugins.auth.base_url = "https://staging.example.com".into();
         assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn route_pattern_matching_and_account_scoping_work() {
+        assert!(matches_route_pattern("/api/v1/monitors/[id]", "/api/v1/*"));
+        assert!(matches_route_pattern("/api/v1/rankings", "/api/v1/*"));
+        assert!(!matches_route_pattern("/api/internal/crawler/jobs", "/api/v1/*"));
+        assert!(matches_route_pattern("/api/internal/crawler/jobs", "/api/internal/*"));
+        assert!(matches_route_pattern("/status/[slug]/unsubscribe/[token]", "/status/:slug/unsubscribe/:token"));
+        assert!(matches_route_pattern("/status/[slug]/logo/[hash]", "/status/*/logo/*"));
+        assert!(matches_route_pattern("/r/[token]/pdf", "/r/:token/pdf"));
+        assert!(matches_route_pattern("/auth/google", "/auth/google"));
+
+        let acc = AccountConfig {
+            id: "api_user".into(),
+            label: "API Key User".into(),
+            role: "user".into(),
+            auth: "token_env".into(),
+            email_env: None,
+            password_env: None,
+            token_env: Some("FASTRY_API_KEY".into()),
+            enabled: true,
+            include_routes: vec!["/api/v1/*".into()],
+            exclude_routes: vec!["/api/v1/openapi.json".into()],
+        };
+        assert!(acc.applies_to_route("/api/v1/monitors"));
+        assert!(acc.applies_to_route("/api/v1/monitors/[id]"));
+        assert!(!acc.applies_to_route("/api/v1/openapi.json"));
+        assert!(!acc.applies_to_route("/api/internal/crawler/jobs"));
     }
 }

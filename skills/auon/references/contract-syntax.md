@@ -135,8 +135,8 @@ Supported `@ui.action` branch effects:
     },
     "engines": [
       { "id": "auon-core", "name": "Auon Core", "kind": "auon-core", "enabled": true },
-      { "id": "http-api", "name": "HTTP / API Engine", "kind": "http-api", "enabled": true, "mode": "live_http", "base_url": "http://localhost:3000" },
-      { "id": "browser-e2e", "name": "Browser Engine (Playwright)", "kind": "browser", "enabled": true, "mode": "headless", "browsers": ["chromium"], "base_url": "http://localhost:3000", "scope": "all_pages", "include_stories": true, "concurrency": 4 }
+      { "id": "http-api", "name": "HTTP / API Engine", "kind": "http-api", "enabled": true, "mode": "live_http", "base_url": "http://localhost:3000", "exclude_routes": [] },
+      { "id": "browser-e2e", "name": "Browser Engine (Playwright)", "kind": "browser", "enabled": true, "mode": "headless", "browsers": ["chromium"], "base_url": "http://localhost:3000", "scope": "all_pages", "include_stories": true, "concurrency": 4, "exclude_routes": ["/auth/google", "/r/:token/pdf"] }
     ],
     "auth": {
       "plugin": "better-auth",
@@ -149,10 +149,13 @@ Supported `@ui.action` branch effects:
   },
   "accounts": [
     { "id": "guest", "label": "Guest (Anonymous)", "role": "guest", "auth": "none" },
-    { "id": "admin", "label": "Admin", "role": "admin", "auth": "env", "email_env": "AUON_ADMIN_EMAIL", "password_env": "AUON_ADMIN_PASSWORD" }
+    { "id": "admin", "label": "Admin", "role": "admin", "auth": "env", "email_env": "AUON_ADMIN_EMAIL", "password_env": "AUON_ADMIN_PASSWORD" },
+    { "id": "api_user", "label": "API Key User", "role": "user", "auth": "token_env", "token_env": "API_KEY", "include_routes": ["/api/v1/*"], "exclude_routes": ["/api/v1/openapi.json"] }
   ]
 }
 ```
 
-Supported `plugins.runtime.adapter` values: `"auto"` | `"nextjs-app-router"` | `"nodejs"` | `"php-laravel"` | `"elixir-phoenix"` | `"python-fastapi-django"` | `"rust-web"` | `"go-http"` | `"generic-ts"`.
-Supported `browsers` values: `"chromium"` | `"firefox"` | `"webkit"` (Safari).
+- `exclude_routes` (alias `ignore_routes`) on `browser-e2e` / `http-api` skips matching routes during automatic sweeps (supports `:param`, `[param]`, `{param}`, `*`, and `**`).
+- `include_routes` and `exclude_routes` on an account scope which protected routes that account is tested against (ideal when customer APIs and internal APIs use separate credentials).
+- Supported `plugins.runtime.adapter` values: `"auto"` | `"nextjs-app-router"` | `"nodejs"` | `"php-laravel"` | `"elixir-phoenix"` | `"python-fastapi-django"` | `"rust-web"` | `"go-http"` | `"generic-ts"`.
+- Supported `browsers` values: `"chromium"` | `"firefox"` | `"webkit"` (Safari).

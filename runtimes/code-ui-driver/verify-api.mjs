@@ -1040,7 +1040,67 @@ async function main() {
     }
   }
 
+function matchesRoutePattern(route, pattern) {
+  const norm = (s) => {
+    const noQ = String(s || "").split("?")[0].trim();
+    const trimmed = noQ.replace(/\/+$/, "");
+    if (!trimmed) return "/";
+    return (trimmed.startsWith("/") ? trimmed : `/${trimmed}`).toLowerCase();
+  };
+  const patRaw = String(pattern || "").trim();
+  if (!patRaw) return false;
+  if (patRaw === "*" || patRaw === "**" || patRaw === "/*" || patRaw === "/**") return true;
+
+  const r = norm(route);
+  const p = norm(patRaw);
+  if (r === p) return true;
+
+  const rSegs = r.split("/").filter(Boolean);
+  const pSegs = p.split("/").filter(Boolean);
+  const isParam = (seg) =>
+    seg.startsWith(":") || (seg.startsWith("[") && seg.endsWith("]")) || (seg.startsWith("{") && seg.endsWith("}"));
+
+  const matchSegs = (ri, pi) => {
+    if (pi >= pSegs.length) return ri >= rSegs.length;
+    const head = pSegs[pi];
+    if (head === "**") {
+      if (pi === pSegs.length - 1) return true;
+      for (let skip = ri; skip <= rSegs.length; skip++) {
+        if (matchSegs(skip, pi + 1)) return true;
+      }
+      return false;
+    }
+    if (head === "*" && pi === pSegs.length - 1) {
+      return ri < rSegs.length;
+    }
+    if (ri >= rSegs.length) return false;
+    if (head === "*" || isParam(head) || head === rSegs[ri]) {
+      return matchSegs(ri + 1, pi + 1);
+    }
+    return false;
+  };
+  return matchSegs(0, 0);
+}
+
+function isRouteExcluded(route, patterns) {
+  if (!Array.isArray(patterns) || patterns.length === 0) return false;
+  return patterns.some((pat) => matchesRoutePattern(route, pat));
+}
+
+function accountAppliesToRoute(account, route) {
+  if (!account) return true;
+  const excludes = account.exclude_routes || account.ignore_routes || [];
+  if (isRouteExcluded(route, excludes)) return false;
+  const includes = account.include_routes || [];
+  if (Array.isArray(includes) && includes.length > 0) {
+    return includes.some((pat) => matchesRoutePattern(route, pat));
+  }
+  return true;
+}
+
+  const excludedApiRoutes = httpEngine.exclude_routes || httpEngine.ignore_routes || [];
   for (const r of apiRoutes) {
+    if (isRouteExcluded(r.route, excludedApiRoutes)) continue;
     for (const m of r.methods || []) {
       const hasExplicit = httpContracts.some(
         (hc) => hc.method.toUpperCase() === m.toUpperCase() && routesMatch(r.route, hc.path)
@@ -1049,9 +1109,10 @@ async function main() {
         if (!hasExplicit) {
           autoTasks.push({ kind: "auth_guard", route: r, method: m, account: { id: "guest", label: "Guest", role: "guest" } });
         }
-        // Test EVERY configured authenticated account (from auon.config.json) on GET routes — never silently ignore!
+        // Test every configured authenticated account whose route scope includes this route
         if (m.toUpperCase() === "GET") {
           for (const acc of authAccounts) {
+            if (!accountAppliesToRoute(acc, r.route)) continue;
             autoTasks.push({ kind: "account_auth", route: r, method: m, account: acc });
           }
         }
@@ -1084,7 +1145,8 @@ async function main() {
         if (matchedRoute) coveredByHttpContract.add(`${matchedRoute.route}::${hc.method.toUpperCase()}`);
         const reqInit = buildRequestInitForHttpCase(hc.method.toUpperCase(), c);
         const isUnauthCase = c.expected_status === 401 || c.name.toLowerCase().includes("unauth");
-        const firstAuthAcc = authAccounts[0];
+        const firstAuthAcc =
+          authAccounts.find((a) => accountAppliesToRoute(a, hc.path)) || authAccounts[0];
         const accountId = isUnauthCase ? "guest" : matchedRoute?.requires_auth ? (firstAuthAcc?.id || "user") : "guest";
         const roleName = isUnauthCase ? "guest" : matchedRoute?.requires_auth ? (firstAuthAcc?.role || "user") : "guest";
 

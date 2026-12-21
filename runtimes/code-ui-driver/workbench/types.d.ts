@@ -53,6 +53,7 @@ export interface EnginePluginConfig {
   include_stories?: boolean | null;
   concurrency?: number | null;
   route_params?: Record<string, string>;
+  exclude_routes?: string[];
   description?: string | null;
 }
 
@@ -75,6 +76,8 @@ export interface AccountConfig {
   password_env?: string | null;
   token_env?: string | null;
   enabled: boolean;
+  include_routes?: string[];
+  exclude_routes?: string[];
 }
 
 export interface AuonProjectConfig {
