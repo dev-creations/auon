@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.2.0](https://github.com/dev-creations/auon/compare/v1.1.1...v1.2.0) (2026-12-21)
+
+
+### Features
+
+* **analyzer:** add universal native comment & in-function story extractor ([776f04b](https://github.com/dev-creations/auon/commit/776f04b038c6e6e92f415d3bca56225d61d99238))
+* **runtimes:** add Rust & Node.js plugins and wire native comments across all 6 languages ([77464bf](https://github.com/dev-creations/auon/commit/77464bf04ff5729258c31b0fcdde05a2fd7439a3))
+
+
+### Bug Fixes
+
+* **engine:** honor --base-url override in browser engine and skip AUON012 when statuses are uninferred ([6ba96bd](https://github.com/dev-creations/auon/commit/6ba96bdb79d220750cc27a5a8a5d34c8d0dccd97))
+* **workbench:** reflect manual story/page runs and canonical browser_report.results in Overview ([4f2d89b](https://github.com/dev-creations/auon/commit/4f2d89b2664f768f68867ed818a69e1524d290a5))
+* **workbench:** skip esbuild UI sandbox bundling for non-JS runtimes and non-JS routes ([f4026cd](https://github.com/dev-creations/auon/commit/f4026cdb4866157a8f719dc46abdeb02f55324d3))
+* **workbench:** style select dropdowns with proper chevron spacing ([0742e09](https://github.com/dev-creations/auon/commit/0742e09b12fbaa8b330a7c77d4c8670c00f4d62e))
+
+
+### Documentation
+
+* add platform, API test, browser E2E, stories, and contract verification guides ([be13ad7](https://github.com/dev-creations/auon/commit/be13ad7f78a53f92a9b0677ca41a6674f665c1b6))
+
 ## [1.1.1](https://github.com/dev-creations/auon/compare/v1.1.0...v1.1.1) (2026-12-20)
 
 
