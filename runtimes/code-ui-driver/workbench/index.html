@@ -147,6 +147,11 @@
             <h1 id="sandbox-title" class="page-title">Component Sandbox</h1>
           </div>
           <div class="header-actions">
+            <select id="sandbox-mode" class="select-compact" aria-label="Effect interception mode" title="Choose how API/effect calls behave in the sandbox">
+              <option value="auto" selected>Auto GET · Pause actions</option>
+              <option value="pause">Pause all calls</option>
+              <option value="preselect">Auto-resolve all</option>
+            </select>
             <select id="sandbox-locale" class="select-compact" aria-label="Locale">
               <option value="en">EN</option>
               <option value="de">DE</option>

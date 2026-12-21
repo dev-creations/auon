@@ -117,7 +117,12 @@ pub fn analyze_project_with_runtime(
             .to_string_lossy()
             .replace('\\', "/");
 
-        if rel.ends_with(".css") && (rel.starts_with("src/") || rel.starts_with("app/")) {
+        if rel.ends_with(".css")
+            && (rel.starts_with("src/")
+                || rel.starts_with("app/")
+                || rel.starts_with("web/src/")
+                || rel.starts_with("frontend/src/"))
+        {
             spec.stylesheets.push(rel.clone());
             continue;
         }

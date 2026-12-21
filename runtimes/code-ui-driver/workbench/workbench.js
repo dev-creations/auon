@@ -70,7 +70,11 @@ let settingsSaving = false;
 let watchEnabled = false;
 let verifyPollTimer = 0;
 let browserPollTimer = 0;
-let pendingGateId = null;
+let sandboxMode = "auto";
+/** @type {any} */
+let lastSandboxSnapshot = null;
+/** @type {any} */
+let activeSandboxComp = null;
 
 // DOM refs
 const elShell = /** @type {HTMLElement} */ (document.getElementById("shell"));
@@ -537,6 +541,9 @@ function renderMainView() {
 
 /** @param {any} comp */
 async function loadSandboxComponent(comp) {
+  activeSandboxComp = comp;
+  lastSandboxSnapshot = null;
+  elInterceptGate.classList.add("hidden");
   const statusEl = document.getElementById("sandbox-status");
   if (statusEl) statusEl.textContent = "Building sandbox…";
   const res = await selectSandboxComponent(comp.name, comp.module_path || "");
@@ -546,17 +553,71 @@ async function loadSandboxComponent(comp) {
   } else if (statusEl) {
     statusEl.textContent = "Unavailable";
   }
+  renderSandboxEffectsPanel();
+}
+
+function renderSandboxEffectsPanel() {
   const effectsBody = document.getElementById("sandbox-effects-body");
-  if (effectsBody) {
-    const actions = comp.actions || [];
-    effectsBody.innerHTML = actions.length
-      ? actions
-          .map(
-            (a) => `<div style="margin-bottom:8px"><strong>${esc(a.trigger)} → ${esc(a.target_effect)}</strong><div class="muted-sm">${(a.branches || []).map((b) => esc(b.outcome)).join(" · ")}</div></div>`
-          )
-          .join("")
-      : `<p class="muted-sm">No <code>@ui.action</code> contracts declared on this component yet.</p>`;
+  if (!effectsBody) return;
+  const actions = activeSandboxComp?.actions || [];
+  const called = Array.isArray(lastSandboxSnapshot?.calledEffects) ? lastSandboxSnapshot.calledEffects : [];
+  const uniqueEffects = Array.from(new Set(called));
+
+  const parts = [];
+  if (actions.length) {
+    parts.push(
+      actions
+        .map(
+          (a) =>
+            `<div style="margin-bottom:10px"><strong>${esc(a.trigger)} → ${esc(a.target_effect)}</strong><div class="muted-sm">${(a.branches || []).map((b) => esc(b.outcome)).join(" · ")}</div></div>`
+        )
+        .join("")
+    );
   }
+  if (uniqueEffects.length) {
+    parts.push(
+      `<div style="margin-top:${actions.length ? "12px" : "0"}">
+         <div class="eyebrow" style="margin-bottom:8px">Intercepted calls (${uniqueEffects.length}) · click an outcome then Reset to replay</div>
+         <div class="check-list" style="border:1px solid var(--border);border-radius:var(--radius-sm)">
+           ${uniqueEffects
+             .map(
+               (eff) => `
+               <div class="check-row">
+                 <code class="mono-sm">${esc(eff)}</code>
+                 <div class="check-row-actions">
+                   <button type="button" class="btn btn-sm" data-preselect-eff="${esc(eff)}" data-preselect-out="ok">ok</button>
+                   <button type="button" class="btn btn-sm" data-preselect-eff="${esc(eff)}" data-preselect-out="error">error</button>
+                   <button type="button" class="btn btn-sm" data-preselect-eff="${esc(eff)}" data-preselect-out="network_error">network_error</button>
+                 </div>
+               </div>`
+             )
+             .join("")}
+         </div>
+       </div>`
+    );
+  }
+
+  effectsBody.innerHTML = parts.length
+    ? parts.join("")
+    : `<p class="muted-sm">No intercepted calls or <code>@ui.action</code> contracts yet. Interact with the component above to inspect its calls.</p>`;
+
+  effectsBody.querySelectorAll("[data-preselect-eff]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const eff = btn.getAttribute("data-preselect-eff") || "";
+      const out = btn.getAttribute("data-preselect-out") || "ok";
+      const payload =
+        out === "network_error"
+          ? { _auonHttp: { networkError: true } }
+          : out === "error"
+            ? { _auonHttp: { status: 400, body: { error: "Simulated error" } } }
+            : { _auonHttp: { status: 200, body: { ok: true, status: "ok", authenticated: false, needs_setup: false } } };
+      elSandboxIframe.contentWindow?.postMessage(
+        { target: "auon-sandbox", cmd: "set_preselect", effectName: eff, selection: { outcome: out, payload } },
+        "*"
+      );
+      showToast(`Preselected "${out}" for ${eff} — click Reset to replay`, "pass");
+    });
+  });
 }
 
 /** @param {string} view @param {string} [id] */
@@ -735,34 +796,73 @@ elBtnWatch.addEventListener("click", async () => {
   showToast(watchEnabled ? "Watch mode active" : "Watch mode stopped");
 });
 
-document.getElementById("btn-sandbox-reset")?.addEventListener("click", () => {
-  elSandboxIframe.src = `/sandbox/frame.html?v=${Date.now()}`;
+document.getElementById("sandbox-mode")?.addEventListener("change", (e) => {
+  sandboxMode = /** @type {HTMLSelectElement} */ (e.target).value;
+  elSandboxIframe.contentWindow?.postMessage({ target: "auon-sandbox", cmd: "set_mode", mode: sandboxMode }, "*");
 });
 
-// Sandbox Effect Intercept Gate messages
+document.getElementById("sandbox-locale")?.addEventListener("change", (e) => {
+  const locale = /** @type {HTMLSelectElement} */ (e.target).value;
+  elSandboxIframe.contentWindow?.postMessage({ target: "auon-sandbox", cmd: "set_locale", locale }, "*");
+});
+
+document.getElementById("btn-sandbox-reset")?.addEventListener("click", () => {
+  elInterceptGate.classList.add("hidden");
+  elSandboxIframe.contentWindow?.postMessage({ target: "auon-sandbox", cmd: "reset" }, "*");
+});
+
+// Sandbox runtime state & Effect Intercept Gate messages
 window.addEventListener("message", (ev) => {
   if (!elSandboxIframe.contentWindow || ev.source !== elSandboxIframe.contentWindow) return;
   const msg = ev.data;
-  if (!msg || typeof msg !== "object") return;
-  if (msg.type === "AUON_EFFECT_INTERCEPT") {
-    pendingGateId = msg.gateId;
-    elGateCall.textContent = `${msg.effect || "effect"}(${JSON.stringify(msg.args || [])})`;
-    const outcomes = Array.isArray(msg.outcomes) && msg.outcomes.length ? msg.outcomes : [{ name: "ok" }, { name: "error" }];
-    elGateButtons.innerHTML = outcomes
-      .map((o) => `<button type="button" class="btn btn-sm" data-outcome="${esc(o.name)}">${esc(o.name)}</button>`)
-      .join("");
-    elGateButtons.querySelectorAll("[data-outcome]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const name = btn.getAttribute("data-outcome");
-        const chosen = outcomes.find((o) => o.name === name) || { name };
-        elSandboxIframe.contentWindow?.postMessage(
-          { type: "AUON_EFFECT_RESOLVE", gateId: pendingGateId, outcome: chosen.name, payload: chosen.symbolic_payload },
-          "*"
-        );
-        elInterceptGate.classList.add("hidden");
+  if (!msg || typeof msg !== "object" || msg.source !== "auon-sandbox") return;
+
+  if (msg.type === "state" && msg.snapshot) {
+    lastSandboxSnapshot = msg.snapshot;
+    const routeEl = document.getElementById("sandbox-route");
+    if (routeEl && msg.snapshot.route) routeEl.textContent = msg.snapshot.route;
+
+    // Sync user's chosen sandbox mode on initial boot
+    if (msg.snapshot.mode && msg.snapshot.mode !== sandboxMode) {
+      elSandboxIframe.contentWindow?.postMessage({ target: "auon-sandbox", cmd: "set_mode", mode: sandboxMode }, "*");
+    }
+
+    const pending = msg.snapshot.pendingIntercept;
+    if (pending) {
+      elGateCall.textContent = `${pending.effectName || "effect"}(${JSON.stringify(pending.args || [])})`;
+      const outcomes =
+        Array.isArray(pending.outcomes) && pending.outcomes.length
+          ? pending.outcomes
+          : [
+              { name: "ok", symbolic_payload: { _auonHttp: { status: 200, body: { ok: true, status: "ok" } } } },
+              { name: "error", symbolic_payload: { _auonHttp: { status: 400, body: { error: "Simulated error" } } } },
+              { name: "network_error", symbolic_payload: { _auonHttp: { networkError: true } } },
+            ];
+      elGateButtons.innerHTML = outcomes
+        .map((o) => `<button type="button" class="btn btn-sm" data-outcome="${esc(o.name)}">${esc(o.name)}</button>`)
+        .join("");
+      elGateButtons.querySelectorAll("[data-outcome]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const name = btn.getAttribute("data-outcome");
+          const chosen = outcomes.find((o) => o.name === name) || { name };
+          elSandboxIframe.contentWindow?.postMessage(
+            {
+              target: "auon-sandbox",
+              cmd: "resolve_pending",
+              outcome: chosen.name,
+              payload: chosen.symbolic_payload,
+            },
+            "*"
+          );
+          elInterceptGate.classList.add("hidden");
+        });
       });
-    });
-    elInterceptGate.classList.remove("hidden");
+      elInterceptGate.classList.remove("hidden");
+    } else {
+      elInterceptGate.classList.add("hidden");
+    }
+
+    renderSandboxEffectsPanel();
   }
 });
 

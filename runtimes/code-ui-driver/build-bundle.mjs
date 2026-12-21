@@ -1134,7 +1134,7 @@ function createFakeResponse(httpSpec) {
 class DeterministicRuntime {
   constructor() {
     this.manifest = MANIFEST;
-    this.mode = "pause"; // "pause" | "preselect" | "headless"
+    this.mode = "auto"; // "auto" (resolve GET, pause mutations) | "pause" | "preselect" | "headless"
     this.flowId = "flow_interactive";
     this.routeParams = { lang: "en" };
     this.componentProps = structuredClone(INITIAL_COMPONENT_PROPS);
@@ -1392,7 +1392,8 @@ class DeterministicRuntime {
       || this.preselected[effectName]
       || (overridePayload !== undefined ? { outcome: "override", payload: overridePayload } : null);
 
-    if (oneShotSel || chosen || this.mode === "preselect" || this.mode === "headless") {
+    const autoResolveGet = this.mode === "auto" && opts.isFetch && effectName.startsWith("GET ");
+    if (oneShotSel || chosen || autoResolveGet || this.mode === "preselect" || this.mode === "headless") {
       return new Promise((resolve, reject) => {
         setTimeout(() => {
           let sel = chosen;
@@ -1400,7 +1401,16 @@ class DeterministicRuntime {
             if (effDef?.outcomes?.[0]) {
               sel = { outcome: effDef.outcomes[0].name, payload: effDef.outcomes[0].symbolic_payload };
             } else if (opts.isFetch) {
-              sel = { outcome: "ok", payload: { _auonHttp: { status: 200, body: { ok: true } } } };
+              const lastSeg = effectName.toLowerCase().split("?")[0].split("/").filter(Boolean).pop() || "";
+              const looksLikeList = [
+                "projects", "secrets", "syncs", "connections", "providers", "bundles",
+                "sessions", "events", "sources", "rules", "findings", "tokens", "audit",
+                "users", "members", "items", "decks", "monitors", "incidents", "reports",
+              ].includes(lastSeg);
+              const body = looksLikeList
+                ? []
+                : { ok: true, status: "ok", authenticated: false, needs_setup: false, oidc_enabled: false };
+              sel = { outcome: "ok", payload: { _auonHttp: { status: 200, body } } };
             } else if (effectName.includes("getSession")) {
               sel = { outcome: "ok", payload: { data: { user: { id: "«session.userId»", appRole: "USER" } }, error: null } };
             } else if (effectName.includes(".")) {
