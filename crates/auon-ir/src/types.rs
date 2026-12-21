@@ -268,7 +268,10 @@ impl ProjectSpec {
     }
 
     pub fn find_api_route(&self, path: &str) -> Option<&ApiRouteSpec> {
-        self.api_routes.iter().find(|r| routes_match(&r.route, path))
+        self.api_routes
+            .iter()
+            .filter(|r| routes_match(&r.route, path))
+            .max_by_key(|r| route_specificity(&r.route, path))
     }
 
     pub fn has_matching_page(&self, target_path: &str) -> bool {
@@ -325,6 +328,41 @@ pub fn routes_match(pattern: &str, candidate: &str) -> bool {
         return true;
     }
     pi == p_segs.len() && ci == c_segs.len()
+}
+
+fn is_catch_all_segment(seg: &str) -> bool {
+    (seg.starts_with("[...") && seg.ends_with(']'))
+        || (seg.starts_with("[[...") && seg.ends_with("]]"))
+}
+
+fn is_dynamic_segment(seg: &str) -> bool {
+    is_catch_all_segment(seg)
+        || (seg.starts_with('[') && seg.ends_with(']'))
+        || (seg.starts_with('{') && seg.ends_with('}'))
+        || (seg.starts_with('<') && seg.ends_with('>'))
+        || (seg.starts_with(':') && seg.len() > 1)
+        || seg == "*"
+}
+
+fn route_specificity(pattern: &str, candidate: &str) -> (bool, bool, usize, usize) {
+    let p_clean = pattern.split('?').next().unwrap_or(pattern).trim_end_matches('/');
+    let c_clean = candidate.split('?').next().unwrap_or(candidate).trim_end_matches('/');
+    let p_norm = if p_clean.is_empty() { "/" } else { p_clean };
+    let c_norm = if c_clean.is_empty() { "/" } else { c_clean };
+
+    let exact_match = p_norm == c_norm;
+    let p_segs: Vec<&str> = p_norm.trim_start_matches('/').split('/').filter(|s| !s.is_empty()).collect();
+    let c_segs: Vec<&str> = c_norm.trim_start_matches('/').split('/').filter(|s| !s.is_empty()).collect();
+
+    let no_catch_all = !p_segs.iter().any(|s| is_catch_all_segment(s));
+    let static_segments = p_segs.iter().filter(|s| !is_dynamic_segment(s)).count();
+    let exact_static_matches = p_segs
+        .iter()
+        .zip(c_segs.iter())
+        .filter(|(ps, cs)| !is_dynamic_segment(ps) && ps == cs)
+        .count();
+
+    (exact_match, no_catch_all, exact_static_matches, static_segments)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -630,4 +668,70 @@ pub struct HttpCaseSpec {
     pub request_content_type: Option<String>,
     pub expected_body_contains: Vec<String>,
     pub expected_json_fields: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_route(route: &str, methods: &[&str]) -> ApiRouteSpec {
+        ApiRouteSpec {
+            route: route.to_string(),
+            file_path: "internal/api/server.go".to_string(),
+            methods: methods.iter().map(|m| (*m).to_string()).collect(),
+            observed_statuses: vec![],
+            observed_error_codes: vec![],
+            observed_json_keys: vec![],
+            requires_auth: true,
+            has_rate_limit: false,
+            uses_validation: false,
+            method_schemas: vec![],
+            location: SourceLocation {
+                file: "internal/api/server.go".to_string(),
+                line: 1,
+                col: 1,
+            },
+        }
+    }
+
+    #[test]
+    fn find_api_route_prefers_static_sibling_over_dynamic_param() {
+        let mut spec = ProjectSpec {
+            project_name: "test".to_string(),
+            root_dir: ".".to_string(),
+            types: BTreeMap::new(),
+            states: vec![],
+            functions: vec![],
+            ui_components: vec![],
+            pages: vec![],
+            stylesheets: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            env_vars: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            runtime: None,
+            skipped_files: vec![],
+        };
+        // Dynamic `[secretId]` intentionally comes first (same ASCII order as BTreeMap: '[' < 'i').
+        spec.api_routes.push(mk_route("/api/v1/projects/[projectId]/secrets/[secretId]", &["DELETE"]));
+        spec.api_routes.push(mk_route("/api/v1/projects/[projectId]/secrets/import", &["POST"]));
+        spec.api_routes.push(mk_route("/api/v1/projects/[projectId]/[...rest]", &["GET"]));
+
+        let by_contract = spec
+            .find_api_route("/api/v1/projects/[projectId]/secrets/import")
+            .expect("expected static import route");
+        assert_eq!(by_contract.route, "/api/v1/projects/[projectId]/secrets/import");
+        assert_eq!(by_contract.methods, vec!["POST"]);
+
+        let by_concrete = spec
+            .find_api_route("/api/v1/projects/proj_1/secrets/import")
+            .expect("expected static import route for concrete path");
+        assert_eq!(by_concrete.route, "/api/v1/projects/[projectId]/secrets/import");
+
+        let by_dynamic = spec
+            .find_api_route("/api/v1/projects/proj_1/secrets/sec_42")
+            .expect("expected dynamic secretId route");
+        assert_eq!(by_dynamic.route, "/api/v1/projects/[projectId]/secrets/[secretId]");
+    }
 }
