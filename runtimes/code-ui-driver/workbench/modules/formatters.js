@@ -241,16 +241,269 @@ export function extractUiResults(state) {
 }
 
 /**
- * Resolves a route pattern (e.g. `/[lang]/decks/[id]`) using configured route_params.
+ * Resolves a single dynamic parameter name to a configured or sensible sample value.
+ * @param {string} rawName
+ * @param {Record<string, string>} [params]
+ * @param {string} [fallback]
+ * @returns {string}
+ */
+function resolveParamValue(rawName, params = {}, fallback = "1") {
+  const cleanName = String(rawName || "").trim();
+  if (params && cleanName && params[cleanName] !== undefined && params[cleanName] !== "") {
+    return String(params[cleanName]);
+  }
+  const low = cleanName.toLowerCase();
+  if (low === "lang" || low === "locale") return "en";
+  if (low.includes("slug")) return "sample";
+  return fallback;
+}
+
+/**
+ * Checks whether a single URL path segment represents a dynamic route parameter.
+ * Supports `[param]`, `[...param]`, `[[...param]]`, `{param}`, `:param`, `<param>` / `<type:param>`, and `*`.
+ * @param {string} seg
+ * @returns {boolean}
+ */
+export function isDynamicSegment(seg) {
+  const s = String(seg || "");
+  if (!s) return false;
+  if (s === "*") return true;
+  if (s.startsWith("[[...") && s.endsWith("]]")) return true;
+  if (s.startsWith("[...") && s.endsWith("]")) return true;
+  if (s.startsWith("[") && s.endsWith("]") && s.length > 2) return true;
+  if (s.startsWith("{") && s.endsWith("}") && s.length > 2) return true;
+  if (s.startsWith("<") && s.endsWith(">") && s.length > 2) return true;
+  if (s.startsWith(":") && s.length > 1) return true;
+  return false;
+}
+
+/**
+ * Returns true if a route pattern contains any dynamic route parameter syntax.
+ * @param {string} route
+ * @returns {boolean}
+ */
+export function isParameterizedRoute(route) {
+  const pathPart = String(route || "").split("?")[0];
+  if (!pathPart) return false;
+  const segs = pathPart.split("/").filter(Boolean);
+  if (segs.some(isDynamicSegment)) return true;
+  return /\[\[\.\.\.[^\]]+\]\]|\[\.\.\.[^\]]+\]|\[[^\]]+\]|\{[^}]+\}|<[^>]+>/.test(pathPart);
+}
+
+/**
+ * Resolves a route pattern (supporting `[param]`, `[...param]`, `[[...param]]`,
+ * `{param}`, `:param`, and `<param>` / `<type:param>`) using configured `route_params`.
  * @param {string} route
  * @param {Record<string, string>} [params]
  * @returns {string}
  */
 export function resolveRoutePath(route, params = {}) {
-  return String(route || "/").replace(/\[([^\]]+)\]/g, (_, name) => {
-    if (params && params[name]) return params[name];
-    if (name === "lang" || name === "locale") return "en";
-    if (name === "slug") return "sample";
-    return "1";
-  });
+  const raw = String(route || "/");
+  if (params && typeof params[raw] === "string" && params[raw].trim()) {
+    return params[raw].trim();
+  }
+  const qIdx = raw.indexOf("?");
+  const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  const queryPart = qIdx >= 0 ? raw.slice(qIdx) : "";
+  if (params && typeof params[pathPart] === "string" && params[pathPart].trim()) {
+    return `${params[pathPart].trim()}${queryPart}`;
+  }
+
+  const rawSegs = pathPart.split("/");
+  /** @type {string[]} */
+  const resolvedSegs = [];
+
+  for (let i = 0; i < rawSegs.length; i++) {
+    const seg = rawSegs[i];
+    if (i === 0 && seg === "") continue;
+    if (seg === "") continue;
+
+    // Next.js optional catch-all: [[...param]]
+    const optCatchAll = seg.match(/^\[\[\.\.\.([^\]]+)\]\]$/);
+    if (optCatchAll) {
+      const name = optCatchAll[1].trim();
+      if (params && params[name] !== undefined && params[name] !== "") {
+        resolvedSegs.push(String(params[name]).replace(/^\/+|\/+$/g, ""));
+      }
+      continue;
+    }
+
+    // Next.js catch-all: [...param]
+    const catchAll = seg.match(/^\[\.\.\.([^\]]+)\]$/);
+    if (catchAll) {
+      resolvedSegs.push(resolveParamValue(catchAll[1], params, "sample"));
+      continue;
+    }
+
+    // Bracket param: [param]
+    const bracket = seg.match(/^\[([^\]]+)\]$/);
+    if (bracket) {
+      resolvedSegs.push(resolveParamValue(bracket[1], params));
+      continue;
+    }
+
+    // Brace param: {param}, {param?}, {param:type}
+    const brace = seg.match(/^\{([^}]+)\}$/);
+    if (brace) {
+      const name = brace[1].replace(/\?$/, "").split(":")[0].trim();
+      resolvedSegs.push(resolveParamValue(name, params));
+      continue;
+    }
+
+    // Angle-bracket param: <param> or <type:param> (Flask / Django)
+    const angle = seg.match(/^<([^>]+)>$/);
+    if (angle) {
+      const inner = angle[1].trim();
+      const name = inner.includes(":") ? inner.slice(inner.lastIndexOf(":") + 1).trim() : inner;
+      resolvedSegs.push(resolveParamValue(name, params));
+      continue;
+    }
+
+    // Colon param: :param or :param? (Express / Phoenix / Rails)
+    const colon = seg.match(/^:([A-Za-z_][A-Za-z0-9_]*)\??$/);
+    if (colon) {
+      resolvedSegs.push(resolveParamValue(colon[1], params));
+      continue;
+    }
+
+    // Inline dynamic placeholders inside a composite segment (e.g. `item-[id]`, `file-{slug}`)
+    const replaced = seg
+      .replace(/\[\[\.\.\.([^\]]+)\]\]/g, (_, n) => (params && params[n] ? String(params[n]) : ""))
+      .replace(/\[\.\.\.([^\]]+)\]/g, (_, n) => resolveParamValue(n, params, "sample"))
+      .replace(/\[([^\]]+)\]/g, (_, n) => resolveParamValue(n, params))
+      .replace(/\{([^}]+)\}/g, (_, n) => resolveParamValue(String(n).replace(/\?$/, "").split(":")[0], params))
+      .replace(/<([^>]+)>/g, (_, n) => {
+        const s = String(n).trim();
+        return resolveParamValue(s.includes(":") ? s.slice(s.lastIndexOf(":") + 1) : s, params);
+      });
+    if (replaced !== "") {
+      resolvedSegs.push(replaced);
+    }
+  }
+
+  const outPath = `/${resolvedSegs.join("/")}`;
+  return `${outPath}${queryPart}`;
+}
+
+/**
+ * Checks whether a route pattern matches a concrete or parameterized candidate route.
+ * Mirrors `yanluo_ir::routes_match`.
+ * @param {string} pattern
+ * @param {string} candidate
+ * @returns {boolean}
+ */
+export function routesMatch(pattern, candidate) {
+  const norm = (s) => {
+    const clean = String(s || "/").split("?")[0].replace(/\/+$/, "");
+    return clean || "/";
+  };
+  const pNorm = norm(pattern);
+  const cNorm = norm(candidate);
+  if (pNorm === cNorm) return true;
+
+  const pSegs = pNorm.replace(/^\/+/, "").split("/").filter(Boolean);
+  const cSegs = cNorm.replace(/^\/+/, "").split("/").filter(Boolean);
+
+  let pi = 0;
+  let ci = 0;
+  while (pi < pSegs.length && ci < cSegs.length) {
+    const ps = pSegs[pi];
+    const cs = cSegs[ci];
+    if ((ps.startsWith("[...") && ps.endsWith("]")) || (ps.startsWith("[[...") && ps.endsWith("]]"))) {
+      return true;
+    }
+    if (isDynamicSegment(ps) || isDynamicSegment(cs)) {
+      pi++;
+      ci++;
+      continue;
+    }
+    if (ps !== cs) return false;
+    pi++;
+    ci++;
+  }
+
+  if (pi < pSegs.length && pSegs[pi].startsWith("[[...") && pSegs[pi].endsWith("]]")) {
+    return true;
+  }
+  return pi === pSegs.length && ci === cSegs.length;
+}
+
+/**
+ * Finds the best-matching page object from `pages` for a concrete/parameterized target route.
+ * Prefers exact matches, non-catch-all routes, and routes with more matching static segments.
+ * @param {any[]} pages
+ * @param {string} targetRoute
+ * @returns {any | null}
+ */
+export function findMatchingPage(pages, targetRoute) {
+  if (!Array.isArray(pages) || !targetRoute) return null;
+  const norm = (s) => {
+    const clean = String(s || "/").split("?")[0].replace(/\/+$/, "");
+    return clean || "/";
+  };
+  const targetNorm = norm(targetRoute);
+  const tSegs = targetNorm.replace(/^\/+/, "").split("/").filter(Boolean);
+
+  let best = null;
+  let bestScore = -1;
+  for (const p of pages) {
+    if (!p?.route || !routesMatch(p.route, targetNorm)) continue;
+    const pNorm = norm(p.route);
+    const pSegs = pNorm.replace(/^\/+/, "").split("/").filter(Boolean);
+    const exact = pNorm === targetNorm ? 1 : 0;
+    const noCatchAll = pSegs.some((s) => s.startsWith("[...") || s.startsWith("[[...")) ? 0 : 1;
+    let exactStatic = 0;
+    let staticCount = 0;
+    for (let i = 0; i < pSegs.length; i++) {
+      if (!isDynamicSegment(pSegs[i])) {
+        staticCount++;
+        if (i < tSegs.length && pSegs[i] === tSegs[i]) exactStatic++;
+      }
+    }
+    const score = exact * 100000 + noCatchAll * 10000 + exactStatic * 100 + staticCount;
+    if (score > bestScore) {
+      bestScore = score;
+      best = p;
+    }
+  }
+  return best;
+}
+
+/**
+ * Formats expected output for a `LogicCaseSpec` (`expected_throws` or `expected_json`).
+ * @param {any} logicCase
+ * @returns {string}
+ */
+export function formatLogicExpected(logicCase) {
+  if (!logicCase) return "—";
+  if (logicCase.expected_throws !== null && logicCase.expected_throws !== undefined) {
+    return logicCase.expected_throws ? `throws "${logicCase.expected_throws}"` : "throws";
+  }
+  if (logicCase.throws_substring) {
+    return `throws "${logicCase.throws_substring}"`;
+  }
+  if (logicCase.expected_json !== null && logicCase.expected_json !== undefined) {
+    return String(logicCase.expected_json);
+  }
+  if (logicCase.expected !== undefined) {
+    return JSON.stringify(logicCase.expected);
+  }
+  return "—";
+}
+
+/**
+ * Extracts a human-readable failure reason from a `logic_report.results` `BranchExecutionResult`.
+ * @param {any} result
+ * @returns {string}
+ */
+export function extractLogicResultError(result) {
+  if (!result) return "";
+  const badCheck = Array.isArray(result.checks) ? result.checks.find((ch) => ch && ch.passed === false) : null;
+  return (
+    result.observed?.error_text ||
+    badCheck?.detail ||
+    result.observed?.uncaught_error ||
+    result.error ||
+    ""
+  );
 }

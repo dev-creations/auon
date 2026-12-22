@@ -143,8 +143,6 @@
 
     <!-- Main Focused Workspace Canvas -->
     <main id="canvas" class="canvas" tabindex="-1">
-      <div id="toast-bar" class="toast-bar hidden" role="status" aria-live="polite"></div>
-
       <!-- Active View Container -->
       <div id="view-root" class="view-root">
         <div class="loading-shell">
@@ -204,6 +202,9 @@
       </section>
     </main>
   </div>
+
+  <!-- Fixed Floating Toast Stack (outside scrollable canvas) -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-relevant="additions text"></div>
 
   <script type="module" src="/workbench.js"></script>
 </body>

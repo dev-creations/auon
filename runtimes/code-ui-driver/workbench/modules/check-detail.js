@@ -5,7 +5,26 @@ import {
   formatStepHuman,
   classifyBrowserItem,
   resolveRoutePath,
+  isParameterizedRoute,
+  formatLogicExpected,
+  extractLogicResultError,
 } from "./formatters.js";
+
+/**
+ * Renders a persistent inline error callout box.
+ * @param {string} title
+ * @param {string} message
+ */
+function renderInlineErrorCallout(title, message) {
+  return `
+    <div class="inline-alert inline-alert-fail" role="alert">
+      <span class="status-dot dot-fail toast-dot" aria-hidden="true"></span>
+      <div class="inline-alert-copy">
+        <div class="inline-alert-title">${esc(title)}</div>
+        <div>${esc(message)}</div>
+      </div>
+    </div>`;
+}
 
 /**
  * Renders the compact browser/account toolbar controls (only when >1 option exists).
@@ -50,10 +69,10 @@ function renderPreviewStage(imageUrl, urlLabel, statusLabel, running) {
   return `
     <div class="preview-stage">
       <div class="preview-stage-bar">
-        <span>${esc(urlLabel)}</span>
-        <span>${running ? "Live preview…" : esc(statusLabel)}</span>
+        <span id="preview-stage-url">${esc(urlLabel)}</span>
+        <span id="preview-stage-status">${running ? esc(statusLabel || "Live preview…") : esc(statusLabel)}</span>
       </div>
-      <div class="preview-stage-body">
+      <div id="preview-stage-body" class="preview-stage-body">
         ${
           safeImageUrl
             ? `<img class="preview-img" src="${esc(safeImageUrl)}" alt="Browser preview of ${esc(urlLabel)}" />`
@@ -61,6 +80,73 @@ function renderPreviewStage(imageUrl, urlLabel, statusLabel, running) {
         }
       </div>
     </div>`;
+}
+
+/**
+ * Smoothly updates live browser job preview frame & logs in place without destroying
+ * open `<details>`, text selection, or input focus during polling.
+ * Returns true if updated in place, or false if caller should do a full render.
+ * @param {HTMLElement} root
+ * @param {string} key
+ * @param {any} liveJob
+ * @returns {boolean}
+ */
+export function updateBrowserLiveProgress(root, key, liveJob) {
+  if (!liveJob?.running) return false;
+  if (root.dataset.liveJobKey !== key) return false;
+  const runBtn = /** @type {HTMLButtonElement | null} */ (
+    root.querySelector("#btn-run-flow, #btn-run-page")
+  );
+  if (!runBtn || !runBtn.disabled) return false;
+
+  const urlEl = root.querySelector("#preview-stage-url");
+  if (urlEl && liveJob.url) {
+    urlEl.textContent = String(liveJob.url);
+  }
+  const statusEl = root.querySelector("#preview-stage-status");
+  if (statusEl) {
+    const phase = liveJob.phase || "Live preview…";
+    statusEl.textContent = liveJob.elapsed_ms ? `${phase} · ${formatMs(liveJob.elapsed_ms)}` : phase;
+  }
+
+  const frameUrl =
+    typeof liveJob.live_frame_url === "string" && liveJob.live_frame_url.startsWith("/api/browser-screenshot/")
+      ? `${liveJob.live_frame_url}${liveJob.live_frame_url.includes("?") ? "&" : "?"}seq=${liveJob.frame_seq || 0}`
+      : null;
+  const bodyEl = root.querySelector("#preview-stage-body");
+  if (bodyEl && frameUrl) {
+    let img = /** @type {HTMLImageElement | null} */ (bodyEl.querySelector("img.preview-img"));
+    if (!img) {
+      bodyEl.innerHTML = `<img class="preview-img" src="${esc(frameUrl)}" alt="Live browser preview" />`;
+    } else if (img.getAttribute("src") !== frameUrl) {
+      img.setAttribute("src", frameUrl);
+    }
+  }
+
+  const netLogs = Array.isArray(liveJob.network_requests) ? liveJob.network_requests : [];
+  const consoleLogs = Array.isArray(liveJob.console_logs) ? liveJob.console_logs : [];
+  const netEl = root.querySelector("#tech-net-logs");
+  if (netEl && netLogs.length) {
+    netEl.textContent = netLogs
+      .slice(0, 50)
+      .map((r) => `${r.status || "…"} ${r.method || "GET"} ${r.url || ""}`)
+      .join("\n");
+    netEl.classList.remove("hidden");
+    root.querySelector("#tech-net-empty")?.classList.add("hidden");
+  }
+  const consoleEl = root.querySelector("#tech-console-logs");
+  if (consoleEl && consoleLogs.length) {
+    consoleEl.textContent = consoleLogs
+      .slice(0, 25)
+      .map((l) => `[${l.type || "log"}] ${l.text || ""}`)
+      .join("\n");
+    consoleEl.classList.remove("hidden");
+  }
+  const summaryEl = root.querySelector("#tech-details-summary");
+  if (summaryEl && key.startsWith("page:")) {
+    summaryEl.textContent = `Technical Details (Source, Network${netLogs.length ? ` · ${netLogs.length}` : ""})`;
+  }
+  return true;
 }
 
 /**
@@ -75,30 +161,37 @@ function renderPreviewStage(imageUrl, urlLabel, statusLabel, running) {
  *   browsers: any[],
  *   selectedBrowser: string,
  *   baseUrl: string,
+ *   routeOverride?: string,
+ *   onRouteOverrideChange?: (storyId: string, routeOverride: string) => void,
  *   onAccountChange: (id: string) => void,
  *   onBrowserChange: (id: string) => void,
- *   onRunFlow: (story: any) => void,
+ *   onRunFlow: (story: any, routeOverride?: string) => void,
  * }} ctx
  */
 export function renderFlowDetail(root, ctx) {
   const { story, lastResult, liveJob } = ctx;
   if (!story) {
+    delete root.dataset.liveJobKey;
     root.innerHTML = `<div class="empty-state"><h3>No user flows yet</h3><p>Add co-located <code>@story</code> JSDoc blocks to pages to verify end-to-end user journeys in a real browser.</p></div>`;
     return;
   }
 
+  root.dataset.liveJobKey = `story:${story.id}`;
   const running = Boolean(liveJob?.running);
+  const jobError = !running && liveJob?.error ? String(liveJob.error) : null;
   const result = liveJob?.result || lastResult || null;
-  const cls = result ? classifyBrowserItem(result) : "idle";
+  const cls = jobError ? "fail" : result ? classifyBrowserItem(result) : "idle";
   const statusBadge = running
     ? `<span class="badge badge-warn">Running…</span>`
-    : cls === "pass"
-      ? `<span class="badge badge-pass">Passed</span>`
-      : cls === "fail"
-        ? `<span class="badge badge-fail">Failed</span>`
-        : cls === "warn"
-          ? `<span class="badge badge-warn">Warning</span>`
-          : `<span class="badge">Not run</span>`;
+    : jobError
+      ? `<span class="badge badge-fail">Error</span>`
+      : cls === "pass"
+        ? `<span class="badge badge-pass">Passed</span>`
+        : cls === "fail"
+          ? `<span class="badge badge-fail">Failed</span>`
+          : cls === "warn"
+            ? `<span class="badge badge-warn">Warning</span>`
+            : `<span class="badge">Not run</span>`;
 
   const steps = Array.isArray(story.steps) ? story.steps : [];
   const cleanupSteps = Array.isArray(story.cleanup)
@@ -145,10 +238,37 @@ export function renderFlowDetail(root, ctx) {
     ? `${liveJob.live_frame_url}${liveJob.live_frame_url.includes("?") ? "&" : "?"}seq=${liveJob.frame_seq || 0}`
     : result?.screenshot_url || (result?.screenshot ? `/api/browser-screenshot/${encodeURIComponent(result.screenshot)}` : null);
 
-  const routeLabel = `${ctx.baseUrl}${story.target || "/"}`;
-  const durationLabel = result?.duration_ms ? formatMs(result.duration_ms) : "Ready";
+  const isParamTarget = isParameterizedRoute(story.target || "");
+  const routeOverride = typeof ctx.routeOverride === "string" ? ctx.routeOverride : "";
+  const routeLabel = running && liveJob?.url
+    ? String(liveJob.url)
+    : `${ctx.baseUrl}${routeOverride.trim() || result?.final_url?.replace(/^https?:\/\/[^/]+/, "") || story.target || "/"}`;
+  const durationLabel = running
+    ? (liveJob?.phase ? `${liveJob.phase}${liveJob.elapsed_ms ? ` · ${formatMs(liveJob.elapsed_ms)}` : ""}` : "Live preview…")
+    : result?.duration_ms
+      ? formatMs(result.duration_ms)
+      : "Ready";
   const netLogs = liveJob?.network_requests || result?.network_requests || [];
   const consoleLogs = liveJob?.console_logs || result?.console_logs || [];
+
+  const errorBannerHtml = jobError
+    ? renderInlineErrorCallout("Browser check failed", jobError)
+    : !running && result?.passed === false && result?.error && !resultChecks.some((c) => !c.passed && c.detail)
+      ? renderInlineErrorCallout("Flow check failed", String(result.error))
+      : "";
+
+  const routeOverrideHtml = isParamTarget
+    ? `<div class="route-override-bar">
+         <label for="flow-route-override">Route override</label>
+         <input
+           id="flow-route-override"
+           class="text-input mono-sm"
+           type="text"
+           value="${esc(routeOverride)}"
+           placeholder="Auto-resolve via route_params / discovered routes"
+         />
+       </div>`
+    : "";
 
   root.innerHTML = `
     <div class="view-header">
@@ -169,19 +289,22 @@ export function renderFlowDetail(root, ctx) {
       </div>
     </div>
 
+    ${errorBannerHtml}
+
     <div class="card">
       <div class="card-head">
         <h2 class="card-title">Steps (${steps.length})</h2>
         <span class="mono-sm muted">${esc(story.target || "/")}</span>
       </div>
+      ${routeOverrideHtml}
       <ol class="step-ledger">${stepRowsHtml}</ol>
       ${cleanupHtml}
     </div>
 
     ${renderPreviewStage(frameUrl, routeLabel, durationLabel, running)}
 
-    <details class="tech-details">
-      <summary>Technical Details (Checks, Network, Source)</summary>
+    <details class="tech-details" data-details-key="flow-tech">
+      <summary id="tech-details-summary">Technical Details (Checks, Network, Source)</summary>
       <div class="tech-details-body">
         <div class="muted-sm" style="margin-bottom:10px">Source: <code class="mono-sm">${esc(story.location?.file || "—")}:${esc(story.location?.line || 1)}</code></div>
         ${
@@ -203,13 +326,23 @@ export function renderFlowDetail(root, ctx) {
                </div>`
             : ""
         }
-        ${netLogs.length ? `<pre class="code-block">${esc(netLogs.slice(0, 40).map((r) => `${r.status || "…"} ${r.method || "GET"} ${r.url || ""}`).join("\n"))}</pre>` : `<p class="muted-sm">No network trace captured yet.</p>`}
-        ${consoleLogs.length ? `<pre class="code-block" style="margin-top:10px">${esc(consoleLogs.slice(0, 25).map((l) => `[${l.type || "log"}] ${l.text || ""}`).join("\n"))}</pre>` : ""}
+        <pre id="tech-net-logs" class="code-block ${netLogs.length ? "" : "hidden"}">${esc(netLogs.slice(0, 40).map((r) => `${r.status || "…"} ${r.method || "GET"} ${r.url || ""}`).join("\n"))}</pre>
+        <p id="tech-net-empty" class="muted-sm ${netLogs.length ? "hidden" : ""}">No network trace captured yet.</p>
+        <pre id="tech-console-logs" class="code-block ${consoleLogs.length ? "" : "hidden"}" style="margin-top:10px">${esc(consoleLogs.slice(0, 25).map((l) => `[${l.type || "log"}] ${l.text || ""}`).join("\n"))}</pre>
       </div>
     </details>
   `;
 
-  root.querySelector("#btn-run-flow")?.addEventListener("click", () => ctx.onRunFlow(story));
+  const routeOverrideEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#flow-route-override"));
+  if (routeOverrideEl) {
+    routeOverrideEl.addEventListener("input", () => {
+      ctx.onRouteOverrideChange?.(story.id, routeOverrideEl.value);
+    });
+  }
+  root.querySelector("#btn-run-flow")?.addEventListener("click", () => {
+    const ov = routeOverrideEl ? routeOverrideEl.value : routeOverride;
+    ctx.onRunFlow(story, ov);
+  });
   root.querySelector("#detail-account")?.addEventListener("change", (e) => {
     ctx.onAccountChange(/** @type {HTMLSelectElement} */ (e.target).value);
   });
@@ -239,24 +372,29 @@ export function renderFlowDetail(root, ctx) {
 export function renderPageDetail(root, ctx) {
   const { page, lastResult, liveJob } = ctx;
   if (!page) {
+    delete root.dataset.liveJobKey;
     root.innerHTML = `<div class="empty-state"><h3>No pages discovered</h3><p>Pages from your framework router will appear here automatically.</p></div>`;
     return;
   }
 
+  root.dataset.liveJobKey = `page:${page.route}`;
   const running = Boolean(liveJob?.running);
+  const jobError = !running && liveJob?.error ? String(liveJob.error) : null;
   const result = liveJob?.result || lastResult || null;
-  const cls = result ? classifyBrowserItem(result) : "idle";
+  const cls = jobError ? "fail" : result ? classifyBrowserItem(result) : "idle";
   const resolved = resolveRoutePath(page.route, ctx.routeParams);
 
   const statusBadge = running
     ? `<span class="badge badge-warn">Checking…</span>`
-    : cls === "pass"
-      ? `<span class="badge badge-pass">Healthy</span>`
-      : cls === "fail"
-        ? `<span class="badge badge-fail">Issue found</span>`
-        : cls === "warn"
-          ? `<span class="badge badge-warn">Warning</span>`
-          : `<span class="badge">Not checked</span>`;
+    : jobError
+      ? `<span class="badge badge-fail">Error</span>`
+      : cls === "pass"
+        ? `<span class="badge badge-pass">Healthy</span>`
+        : cls === "fail"
+          ? `<span class="badge badge-fail">Issue found</span>`
+          : cls === "warn"
+            ? `<span class="badge badge-warn">Warning</span>`
+            : `<span class="badge">Not checked</span>`;
 
   const checks = Array.isArray(result?.checks) ? result.checks : [];
   const checksHtml = checks.length
@@ -291,6 +429,17 @@ export function renderPageDetail(root, ctx) {
 
   const netLogs = liveJob?.network_requests || result?.network_requests || [];
   const consoleLogs = liveJob?.console_logs || result?.console_logs || [];
+  const stageStatus = running
+    ? (liveJob?.phase ? `${liveJob.phase}${liveJob.elapsed_ms ? ` · ${formatMs(liveJob.elapsed_ms)}` : ""}` : "Live preview…")
+    : result?.duration_ms
+      ? formatMs(result.duration_ms)
+      : "Ready";
+
+  const errorBannerHtml = jobError
+    ? renderInlineErrorCallout("Browser check failed", jobError)
+    : !running && result?.passed === false && result?.error && !checks.some((c) => !c.passed && c.detail)
+      ? renderInlineErrorCallout("Page check failed", String(result.error))
+      : "";
 
   root.innerHTML = `
     <div class="view-header">
@@ -310,15 +459,17 @@ export function renderPageDetail(root, ctx) {
       </div>
     </div>
 
+    ${errorBannerHtml}
     ${checksHtml}
-    ${renderPreviewStage(frameUrl, `${ctx.baseUrl}${resolved}`, result?.duration_ms ? formatMs(result.duration_ms) : "Ready", running)}
+    ${renderPreviewStage(frameUrl, running && liveJob?.url ? String(liveJob.url) : `${ctx.baseUrl}${resolved}`, stageStatus, running)}
 
-    <details class="tech-details">
-      <summary>Technical Details (Source, Network${netLogs.length ? ` · ${netLogs.length}` : ""})</summary>
+    <details class="tech-details" data-details-key="page-tech">
+      <summary id="tech-details-summary">Technical Details (Source, Network${netLogs.length ? ` · ${netLogs.length}` : ""})</summary>
       <div class="tech-details-body">
         <div class="muted-sm" style="margin-bottom:10px">File: <code class="mono-sm">${esc(page.file_path || "—")}</code></div>
-        ${netLogs.length ? `<pre class="code-block">${esc(netLogs.slice(0, 50).map((r) => `${r.status || "…"} ${r.method || "GET"} ${r.url || ""}`).join("\n"))}</pre>` : `<p class="muted-sm">No network requests recorded yet.</p>`}
-        ${consoleLogs.length ? `<pre class="code-block" style="margin-top:10px">${esc(consoleLogs.slice(0, 25).map((l) => `[${l.type || "log"}] ${l.text || ""}`).join("\n"))}</pre>` : ""}
+        <pre id="tech-net-logs" class="code-block ${netLogs.length ? "" : "hidden"}">${esc(netLogs.slice(0, 50).map((r) => `${r.status || "…"} ${r.method || "GET"} ${r.url || ""}`).join("\n"))}</pre>
+        <p id="tech-net-empty" class="muted-sm ${netLogs.length ? "hidden" : ""}">No network requests recorded yet.</p>
+        <pre id="tech-console-logs" class="code-block ${consoleLogs.length ? "" : "hidden"}" style="margin-top:10px">${esc(consoleLogs.slice(0, 25).map((l) => `[${l.type || "log"}] ${l.text || ""}`).join("\n"))}</pre>
       </div>
     </details>
   `;
@@ -343,6 +494,8 @@ export function renderPageDetail(root, ctx) {
  *   accounts: any[],
  *   selectedAccount: string,
  *   selectedMethod: string,
+ *   requestBody?: string,
+ *   onBodyChange?: (route: string, bodyText: string) => void,
  *   onAccountChange: (id: string) => void,
  *   onMethodChange: (m: string) => void,
  *   onVerifyRoute: (apiRoute: any) => void,
@@ -350,6 +503,7 @@ export function renderPageDetail(root, ctx) {
  * }} ctx
  */
 export function renderApiDetail(root, ctx) {
+  delete root.dataset.liveJobKey;
   const { apiRoute, lastVerifyResult, liveResponse, busy } = ctx;
   if (!apiRoute) {
     root.innerHTML = `<div class="empty-state"><h3>No API routes discovered</h3><p>API endpoints from Next.js, Go, Phoenix, Python, or Laravel will appear here automatically.</p></div>`;
@@ -365,22 +519,55 @@ export function renderApiDetail(root, ctx) {
     .join("");
 
   const statusResult = liveResponse || lastVerifyResult || null;
+  const httpStatus = typeof statusResult?.status === "number" ? statusResult.status : null;
+  const failedCheck = Array.isArray(statusResult?.checks)
+    ? statusResult.checks.find((c) => c && c.passed === false)
+    : null;
+  const errMsg =
+    statusResult?.error ||
+    statusResult?.observed?.error_text ||
+    failedCheck?.detail ||
+    null;
+  const isHardFail =
+    Boolean(statusResult) &&
+    (statusResult.passed === false ||
+      statusResult.ok === false ||
+      Boolean(errMsg) ||
+      (httpStatus !== null && httpStatus >= 500));
+  const isClientError =
+    Boolean(statusResult) && !isHardFail && httpStatus !== null && httpStatus >= 400;
+
   let statusBadge = `<span class="badge">Not tested</span>`;
   if (busy) statusBadge = `<span class="badge badge-warn">Requesting…</span>`;
   else if (statusResult) {
-    const ok = statusResult.ok !== false && statusResult.passed !== false && (!statusResult.status || statusResult.status < 500);
-    statusBadge = `<span class="badge ${ok ? "badge-pass" : "badge-fail"}">${statusResult.status ? `HTTP ${esc(statusResult.status)}` : ok ? "Passed" : "Failed"}</span>`;
+    const badgeCls = isHardFail ? "badge-fail" : isClientError ? "badge-warn" : "badge-pass";
+    const badgeText = httpStatus
+      ? `HTTP ${esc(httpStatus)}`
+      : isHardFail
+        ? "Failed"
+        : "Passed";
+    statusBadge = `<span class="badge ${badgeCls}">${badgeText}</span>`;
   }
 
   const durationVal = statusResult?.duration_ms ?? statusResult?.durationMs ?? null;
+  let responseSummaryHtml = `<div class="muted-sm">Request completed cleanly.</div>`;
+  if (isHardFail) {
+    const msg =
+      errMsg ||
+      (httpStatus !== null ? `Server responded with HTTP ${httpStatus}.` : "API check failed.");
+    responseSummaryHtml = `<div class="step-error">${esc(msg)}</div>`;
+  } else if (isClientError) {
+    responseSummaryHtml = `<div class="step-warn">Request returned HTTP ${esc(httpStatus)} (client error).</div>`;
+  }
+
   const resultCard = statusResult
     ? `<div class="card">
          <div class="card-head">
            <h2 class="card-title">Latest Response</h2>
-           <span class="mono-sm muted">${statusResult.status ? `HTTP ${esc(statusResult.status)}` : ""} ${durationVal != null ? `· ${formatMs(durationVal)}` : ""}</span>
+           <span class="mono-sm muted">${httpStatus !== null ? `HTTP ${esc(httpStatus)}` : ""} ${durationVal != null ? `· ${formatMs(durationVal)}` : ""}</span>
          </div>
          <div class="card-body">
-           ${statusResult.error ? `<div class="step-error" style="margin-bottom:8px">${esc(statusResult.error)}</div>` : `<div class="muted-sm">Request completed cleanly.</div>`}
+           ${responseSummaryHtml}
          </div>
        </div>`
     : "";
@@ -396,6 +583,8 @@ export function renderApiDetail(root, ctx) {
     : lastVerifyResult
       ? JSON.stringify(lastVerifyResult, null, 2)
       : "";
+
+  const savedBody = typeof ctx.requestBody === "string" ? ctx.requestBody : "{}";
 
   root.innerHTML = `
     <div class="view-header">
@@ -421,7 +610,7 @@ export function renderApiDetail(root, ctx) {
         ? `<div class="card">
              <div class="card-head"><h2 class="card-title">JSON Request Body</h2></div>
              <div class="card-body">
-               <textarea id="api-body-input" class="textarea-mono" placeholder='{ "key": "value" }'>{}</textarea>
+               <textarea id="api-body-input" class="textarea-mono" placeholder='{ "key": "value" }'>${esc(savedBody)}</textarea>
              </div>
            </div>`
         : ""
@@ -429,7 +618,7 @@ export function renderApiDetail(root, ctx) {
 
     ${resultCard}
 
-    <details class="tech-details" ${rawBodyText ? "" : ""}>
+    <details class="tech-details" data-details-key="api-tech">
       <summary>Technical Details (Response Payload &amp; Route Schema)</summary>
       <div class="tech-details-body">
         <div class="muted-sm" style="margin-bottom:10px">Defined in: <code class="mono-sm">${esc(apiRoute.file_path || "—")}</code></div>
@@ -438,6 +627,12 @@ export function renderApiDetail(root, ctx) {
     </details>
   `;
 
+  const bodyEl = /** @type {HTMLTextAreaElement | null} */ (root.querySelector("#api-body-input"));
+  if (bodyEl) {
+    bodyEl.addEventListener("input", () => {
+      ctx.onBodyChange?.(apiRoute.route, bodyEl.value);
+    });
+  }
   root.querySelector("#api-method-select")?.addEventListener("change", (e) => {
     ctx.onMethodChange(/** @type {HTMLSelectElement} */ (e.target).value);
   });
@@ -445,8 +640,9 @@ export function renderApiDetail(root, ctx) {
     ctx.onAccountChange(/** @type {HTMLSelectElement} */ (e.target).value);
   });
   root.querySelector("#btn-api-send")?.addEventListener("click", () => {
-    const bodyEl = /** @type {HTMLTextAreaElement | null} */ (root.querySelector("#api-body-input"));
-    ctx.onSendRequest(apiRoute, activeMethod, bodyEl ? bodyEl.value : "");
+    const val = bodyEl ? bodyEl.value : savedBody;
+    if (bodyEl) ctx.onBodyChange?.(apiRoute.route, val);
+    ctx.onSendRequest(apiRoute, activeMethod, needsBody ? val : "");
   });
 }
 
@@ -456,9 +652,17 @@ export function renderApiDetail(root, ctx) {
  * @param {{ cases: any[], results: any[], running: boolean, onRunLogic: () => void }} ctx
  */
 export function renderLogicView(root, ctx) {
+  delete root.dataset.liveJobKey;
   const resMap = new Map();
   for (const r of ctx.results || []) {
-    resMap.set(`${r.function_name}:${r.case_name || r.name}`, r);
+    const fnName = r.component || r.function_name || "";
+    const caseName = r.outcome || r.case_name || r.name || "";
+    if (fnName || caseName) {
+      resMap.set(`${fnName}:${caseName}`, r);
+    }
+    if (r.scenario_id) {
+      resMap.set(String(r.scenario_id), r);
+    }
   }
 
   root.innerHTML = `
@@ -484,17 +688,21 @@ export function renderLogicView(root, ctx) {
                <tbody>
                  ${ctx.cases
                    .map((c) => {
-                     const r = resMap.get(`${c.function_name}:${c.name}`);
+                     const caseName = c.case_name || c.name || "";
+                     const r =
+                       resMap.get(`${c.function_name}:${caseName}`) ||
+                       resMap.get(`${c.function_name}::${caseName}`);
                      const badge = !r
                        ? `<span class="badge">Not run</span>`
                        : r.passed
                          ? `<span class="badge badge-pass">Pass</span>`
                          : `<span class="badge badge-fail">Fail</span>`;
-                     const expected = c.throws_substring ? `throws "${c.throws_substring}"` : JSON.stringify(c.expected);
+                     const expected = formatLogicExpected(c);
+                     const errText = r && !r.passed ? extractLogicResultError(r) : "";
                      return `<tr>
                        <td>${badge}</td>
                        <td class="mono-sm">${esc(c.function_name)}</td>
-                       <td>${esc(c.name)}${r && !r.passed && r.error ? `<div class="step-error">${esc(r.error)}</div>` : ""}</td>
+                       <td>${esc(caseName)}${errText ? `<div class="step-error">${esc(errText)}</div>` : ""}</td>
                        <td class="mono-sm">${esc(expected)}</td>
                      </tr>`;
                    })

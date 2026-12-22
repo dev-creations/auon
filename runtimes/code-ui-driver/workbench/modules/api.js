@@ -12,15 +12,20 @@ async function fetchJson(url, opts = {}) {
   if (csrf && !headers.has("X-Yanluo-Token")) {
     headers.set("X-Yanluo-Token", csrf);
   }
-  const res = await fetch(url, { ...opts, headers });
-  const text = await res.text();
-  let data = null;
   try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { raw: text };
+    const res = await fetch(url, { ...opts, headers });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { raw: text };
+    }
+    return { ok: res.ok && !data?.error, status: res.status, data };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, status: 0, data: { error: `Network error: ${message}` } };
   }
-  return { ok: res.ok && !data?.error, status: res.status, data };
 }
 
 export async function fetchState() {
@@ -102,8 +107,7 @@ export async function startBrowserRun(payload) {
 
 /** @param {string} jobId */
 export async function fetchBrowserRunStatus(jobId) {
-  const r = await fetchJson(`/api/browser/run/status?id=${encodeURIComponent(jobId)}`);
-  return r.data || null;
+  return fetchJson(`/api/browser/run/status?id=${encodeURIComponent(jobId)}`);
 }
 
 /** @param {Record<string, any>} payload */
@@ -137,16 +141,16 @@ export async function saveEnvOverrides(overrides) {
   return fetchJson("/api/env", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ overrides }),
+    body: JSON.stringify({ set: overrides }),
   });
 }
 
-/** @param {string} name @param {string} file */
-export async function selectSandboxComponent(name, file) {
+/** @param {string} name @param {string} filePath */
+export async function selectSandboxComponent(name, filePath) {
   return fetchJson("/api/select-component", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ component: name, file }),
+    body: JSON.stringify({ component: name, file_path: filePath }),
   });
 }
 

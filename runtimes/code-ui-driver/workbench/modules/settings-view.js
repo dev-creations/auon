@@ -2,23 +2,117 @@
 import { esc } from "./formatters.js";
 
 /**
+ * Flushes currently mounted Settings tab inputs into the shared draft config object.
+ * Ensures switching tabs or clicking Test Sign-In / Save never loses unsaved edits.
+ * @param {HTMLElement} root
+ * @param {any} draft
+ */
+export function flushSettingsTabToDraft(root, draft) {
+  if (!root || !draft || typeof draft !== "object") return;
+
+  const adapterEl = /** @type {HTMLSelectElement | null} */ (root.querySelector("#cfg-runtime-adapter"));
+  if (adapterEl) {
+    draft.plugins = draft.plugins || {};
+    draft.plugins.runtime = draft.plugins.runtime || { adapter: "auto", modules: {} };
+    draft.plugins.runtime.adapter = adapterEl.value;
+  }
+
+  const baseUrlEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-base-url"));
+  if (baseUrlEl) {
+    const nextUrl = baseUrlEl.value.trim() || "http://localhost:3000";
+    if (Array.isArray(draft.plugins?.engines)) {
+      for (const eng of draft.plugins.engines) {
+        if (eng.kind === "browser" || eng.kind === "http-api") {
+          eng.base_url = nextUrl;
+        }
+      }
+    }
+    if (draft.plugins?.auth) {
+      draft.plugins.auth.base_url = nextUrl;
+    }
+  }
+
+  const browserBoxes = root.querySelectorAll("[data-browser-check]");
+  if (browserBoxes.length > 0 && Array.isArray(draft.plugins?.engines)) {
+    /** @type {string[]} */
+    const chosen = [];
+    browserBoxes.forEach((el) => {
+      const inp = /** @type {HTMLInputElement} */ (el);
+      if (inp.checked) chosen.push(inp.getAttribute("data-browser-check") || "chromium");
+    });
+    const bEng =
+      draft.plugins.engines.find((e) => e.kind === "browser") ||
+      draft.plugins.engines.find((e) => e.id === "browser-e2e");
+    if (bEng) bEng.browsers = chosen.length ? chosen : ["chromium"];
+  }
+
+  const authPluginEl = /** @type {HTMLSelectElement | null} */ (root.querySelector("#cfg-auth-plugin"));
+  const authSignInEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-auth-signin"));
+  if (authPluginEl) {
+    draft.plugins = draft.plugins || {};
+    draft.plugins.auth = draft.plugins.auth || {};
+    draft.plugins.auth.plugin = authPluginEl.value;
+    draft.plugins.auth.enabled = authPluginEl.value !== "none";
+  }
+  if (authSignInEl) {
+    draft.plugins = draft.plugins || {};
+    draft.plugins.auth = draft.plugins.auth || {};
+    draft.plugins.auth.sign_in_path = authSignInEl.value.trim();
+  }
+
+  const storageDirEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-storage-dir"));
+  const logsDirEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-logs-dir"));
+  const logsEnabledEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-logs-enabled"));
+  if (storageDirEl) {
+    draft.storage = draft.storage || { dir: ".yanluo", auto_gitignore: true, logs_enabled: true, logs_dir: null };
+    draft.storage.dir = storageDirEl.value.trim() || ".yanluo";
+  }
+  if (logsDirEl) {
+    draft.storage = draft.storage || { dir: ".yanluo", auto_gitignore: true, logs_enabled: true, logs_dir: null };
+    const val = logsDirEl.value.trim();
+    draft.storage.logs_dir = val ? val : null;
+  }
+  if (logsEnabledEl) {
+    draft.storage = draft.storage || { dir: ".yanluo", auto_gitignore: true, logs_enabled: true, logs_dir: null };
+    draft.storage.logs_enabled = logsEnabledEl.checked;
+  }
+}
+
+/**
+ * Resolves the effective base URL from a draft config object.
+ * @param {any} draft
+ * @returns {string}
+ */
+function resolveDraftBaseUrl(draft) {
+  const engines = Array.isArray(draft?.plugins?.engines) ? draft.plugins.engines : [];
+  const browserEngine = engines.find((e) => e.kind === "browser") || engines.find((e) => e.id === "browser-e2e");
+  const apiEngine = engines.find((e) => e.kind === "http-api");
+  return draft?.plugins?.auth?.base_url || browserEngine?.base_url || apiEngine?.base_url || "http://localhost:3000";
+}
+
+/**
  * Renders the calm, organized Settings view (Runtime, Browsers & Engines, Auth & Accounts, AI Logs, Snapshot).
+ * Uses a shared mutable draft config object (`ctx.draft`) so switching tabs never loses unsaved edits.
  * @param {HTMLElement} root
  * @param {{
  *   state: any,
- *   config: any,
+ *   draft: any,
  *   availableRuntimes: Array<{ id: string, name: string }>,
  *   browsers: any[],
  *   agentLogs: any,
+ *   liveAuth?: any,
+ *   authTestResults?: Record<string, { state: "idle"|"testing"|"pass"|"fail", message?: string }>,
  *   activeTab: string,
  *   saving: boolean,
  *   onTabChange: (tab: string) => void,
  *   onSaveConfig: (nextCfg: any) => void,
  *   onSaveSnapshot: () => void,
+ *   onTestAccountLogin?: (accountId: string, baseUrl: string) => void,
  * }} ctx
  */
 export function renderSettingsView(root, ctx) {
-  const cfg = structuredClone(ctx.config || ctx.state?.config || {});
+  delete root.dataset.liveJobKey;
+  const cfg = ctx.draft || structuredClone(ctx.state?.config || {});
   const runtime = ctx.state?.spec?.runtime || null;
   const engines = Array.isArray(cfg?.plugins?.engines) ? cfg.plugins.engines : [];
   const browserEngine = engines.find((e) => e.kind === "browser") || engines.find((e) => e.id === "browser-e2e");
@@ -117,6 +211,10 @@ export function renderSettingsView(root, ctx) {
       </div>`;
   } else if (activeTab === "auth") {
     const authCfg = cfg?.plugins?.auth || {};
+    const liveAccounts = Array.isArray(ctx.liveAuth?.accounts) ? ctx.liveAuth.accounts : [];
+    const liveAccountMap = new Map(liveAccounts.map((la) => [la.id, la]));
+    const authTests = ctx.authTestResults || {};
+
     panelHtml = `
       <div class="card">
         <div class="card-head"><h2 class="card-title">Authentication Provider</h2></div>
@@ -142,21 +240,72 @@ export function renderSettingsView(root, ctx) {
       </div>
       <div class="card">
         <div class="card-head"><h2 class="card-title">Configured Test Accounts (${accounts.length})</h2></div>
-        <table class="data-table">
-          <thead><tr><th>ID</th><th>Label</th><th>Role</th><th>Credential Source</th></tr></thead>
-          <tbody>
-            ${accounts
-              .map(
-                (a) => `<tr>
-                  <td class="mono-sm">${esc(a.id)}</td>
-                  <td>${esc(a.label || a.id)}</td>
-                  <td>${esc(a.role || "user")}</td>
-                  <td class="mono-sm muted">${esc(a.auth === "none" ? "Anonymous" : a.email_env || a.token_env || a.auth)}</td>
-                </tr>`
-              )
-              .join("")}
-          </tbody>
-        </table>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>ID</th><th>Label</th><th>Role</th><th>Credential Source</th><th>Status</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              ${accounts
+                .map((a) => {
+                  const isAnon = a.auth === "none";
+                  const liveAcc = liveAccountMap.get(a.id) || null;
+                  const testSt = authTests[a.id] || null;
+                  const isTesting = testSt?.state === "testing";
+
+                  let statusHtml = `<span class="badge">Not tested</span>`;
+                  if (isTesting) {
+                    statusHtml = `<span class="badge badge-warn">Testing…</span>`;
+                  } else if (testSt?.state === "pass") {
+                    statusHtml = `
+                      <div class="auth-status-cell">
+                        <span class="badge badge-pass">Signed in</span>
+                        ${testSt.message ? `<span class="auth-status-detail">${esc(testSt.message)}</span>` : ""}
+                      </div>`;
+                  } else if (testSt?.state === "fail") {
+                    statusHtml = `
+                      <div class="auth-status-cell">
+                        <span class="badge badge-fail">Sign-in failed</span>
+                        ${testSt.message ? `<span class="auth-status-detail is-error">${esc(testSt.message)}</span>` : ""}
+                      </div>`;
+                  } else if (isAnon) {
+                    statusHtml = `<span class="badge">Anonymous</span>`;
+                  } else if (liveAcc?.logged_in) {
+                    statusHtml = `
+                      <div class="auth-status-cell">
+                        <span class="badge badge-pass">Signed in</span>
+                        ${liveAcc.session_email ? `<span class="auth-status-detail">${esc(liveAcc.session_email)}</span>` : ""}
+                      </div>`;
+                  } else if (liveAcc && liveAcc.env_ready === false) {
+                    const missing = Array.isArray(liveAcc.missing_envs) ? liveAcc.missing_envs.join(", ") : "";
+                    statusHtml = `
+                      <div class="auth-status-cell">
+                        <span class="badge badge-warn">Missing .env</span>
+                        ${missing ? `<span class="auth-status-detail">${esc(missing)}</span>` : ""}
+                      </div>`;
+                  } else if (liveAcc?.env_ready) {
+                    statusHtml = `<span class="badge">Env ready</span>`;
+                  }
+
+                  const actionHtml = isAnon
+                    ? `<button type="button" class="btn btn-sm btn-quiet" disabled title="Anonymous accounts do not require sign-in">No sign-in</button>`
+                    : `<button type="button" class="btn btn-sm" data-test-auth="${esc(a.id)}" ${isTesting ? "disabled" : ""}>
+                         ${isTesting ? `<span class="spinner" aria-hidden="true"></span> Testing…` : "Test Sign-In"}
+                       </button>`;
+
+                  return `<tr>
+                    <td class="mono-sm">${esc(a.id)}</td>
+                    <td>${esc(a.label || a.id)}</td>
+                    <td>${esc(a.role || "user")}</td>
+                    <td class="mono-sm muted">${esc(isAnon ? "Anonymous" : a.email_env || a.token_env || a.auth)}</td>
+                    <td>${statusHtml}</td>
+                    <td>${actionHtml}</td>
+                  </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
       </div>`;
   } else if (activeTab === "logs") {
     panelHtml = `
@@ -183,7 +332,7 @@ export function renderSettingsView(root, ctx) {
       </div>
       ${
         ctx.agentLogs?.failures_md
-          ? `<details class="tech-details">
+          ? `<details class="tech-details" data-details-key="logs-failures">
                <summary>Preview latest failures.md</summary>
                <div class="tech-details-body"><pre class="code-block">${esc(ctx.agentLogs.failures_md)}</pre></div>
              </details>`
@@ -222,68 +371,33 @@ export function renderSettingsView(root, ctx) {
     ${panelHtml}
   `;
 
+  const syncDraft = () => flushSettingsTabToDraft(root, cfg);
+  root.querySelectorAll("input, select, textarea").forEach((el) => {
+    el.addEventListener("input", syncDraft);
+    el.addEventListener("change", syncDraft);
+  });
+
   root.querySelectorAll("[data-settings-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      flushSettingsTabToDraft(root, cfg);
       ctx.onTabChange(btn.getAttribute("data-settings-tab") || "runtime");
+    });
+  });
+
+  root.querySelectorAll("[data-test-auth]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      flushSettingsTabToDraft(root, cfg);
+      const accountId = btn.getAttribute("data-test-auth") || "";
+      if (accountId && ctx.onTestAccountLogin) {
+        ctx.onTestAccountLogin(accountId, resolveDraftBaseUrl(cfg));
+      }
     });
   });
 
   root.querySelector("#btn-save-snapshot")?.addEventListener("click", ctx.onSaveSnapshot);
 
   root.querySelector("#btn-save-settings")?.addEventListener("click", () => {
-    const adapterEl = /** @type {HTMLSelectElement | null} */ (root.querySelector("#cfg-runtime-adapter"));
-    if (adapterEl && cfg.plugins?.runtime) {
-      cfg.plugins.runtime.adapter = adapterEl.value;
-    }
-
-    const baseUrlEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-base-url"));
-    if (baseUrlEl && Array.isArray(cfg.plugins?.engines)) {
-      const nextUrl = baseUrlEl.value.trim() || "http://localhost:3000";
-      for (const eng of cfg.plugins.engines) {
-        if (eng.kind === "browser" || eng.kind === "http-api") {
-          eng.base_url = nextUrl;
-        }
-      }
-      if (cfg.plugins.auth) cfg.plugins.auth.base_url = nextUrl;
-    }
-
-    const browserBoxes = root.querySelectorAll("[data-browser-check]");
-    if (browserBoxes.length > 0 && Array.isArray(cfg.plugins?.engines)) {
-      /** @type {string[]} */
-      const chosen = [];
-      browserBoxes.forEach((el) => {
-        const inp = /** @type {HTMLInputElement} */ (el);
-        if (inp.checked) chosen.push(inp.getAttribute("data-browser-check") || "chromium");
-      });
-      const bEng = cfg.plugins.engines.find((e) => e.kind === "browser");
-      if (bEng) bEng.browsers = chosen.length ? chosen : ["chromium"];
-    }
-
-    const authPluginEl = /** @type {HTMLSelectElement | null} */ (root.querySelector("#cfg-auth-plugin"));
-    const authSignInEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-auth-signin"));
-    if (authPluginEl && cfg.plugins?.auth) {
-      cfg.plugins.auth.plugin = authPluginEl.value;
-      cfg.plugins.auth.enabled = authPluginEl.value !== "none";
-    }
-    if (authSignInEl && cfg.plugins?.auth) {
-      cfg.plugins.auth.sign_in_path = authSignInEl.value.trim();
-    }
-
-    const storageDirEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-storage-dir"));
-    const logsDirEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-logs-dir"));
-    const logsEnabledEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-logs-enabled"));
-    if (storageDirEl) {
-      cfg.storage = cfg.storage || { dir: ".yanluo", auto_gitignore: true, logs_enabled: true, logs_dir: null };
-      cfg.storage.dir = storageDirEl.value.trim() || ".yanluo";
-    }
-    if (logsDirEl && cfg.storage) {
-      const val = logsDirEl.value.trim();
-      cfg.storage.logs_dir = val ? val : null;
-    }
-    if (logsEnabledEl && cfg.storage) {
-      cfg.storage.logs_enabled = logsEnabledEl.checked;
-    }
-
-    ctx.onSaveConfig(cfg);
+    flushSettingsTabToDraft(root, cfg);
+    ctx.onSaveConfig(structuredClone(cfg));
   });
 }

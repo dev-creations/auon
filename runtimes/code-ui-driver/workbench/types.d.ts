@@ -163,14 +163,90 @@ export interface OracleCheck {
 
 export interface BranchExecutionResult {
   scenario_id: string;
+  flow_id?: string;
   component: string;
   outcome: string;
   passed: boolean;
   blame?: string | null;
   duration_ms: number;
-  observed?: { route?: string };
+  observed?: {
+    route?: string;
+    error_text?: string | null;
+    body_text?: string | null;
+    uncaught_error?: string | null;
+  };
   checks: OracleCheck[];
   trace?: Array<{ data?: Record<string, any> }>;
+}
+
+export interface LogicCaseSpec {
+  function_name: string;
+  module_path: string;
+  case_name: string;
+  args_json: string;
+  expected_json?: string | null;
+  expected_throws?: string | null;
+  location?: { file: string; line: number; col?: number };
+}
+
+export interface PhaseProgress {
+  done: number;
+  total: number;
+  passed: number;
+  failed: number;
+  status: string;
+}
+
+export interface VerifyJobState {
+  running: boolean;
+  finished?: boolean;
+  job_id?: number;
+  started_at_ms?: number;
+  elapsed_ms?: number;
+  phase?: string;
+  done_checks?: number;
+  total_checks?: number;
+  passed_checks?: number;
+  failed_checks?: number;
+  phases?: Record<string, PhaseProgress>;
+  error?: string | null;
+}
+
+export interface BrowserLiveJob {
+  job_id: string;
+  running: boolean;
+  finished: boolean;
+  phase: string;
+  url: string;
+  browser: string;
+  started_at_ms: number;
+  elapsed_ms: number;
+  live_frame_url?: string | null;
+  frame_seq: number;
+  pending_count: number;
+  total_requests: number;
+  network_requests: Array<Record<string, any>>;
+  console_logs: Array<Record<string, any>>;
+  result?: Record<string, any> | null;
+  error?: string | null;
+}
+
+export interface WatchEvent {
+  at_ms: number;
+  file: string;
+  rule: string;
+  engine_filter: string;
+  reason: string;
+}
+
+export interface WatchState {
+  enabled: boolean;
+  runtime_id?: string;
+  runtime_name?: string;
+  watched_files?: number;
+  last_change_at_ms?: number | null;
+  trigger_count?: number;
+  events?: WatchEvent[];
 }
 
 export interface DriverVerificationReport {
@@ -209,7 +285,7 @@ export interface FullCheckResult {
     runtime?: RuntimeInfo | null;
     stories: UserStorySpec[];
     api_routes: ApiRouteSpec[];
-    logic_cases: Array<{ function_name: string; case_name: string; module_path: string }>;
+    logic_cases: LogicCaseSpec[];
     ui_components: Array<{ name: string; actions?: unknown[] }>;
     pages: Array<{ route: string; file_path: string }>;
   };

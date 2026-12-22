@@ -7,6 +7,7 @@ import {
   extractBrowserResults,
   extractApiResults,
   extractUiResults,
+  extractLogicResultError,
 } from "./formatters.js";
 
 /**
@@ -104,11 +105,13 @@ export function computeHealthSummary(state) {
   for (const r of logicResults) {
     if (r.passed === false) {
       logicFail++;
+      const fnName = r.component || r.function_name || "fn";
+      const caseName = r.outcome || r.case_name || r.name || "";
       attention.push({
         kind: "logic",
-        id: r.case_name || r.name || "",
-        title: `${r.function_name || "fn"} · ${r.case_name || r.name || ""}`,
-        reason: r.error || "Unexpected return value",
+        id: caseName || r.scenario_id || "",
+        title: caseName ? `${fnName} · ${caseName}` : fnName,
+        reason: extractLogicResultError(r) || "Unexpected return value",
         severity: "fail",
       });
     } else {
@@ -145,6 +148,26 @@ export function computeHealthSummary(state) {
 }
 
 /**
+ * Formats a human-readable phase string from `VerifyJobState`.
+ * @param {any} job
+ * @returns {string}
+ */
+function formatVerifyPhase(job) {
+  const phase = String(job?.phase || "").trim();
+  if (phase === "analyze") return "Analyzing project";
+  if (job?.phases && typeof job.phases === "object") {
+    const active = Object.entries(job.phases)
+      .filter(([, p]) => p && Number(p.total || 0) > 0 && p.status === "running")
+      .map(([name]) => name);
+    if (active.length) return `Running ${active.join(", ")}`;
+  }
+  if (phase && phase !== "running" && phase !== "done" && phase !== "error") {
+    return phase;
+  }
+  return "Running checks";
+}
+
+/**
  * Renders the clean Overview landing view.
  * @param {HTMLElement} root
  * @param {{
@@ -162,6 +185,7 @@ export function renderOverview(root, ctx) {
   const { state, verifyJob, historyRuns, coverage, agentLogs } = ctx;
   const h = computeHealthSummary(state);
   const running = Boolean(verifyJob?.running);
+  const verifyError = !running && verifyJob?.error ? String(verifyJob.error) : null;
   const latestRun = historyRuns?.[0] || null;
 
   let verdictDot = "dot-idle";
@@ -169,11 +193,22 @@ export function renderOverview(root, ctx) {
   let verdictSub = `${h.totalDiscovered} checks discovered. Click Run Checks to verify your app.`;
 
   const waiting = Math.max(0, h.totalDiscovered - h.totalChecked);
+  const doneChecks = Number(verifyJob?.done_checks || 0);
+  const totalChecks = Number(verifyJob?.total_checks || 0);
 
   if (running) {
     verdictDot = "dot-warn";
     verdictTitle = "Verification in progress…";
-    verdictSub = `${verifyJob.current_phase || "Running checks"} · ${formatMs(verifyJob.elapsed_ms)}`;
+    const phaseLabel = formatVerifyPhase(verifyJob);
+    const countLabel = totalChecks > 0 ? `${doneChecks}/${totalChecks} checks` : "";
+    verdictSub = [phaseLabel, countLabel, formatMs(verifyJob.elapsed_ms)].filter(Boolean).join(" · ");
+  } else if (verifyError) {
+    verdictDot = "dot-fail";
+    verdictTitle = "Verification failed";
+    verdictSub =
+      h.totalChecked > 0
+        ? `Last run aborted with an error · showing previous ${h.totalPassed}/${Math.max(h.totalDiscovered, h.totalChecked)} check results`
+        : "The verification run failed before completing.";
   } else if (h.totalChecked > 0) {
     if (h.totalFailed > 0) {
       verdictDot = "dot-fail";
@@ -205,7 +240,18 @@ export function renderOverview(root, ctx) {
   const pctFail = h.totalChecked ? (h.totalFailed / denom) * 100 : 0;
   const pctIdle = h.totalChecked ? (waiting / denom) * 100 : 100;
 
-  const progressWidth = running ? Math.min(96, Math.max(8, Number(verifyJob?.percent || 12))) : 0;
+  const computedPct = totalChecks > 0 ? Math.round((doneChecks / totalChecks) * 100) : 12;
+  const progressWidth = running ? Math.min(96, Math.max(8, computedPct)) : 0;
+
+  const verifyErrorBannerHtml = verifyError
+    ? `<div class="inline-alert inline-alert-fail" role="alert">
+         <span class="status-dot dot-fail toast-dot" aria-hidden="true"></span>
+         <div class="inline-alert-copy">
+           <div class="inline-alert-title">Verification error</div>
+           <div>${esc(verifyError)}</div>
+         </div>
+       </div>`
+    : "";
 
   // Dynamic surface cards (only show what exists in this project!)
   /** @type {Array<{ view: string, label: string, count: number, checked: number, pass: number, fail: number, warn: number }>} */
@@ -329,7 +375,7 @@ export function renderOverview(root, ctx) {
   const gaps = Array.isArray(coverage?.gaps) ? coverage.gaps : [];
   const coverageHtml = gaps.length
     ? `
-      <details class="tech-details">
+      <details class="tech-details" data-details-key="coverage-gaps">
         <summary>Coverage &amp; Suggested Tests (${gaps.length} gap${gaps.length === 1 ? "" : "s"})</summary>
         <div class="tech-details-body" style="padding:0">
           <div class="check-list">
@@ -352,6 +398,7 @@ export function renderOverview(root, ctx) {
     : "";
 
   root.innerHTML = `
+    ${verifyErrorBannerHtml}
     <section class="pulse-card" aria-label="Application health">
       ${running ? `<div class="pulse-progress-line" style="width:${progressWidth}%"></div>` : ""}
       <div class="pulse-top">
