@@ -260,7 +260,7 @@ pub struct EnginePluginConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AuthPluginConfig {
-    /// `"cookie-login"` | `"bearer-token"` | `"custom-cookie"` | `"none"` (legacy alias `"better-auth"` -> `"cookie-login"`)
+    /// `"cookie-login"` | `"bearer-token"` | `"custom-cookie"` | `"none"`
     #[serde(default = "default_auth_plugin")]
     pub plugin: String,
     #[serde(default = "default_true")]

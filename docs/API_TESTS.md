@@ -167,7 +167,7 @@ To test protected endpoints without hardcoding secrets, configure `plugins.auth`
 ```
 
 Supported auth plugins:
-- `"cookie-login"` — Generic email/password `POST` login (`sign_in_path`, e.g. `/api/v1/auth/login` or `/api/auth/sign-in/email`) that captures `Set-Cookie` headers and optionally checks `session_path` (works with Go, Express, Laravel, Django, Better Auth, etc.; `"better-auth"` remains supported as an alias).
+- `"cookie-login"` — Generic email/password `POST` login (`sign_in_path`, e.g. `/api/v1/auth/login` or `/api/auth/sign-in/email`) that captures `Set-Cookie` headers and optionally checks `session_path` (works with Go, Express, Laravel, Django, Better Auth, etc.).
 - `"bearer-token"` — `Authorization: Bearer <token>` header from `token_env` or sign-in JSON token response.
 - `"custom-cookie"` — Generic form/JSON login endpoint issuing `Set-Cookie` sessions (works with Laravel Sanctum/Session, Phoenix, Django, Express, Go, Axum).
 

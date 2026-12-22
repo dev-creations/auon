@@ -10,14 +10,8 @@ const REGISTRY = new Map([
   [customCookiePlugin.id, customCookiePlugin],
 ]);
 
-const ALIASES = new Map([
-  ["better-auth", cookieLoginPlugin.id],
-]);
-
 export function getAuthPlugin(pluginId) {
-  const raw = String(pluginId || "cookie-login").trim();
-  const canonical = ALIASES.get(raw) || raw;
-  return REGISTRY.get(canonical) || null;
+  return REGISTRY.get(String(pluginId || "cookie-login").trim()) || null;
 }
 
 export function listAuthPlugins() {
