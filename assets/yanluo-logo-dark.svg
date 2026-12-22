@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Yanluo — Karma-Spiegel (Dark)">
+  <path fill="#F2F3F0" fill-rule="evenodd" d="M41 9H87L119 41V87L87 119H41L9 87V41ZM46 20L20 46V82L46 108H82L108 82V46L82 20Z"/>
+  <path fill="#F2F3F0" d="M25 64L48 41H60L40 64L60 87H48Z"/>
+  <path fill="#F2F3F0" d="M103 64L80 41H68L88 64L68 87H80Z"/>
+  <rect x="60" y="24" width="8" height="12" fill="#F2F3F0"/>
+  <rect x="60" y="92" width="8" height="12" fill="#F2F3F0"/>
+  <path fill="#DC2626" fill-rule="evenodd" d="M64 44L82 64L64 84L46 64ZM61 54V74H67V54Z"/>
+</svg>

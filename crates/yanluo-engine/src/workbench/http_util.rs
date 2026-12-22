@@ -426,6 +426,7 @@ pub(super) fn guess_content_type(path: &Path) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
+        Some("webmanifest") => "application/manifest+json; charset=utf-8",
         Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
     }

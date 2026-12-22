@@ -1,17 +1,23 @@
 import fs from "node:fs";
 import path from "node:path";
-import { betterAuthPlugin } from "./better-auth.mjs";
+import { cookieLoginPlugin } from "./cookie-login.mjs";
 import { bearerTokenPlugin } from "./bearer-token.mjs";
 import { customCookiePlugin } from "./custom-cookie.mjs";
 
 const REGISTRY = new Map([
-  [betterAuthPlugin.id, betterAuthPlugin],
+  [cookieLoginPlugin.id, cookieLoginPlugin],
   [bearerTokenPlugin.id, bearerTokenPlugin],
   [customCookiePlugin.id, customCookiePlugin],
 ]);
 
+const ALIASES = new Map([
+  ["better-auth", cookieLoginPlugin.id],
+]);
+
 export function getAuthPlugin(pluginId) {
-  return REGISTRY.get(String(pluginId || "better-auth")) || null;
+  const raw = String(pluginId || "cookie-login").trim();
+  const canonical = ALIASES.get(raw) || raw;
+  return REGISTRY.get(canonical) || null;
 }
 
 export function listAuthPlugins() {

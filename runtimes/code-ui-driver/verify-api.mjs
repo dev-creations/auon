@@ -90,7 +90,7 @@ function getEffectiveConfig(manifest) {
     base_url: "http://localhost:3000",
   };
   const authConfig = cfg.plugins?.auth || {
-    plugin: "better-auth",
+    plugin: "cookie-login",
     enabled: true,
     base_url: httpEngine.base_url || "http://localhost:3000",
     sign_in_path: "/api/auth/sign-in/email",
@@ -706,12 +706,12 @@ async function main() {
     return;
   }
 
-  // Real login via configured Auth Plugin (better-auth, bearer-token, custom-cookie)
+  // Real login via configured Auth Plugin (cookie-login, bearer-token, custom-cookie)
   if (args.liveLoginJson) {
     const spec = JSON.parse(args.liveLoginJson);
     const accountId = String(spec.account_id || spec.role || "user");
     const accCfg = accounts.find((a) => a.id === accountId) || accounts.find((a) => a.role === accountId) || null;
-    const pluginId = String(spec.plugin || authConfig.plugin || "better-auth");
+    const pluginId = String(spec.plugin || authConfig.plugin || "cookie-login");
     const plugin = getAuthPlugin(pluginId);
     if (!plugin) {
       console.log(JSON.stringify({ ok: false, error: `Auth plugin "${pluginId}" not found.` }));

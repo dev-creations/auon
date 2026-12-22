@@ -298,6 +298,39 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 "application/javascript; charset=utf-8",
             );
         }
+        (Method::Get, "/manifest.json") => {
+            serve_file(
+                request,
+                &shared.wb_dir.join("manifest.json"),
+                "application/manifest+json; charset=utf-8",
+            );
+        }
+        (Method::Get, "/favicon.svg") => {
+            serve_file(request, &shared.wb_dir.join("favicon.svg"), "image/svg+xml");
+        }
+        (Method::Get, "/favicon.ico") => {
+            serve_file(request, &shared.wb_dir.join("favicon.ico"), "image/x-icon");
+        }
+        (Method::Get, "/apple-touch-icon.png") => {
+            serve_file(
+                request,
+                &shared.wb_dir.join("apple-touch-icon.png"),
+                "image/png",
+            );
+        }
+        (Method::Get, "/icon-192.png") => {
+            serve_file(request, &shared.wb_dir.join("icon-192.png"), "image/png");
+        }
+        (Method::Get, "/icon-512.png") => {
+            serve_file(request, &shared.wb_dir.join("icon-512.png"), "image/png");
+        }
+        (Method::Get, "/icon-maskable-512.png") => {
+            serve_file(
+                request,
+                &shared.wb_dir.join("icon-maskable-512.png"),
+                "image/png",
+            );
+        }
         (Method::Get, p) if p.starts_with("/modules/") && p.ends_with(".js") => {
             let rel = p.trim_start_matches("/modules/");
             if rel.is_empty() || rel.contains("..") || rel.contains('\\') || rel.contains('/') {

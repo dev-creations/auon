@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Yanluo Favicon">
+  <rect width="128" height="128" rx="26" fill="#F8F8F6"/>
+  <g transform="translate(8 8) scale(0.875)">
+    <path fill="#12151C" fill-rule="evenodd" d="M41 9H87L119 41V87L87 119H41L9 87V41ZM46 20L20 46V82L46 108H82L108 82V46L82 20Z"/>
+    <path fill="#12151C" d="M25 64L48 41H60L40 64L60 87H48Z"/>
+    <path fill="#12151C" d="M103 64L80 41H68L88 64L68 87H80Z"/>
+    <rect x="60" y="24" width="8" height="12" fill="#12151C"/>
+    <rect x="60" y="92" width="8" height="12" fill="#12151C"/>
+    <path fill="#C81E1E" fill-rule="evenodd" d="M64 44L82 64L64 84L46 64ZM61 54V74H67V54Z"/>
+  </g>
+</svg>

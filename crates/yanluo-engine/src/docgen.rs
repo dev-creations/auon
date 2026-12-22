@@ -941,6 +941,7 @@ pub fn generate_living_html(state: &FullCheckResult) -> String {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128' fill='none'%3E%3Crect width='128' height='128' rx='26' fill='%23F8F8F6'/%3E%3Cg transform='translate(8 8) scale(0.875)'%3E%3Cpath fill='%2312151C' fill-rule='evenodd' d='M41 9H87L119 41V87L87 119H41L9 87V41ZM46 20L20 46V82L46 108H82L108 82V46L82 20Z'/%3E%3Cpath fill='%2312151C' d='M25 64L48 41H60L40 64L60 87H48Z'/%3E%3Cpath fill='%2312151C' d='M103 64L80 41H68L88 64L68 87H80Z'/%3E%3Crect x='60' y='24' width='8' height='12' fill='%2312151C'/%3E%3Crect x='60' y='92' width='8' height='12' fill='%2312151C'/%3E%3Cpath fill='%23C81E1E' fill-rule='evenodd' d='M64 44L82 64L64 84L46 64ZM61 54V74H67V54Z'/%3E%3C/g%3E%3C/svg%3E" />
 <title>{title} — Living Product Documentation</title>
 <style>
   :root {{

@@ -125,10 +125,12 @@ export function renderSettingsView(root, ctx) {
             <div class="field">
               <label for="cfg-auth-plugin">Auth Plugin</label>
               <select id="cfg-auth-plugin" class="select-compact">
-                ${["none", "better-auth", "bearer-token", "custom-cookie"]
+                ${["none", "cookie-login", "bearer-token", "custom-cookie"]
                   .map(
-                    (p) =>
-                      `<option value="${esc(p)}" ${(authCfg.plugin || "none") === p ? "selected" : ""}>${esc(p)}</option>`
+                    (p) => {
+                      const cur = authCfg.plugin === "better-auth" ? "cookie-login" : (authCfg.plugin || "none");
+                      return `<option value="${esc(p)}" ${cur === p ? "selected" : ""}>${esc(p)}</option>`;
+                    }
                   )
                   .join("")}
               </select>

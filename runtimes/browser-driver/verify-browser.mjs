@@ -1510,7 +1510,7 @@ function selectSuiteTargets(manifest, browserCfg, filterOpts = null) {
 async function resolveSuiteAuthHeaders(projectRoot, manifest, baseUrl, preSuppliedSessions) {
   const cfg = manifest.config || {};
   const authConfig = cfg.plugins?.auth || {
-    plugin: "better-auth",
+    plugin: "cookie-login",
     base_url: baseUrl,
     sign_in_path: "/api/auth/sign-in/email",
     session_path: "/api/auth/get-session",

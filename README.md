@@ -258,7 +258,7 @@ Create an `yanluo.config.json` in your project root (or configure it directly fr
       }
     ],
     "auth": {
-      "plugin": "better-auth",
+      "plugin": "cookie-login",
       "enabled": true,
       "base_url": "http://localhost:3000",
       "sign_in_path": "/api/auth/sign-in/email",

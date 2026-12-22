@@ -92,7 +92,7 @@ pub(super) fn live_auth_status_json(shared: &WorkbenchShared) -> serde_json::Val
         "accounts": enriched_accounts,
         "sessions": sessions_json,
         "auth_plugins": env_status.get("auth_plugins").cloned().unwrap_or_else(|| serde_json::json!([])),
-        "active_auth_plugin": env_status.get("active_auth_plugin").cloned().unwrap_or_else(|| serde_json::json!("better-auth")),
+        "active_auth_plugin": env_status.get("active_auth_plugin").cloned().unwrap_or_else(|| serde_json::json!("cookie-login")),
     })
 }
 
@@ -125,7 +125,7 @@ pub(super) fn perform_live_login(
         let plugin = res
             .get("plugin")
             .and_then(|v| v.as_str())
-            .unwrap_or("better-auth")
+            .unwrap_or("cookie-login")
             .to_string();
         let cookie = res
             .get("cookie")

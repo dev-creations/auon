@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Project-wide modular Yanluo configuration (`yanluo.config.json`):
 /// cleanly separates storage/AI logs, runtime adapters, engine plugins (Yanluo Core, HTTP/API, Multi-Browser),
-/// auth plugins (e.g. Better Auth), and test accounts including their `.env` mappings from engine code.
+/// auth plugins (e.g. `cookie-login`, `bearer-token`, `custom-cookie`), and test accounts including their `.env` mappings from engine code.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct YanluoProjectConfig {
     #[serde(default = "default_schema_version")]
@@ -260,7 +260,7 @@ pub struct EnginePluginConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AuthPluginConfig {
-    /// `"better-auth"` | `"bearer-token"` | `"custom-cookie"` | `"none"`
+    /// `"cookie-login"` | `"bearer-token"` | `"custom-cookie"` | `"none"` (legacy alias `"better-auth"` -> `"cookie-login"`)
     #[serde(default = "default_auth_plugin")]
     pub plugin: String,
     #[serde(default = "default_true")]
@@ -407,7 +407,7 @@ fn default_true() -> bool {
 }
 
 fn default_auth_plugin() -> String {
-    "better-auth".to_string()
+    "cookie-login".to_string()
 }
 
 fn default_base_url() -> String {

@@ -14,10 +14,10 @@ function extractCookieHeader(headers) {
   return pairs.join("; ");
 }
 
-export const betterAuthPlugin = {
-  id: "better-auth",
-  name: "Better Auth",
-  description: "Email/password login via Better Auth (`/api/auth/sign-in/email`) with real session cookies & `/api/auth/get-session`",
+export const cookieLoginPlugin = {
+  id: "cookie-login",
+  name: "Session Cookie Login",
+  description: "Generic email/password POST login (`sign_in_path`) that captures Set-Cookie headers and verifies `session_path` (works with Go, Express, Laravel, Django, Better Auth, etc.)",
   credentialMode: "email_password",
 
   async login({ baseUrl, authConfig, credentials }) {
@@ -29,7 +29,7 @@ export const betterAuthPlugin = {
     const email = String(credentials?.email || "").trim();
     const password = String(credentials?.password || "");
     if (!email || !password) {
-      return { ok: false, error: "Email and password are required for Better Auth." };
+      return { ok: false, error: "Email and password are required for session cookie login." };
     }
 
     try {
@@ -48,12 +48,12 @@ export const betterAuthPlugin = {
         return {
           ok: false,
           status: res.status,
-          error: json?.message || json?.error || `Better Auth login failed (HTTP ${res.status}): ${text.slice(0, 140)}`,
+          error: json?.message || json?.error || `Session login failed (HTTP ${res.status}): ${text.slice(0, 140)}`,
         };
       }
       const cookie = extractCookieHeader(res.headers);
       if (!cookie) {
-        return { ok: false, error: "Better Auth login response did not contain a Set-Cookie header." };
+        return { ok: false, error: "Login response did not contain a Set-Cookie header." };
       }
 
       let user = {
@@ -78,7 +78,7 @@ export const betterAuthPlugin = {
 
       return {
         ok: true,
-        plugin: "better-auth",
+        plugin: "cookie-login",
         cookie,
         headers: { cookie },
         user,

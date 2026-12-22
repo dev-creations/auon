@@ -139,7 +139,7 @@ Supported `@ui.action` branch effects:
       { "id": "browser-e2e", "name": "Browser Engine (Playwright)", "kind": "browser", "enabled": true, "mode": "headless", "browsers": ["chromium"], "base_url": "http://localhost:3000", "scope": "all_pages", "include_stories": true, "concurrency": 4, "exclude_routes": ["/auth/google", "/r/:token/pdf"] }
     ],
     "auth": {
-      "plugin": "better-auth",
+      "plugin": "cookie-login",
       "enabled": true,
       "base_url": "http://localhost:3000",
       "sign_in_path": "/api/auth/sign-in/email",
