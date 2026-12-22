@@ -182,22 +182,33 @@ impl RuntimePlugin for LaravelRuntimePlugin {
             let api_file = root.join("routes").join("api.php");
             if let Ok(src) = std::fs::read_to_string(&api_file) {
                 let rel = "routes/api.php".to_string();
-                let mut group_auth = false;
+                let mut brace_depth = 0i32;
+                let mut auth_group_depths: Vec<(bool, i32)> = Vec::new();
+                let mut pending_auth_middleware = false;
                 for (line_idx, line) in src.lines().enumerate() {
                     let trimmed = line.trim();
-                    if detect_auth
-                        && trimmed.contains("middleware(")
-                        && trimmed.contains("auth")
-                        && trimmed.contains("group(")
-                    {
-                        group_auth = true;
+                    let line_has_auth_mw =
+                        detect_auth && trimmed.contains("middleware(") && trimmed.contains("auth");
+                    let parsed_route = parse_laravel_route_line(trimmed);
+
+                    if trimmed.contains("group(") {
+                        let is_auth_group = detect_auth && (line_has_auth_mw || pending_auth_middleware);
+                        pending_auth_middleware = false;
+                        if trimmed.contains('{') {
+                            auth_group_depths.push((is_auth_group, brace_depth));
+                        }
+                    } else if line_has_auth_mw && parsed_route.is_none() && !trimmed.ends_with(';') {
+                        pending_auth_middleware = true;
+                    } else if trimmed.ends_with(';') {
+                        pending_auth_middleware = false;
                     }
-                    if let Some((methods, raw_path, line_auth, is_resource, target)) =
-                        parse_laravel_route_line(trimmed)
-                    {
-                        let full_route = normalize_laravel_route("/api", &raw_path);
-                        let requires_auth = detect_auth && (group_auth || line_auth);
-                        if let Some((ref ctrl, ref method_opt)) = target {
+
+                    let group_auth = auth_group_depths.iter().any(|(is_auth, _)| *is_auth);
+
+                    if let Some(parsed) = parsed_route {
+                        let full_route = normalize_laravel_route("/api", &parsed.path);
+                        let requires_auth = detect_auth && (group_auth || parsed.line_auth);
+                        if let Some((ref ctrl, ref method_opt)) = parsed.target {
                             if let Some(m) = method_opt {
                                 route_hints.add_qualified(ctrl, m, &full_route);
                             } else {
@@ -211,11 +222,11 @@ impl RuntimePlugin for LaravelRuntimePlugin {
                             &rel,
                             line_idx + 1,
                             &full_route,
-                            &methods,
+                            &parsed.methods,
                             requires_auth,
                             src.contains("throttle"),
                         );
-                        if is_resource {
+                        if parsed.is_resource {
                             let item_route = format!("{full_route}/{{id}}");
                             insert_laravel_api_route(
                                 &mut api_by_route,
@@ -233,6 +244,20 @@ impl RuntimePlugin for LaravelRuntimePlugin {
                             );
                         }
                     }
+
+                    // Update brace depth and close any route groups ending on this line (e.g. `});`)
+                    let (opens, closes) = count_unquoted_braces(trimmed);
+                    brace_depth += opens;
+                    if closes > 0 {
+                        brace_depth = (brace_depth - closes).max(0);
+                        while let Some((_, entry_depth)) = auth_group_depths.last() {
+                            if brace_depth <= *entry_depth {
+                                auth_group_depths.pop();
+                            } else {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -243,11 +268,9 @@ impl RuntimePlugin for LaravelRuntimePlugin {
                 let rel = "routes/web.php".to_string();
                 for line in src.lines() {
                     let trimmed = line.trim();
-                    if let Some((methods, raw_path, _, _, target)) =
-                        parse_laravel_route_line(trimmed)
-                    {
-                        let route = normalize_laravel_route("", &raw_path);
-                        if let Some((ref ctrl, ref method_opt)) = target {
+                    if let Some(parsed) = parse_laravel_route_line(trimmed) {
+                        let route = normalize_laravel_route("", &parsed.path);
+                        if let Some((ref ctrl, ref method_opt)) = parsed.target {
                             if let Some(m) = method_opt {
                                 route_hints.add_qualified(ctrl, m, &route);
                             } else {
@@ -256,23 +279,23 @@ impl RuntimePlugin for LaravelRuntimePlugin {
                                 route_hints.add_qualified(ctrl, "__invoke", &route);
                             }
                         }
-                        if methods.iter().any(|m| m == "GET") {
-                            if !spec.pages.iter().any(|p| p.route == route) {
-                                let dyn_params = extract_laravel_params(&route)
-                                    .into_iter()
-                                    .map(|p| p.name)
-                                    .collect();
-                                spec.pages.push(PageRoute {
-                                    route,
-                                    file_path: rel.clone(),
-                                    component_name: target.map(|(c, _)| c),
-                                    imported_components: Vec::new(),
-                                    dynamic_imports: Vec::new(),
-                                    dynamic_params: dyn_params,
-                                    is_async_rsc: false,
-                                    is_client: false,
-                                });
-                            }
+                        if parsed.methods.iter().any(|m| m == "GET")
+                            && !spec.pages.iter().any(|p| p.route == route)
+                        {
+                            let dyn_params = extract_laravel_params(&route)
+                                .into_iter()
+                                .map(|p| p.name)
+                                .collect();
+                            spec.pages.push(PageRoute {
+                                route,
+                                file_path: rel.clone(),
+                                component_name: parsed.target.map(|(c, _)| c),
+                                imported_components: Vec::new(),
+                                dynamic_imports: Vec::new(),
+                                dynamic_params: dyn_params,
+                                is_async_rsc: false,
+                                is_client: false,
+                            });
                         }
                     }
                 }
@@ -469,9 +492,49 @@ fn insert_laravel_api_route(
     }
 }
 
-fn parse_laravel_route_line(
-    trimmed: &str,
-) -> Option<(Vec<String>, String, bool, bool, Option<(String, Option<String>)>)> {
+struct ParsedLaravelRoute {
+    methods: Vec<String>,
+    path: String,
+    line_auth: bool,
+    is_resource: bool,
+    target: Option<(String, Option<String>)>,
+}
+
+fn count_unquoted_braces(line: &str) -> (i32, i32) {
+    let bytes = line.as_bytes();
+    let mut opens = 0i32;
+    let mut closes = 0i32;
+    let mut in_quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            break;
+        }
+        if b == b'\'' || b == b'"' {
+            in_quote = Some(b);
+        } else if b == b'{' {
+            opens += 1;
+        } else if b == b'}' {
+            closes += 1;
+        }
+        i += 1;
+    }
+    (opens, closes)
+}
+
+fn parse_laravel_route_line(trimmed: &str) -> Option<ParsedLaravelRoute> {
     let line_auth = trimmed.contains("middleware(") && trimmed.contains("auth");
     for (needle, methods, is_resource) in [
         ("Route::get(", vec!["GET"], false),
@@ -480,20 +543,20 @@ fn parse_laravel_route_line(
         ("Route::patch(", vec!["PATCH"], false),
         ("Route::delete(", vec!["DELETE"], false),
         ("Route::view(", vec!["GET"], false),
-        ("Route::apiResource(", vec!["GET", "POST", "PUT", "DELETE"], true),
-        ("Route::resource(", vec!["GET", "POST", "PUT", "DELETE"], true),
+        ("Route::apiResource(", vec!["GET", "POST"], true),
+        ("Route::resource(", vec!["GET", "POST"], true),
     ] {
         if let Some(pos) = trimmed.find(needle) {
             let after = &trimmed[pos + needle.len()..];
             if let Some((path, rest)) = extract_first_quoted_with_rest(after) {
                 let target = extract_laravel_controller_target(rest);
-                return Some((
-                    methods.into_iter().map(|s| s.to_string()).collect(),
+                return Some(ParsedLaravelRoute {
+                    methods: methods.into_iter().map(|s| s.to_string()).collect(),
                     path,
                     line_auth,
                     is_resource,
                     target,
-                ));
+                });
             }
         }
     }
@@ -686,7 +749,23 @@ mod tests {
         plugin.discover_project(&dir, &mut spec, &RuntimeOptions::default());
 
         assert!(spec.api_routes.iter().any(|r| r.route == "/api/decks/{deck}" && r.requires_auth));
-        assert!(spec.api_routes.iter().any(|r| r.route == "/api/cards" && r.methods.contains(&"DELETE".to_string())));
+        let cards_collection = spec
+            .api_routes
+            .iter()
+            .find(|r| r.route == "/api/cards")
+            .expect("/api/cards collection route");
+        assert!(cards_collection.methods.contains(&"GET".to_string()));
+        assert!(cards_collection.methods.contains(&"POST".to_string()));
+        assert!(!cards_collection.methods.contains(&"PUT".to_string()));
+        assert!(!cards_collection.methods.contains(&"DELETE".to_string()));
+        let cards_item = spec
+            .api_routes
+            .iter()
+            .find(|r| r.route == "/api/cards/{id}")
+            .expect("/api/cards/{id} item route");
+        assert!(cards_item.methods.contains(&"PUT".to_string()));
+        assert!(cards_item.methods.contains(&"PATCH".to_string()));
+        assert!(cards_item.methods.contains(&"DELETE".to_string()));
         assert!(spec.pages.iter().any(|p| p.route == "/dashboard"));
         assert!(spec.pages.iter().any(|p| p.route == "/pricing"));
 
@@ -772,6 +851,71 @@ class TaskController
         assert_eq!(spec.stories[0].target_kind, "page");
         assert_eq!(spec.http_contracts.len(), 1);
         assert_eq!(spec.states.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resets_group_auth_after_closing_route_group_and_keeps_item_mutations_on_id_route() {
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("yanluo_laravel_group_{ts}"));
+        std::fs::create_dir_all(dir.join("routes")).unwrap();
+        std::fs::write(dir.join("artisan"), "#!/usr/bin/env php\n").unwrap();
+        std::fs::write(
+            dir.join("routes/api.php"),
+            r#"<?php
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/me', [UserController::class, 'me']);
+    Route::apiResource('notes', NoteController::class);
+});
+Route::get('/public-status', [StatusController::class, 'index']);
+"#,
+        )
+        .unwrap();
+
+        let plugin = LaravelRuntimePlugin;
+        let mut spec = ProjectSpec {
+            project_name: "laravel-groups".into(),
+            root_dir: dir.to_string_lossy().into(),
+            types: BTreeMap::new(),
+            states: vec![],
+            functions: vec![],
+            ui_components: vec![],
+            pages: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            stylesheets: vec![],
+            env_vars: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            runtime: None,
+            skipped_files: vec![],
+        };
+        plugin.discover_project(&dir, &mut spec, &RuntimeOptions::default());
+
+        let me = spec.api_routes.iter().find(|r| r.route == "/api/me").unwrap();
+        assert!(me.requires_auth);
+
+        let public = spec
+            .api_routes
+            .iter()
+            .find(|r| r.route == "/api/public-status")
+            .unwrap();
+        assert!(!public.requires_auth, "group_auth must reset after closing group");
+
+        let notes = spec.api_routes.iter().find(|r| r.route == "/api/notes").unwrap();
+        assert_eq!(notes.methods, vec!["GET", "POST"]);
+        assert!(notes.requires_auth);
+
+        let note_item = spec
+            .api_routes
+            .iter()
+            .find(|r| r.route == "/api/notes/{id}")
+            .unwrap();
+        assert!(note_item.methods.contains(&"PUT".to_string()));
+        assert!(note_item.methods.contains(&"PATCH".to_string()));
+        assert!(note_item.methods.contains(&"DELETE".to_string()));
+        assert!(note_item.requires_auth);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

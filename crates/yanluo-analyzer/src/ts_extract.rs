@@ -972,14 +972,14 @@ fn collect_api_route_facts_expr(
                 if call.arguments.len() == 1 {
                     statuses.insert(200);
                 }
-                if let Some(first_expr) = call.arguments.first().and_then(|a| a.as_expression()) {
-                    if let Expression::ObjectExpression(obj) = first_expr {
-                        for prop_kind in &obj.properties {
-                            if let ObjectPropertyKind::ObjectProperty(prop) = prop_kind {
-                                let k = property_key_name(&prop.key, source);
-                                if !k.is_empty() {
-                                    json_keys.insert(k);
-                                }
+                if let Some(Expression::ObjectExpression(obj)) =
+                    call.arguments.first().and_then(|a| a.as_expression())
+                {
+                    for prop_kind in &obj.properties {
+                        if let ObjectPropertyKind::ObjectProperty(prop) = prop_kind {
+                            let k = property_key_name(&prop.key, source);
+                            if !k.is_empty() {
+                                json_keys.insert(k);
                             }
                         }
                     }
@@ -1622,7 +1622,7 @@ fn property_key_name(key: &PropertyKey<'_>, source: &str) -> String {
     }
 }
 
-fn slice_text<'a>(source: &'a str, span: oxc_span::Span) -> &'a str {
+fn slice_text(source: &str, span: oxc_span::Span) -> &str {
     let start = (span.start as usize).min(source.len());
     let end = (span.end as usize).min(source.len());
     &source[start..end]
@@ -2007,19 +2007,19 @@ impl<'a> UiBodyCollector<'a> {
             }
         }
 
-        if tag_name == "button" || tag_name == "Button" {
-            if attr_type.as_deref() == Some("submit") || on_click.is_some() {
-                self.map.triggers.push(UiTriggerElement {
-                    element: tag_name.clone(),
-                    event: if on_click.is_some() {
-                        "onClick".into()
-                    } else {
-                        "submit".into()
-                    },
-                    handler: on_click,
-                    button_type: attr_type,
-                });
-            }
+        if (tag_name == "button" || tag_name == "Button")
+            && (attr_type.as_deref() == Some("submit") || on_click.is_some())
+        {
+            self.map.triggers.push(UiTriggerElement {
+                element: tag_name.clone(),
+                event: if on_click.is_some() {
+                    "onClick".into()
+                } else {
+                    "submit".into()
+                },
+                handler: on_click,
+                button_type: attr_type,
+            });
         }
 
         // Recognize `role="alert"` as well as Shadcn/Radix `<Alert>` components
@@ -2098,14 +2098,14 @@ fn extract_fetch_call(call: &CallExpression<'_>, source: &str) -> Option<(String
     let url_expr = call.arguments.first()?.as_expression()?;
     let url = extract_route_prefix(url_expr)?;
     let mut method = "GET".to_string();
-    if let Some(opts_expr) = call.arguments.get(1).and_then(|a| a.as_expression()) {
-        if let Expression::ObjectExpression(obj) = opts_expr {
-            for prop_kind in &obj.properties {
-                if let ObjectPropertyKind::ObjectProperty(prop) = prop_kind {
-                    if property_key_name(&prop.key, source) == "method" {
-                        if let Expression::StringLiteral(s) = &prop.value {
-                            method = s.value.display().to_string().to_uppercase();
-                        }
+    if let Some(Expression::ObjectExpression(obj)) =
+        call.arguments.get(1).and_then(|a| a.as_expression())
+    {
+        for prop_kind in &obj.properties {
+            if let ObjectPropertyKind::ObjectProperty(prop) = prop_kind {
+                if property_key_name(&prop.key, source) == "method" {
+                    if let Expression::StringLiteral(s) = &prop.value {
+                        method = s.value.display().to_string().to_uppercase();
                     }
                 }
             }

@@ -230,21 +230,22 @@ impl RuntimePlugin for PhoenixRuntimePlugin {
         let mut page_routes: BTreeMap<String, PageRoute> = BTreeMap::new();
         let mut route_hints = RouteHints::default();
 
+        let scan_cfg = PhoenixScanConfig {
+            scan_live,
+            scan_api,
+            detect_auth,
+        };
+        let mut collector = PhoenixRouteCollector {
+            api_by_route: &mut api_by_route,
+            page_routes: &mut page_routes,
+            route_hints: &mut route_hints,
+        };
         for (rel, src) in &ex_files {
             let fname = rel.rsplit('/').next().unwrap_or(rel);
             if fname != "router.ex" {
                 continue;
             }
-            parse_phoenix_router(
-                rel,
-                src,
-                scan_live,
-                scan_api,
-                detect_auth,
-                &mut api_by_route,
-                &mut page_routes,
-                &mut route_hints,
-            );
+            parse_phoenix_router(rel, src, &scan_cfg, &mut collector);
         }
 
         for (_, api) in api_by_route {
@@ -326,22 +327,88 @@ struct ScopeFrame {
     kind: &'static str,
 }
 
-fn parse_phoenix_router(
-    rel_file: &str,
-    src: &str,
+struct PhoenixScanConfig {
     scan_live: bool,
     scan_api: bool,
     detect_auth: bool,
-    api_by_route: &mut BTreeMap<String, ApiRouteSpec>,
-    page_routes: &mut BTreeMap<String, PageRoute>,
-    route_hints: &mut RouteHints,
+}
+
+struct PhoenixRouteCollector<'a> {
+    api_by_route: &'a mut BTreeMap<String, ApiRouteSpec>,
+    page_routes: &'a mut BTreeMap<String, PageRoute>,
+    route_hints: &'a mut RouteHints,
+}
+
+fn strip_elixir_inline_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_str: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_str {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                in_str = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            in_str = Some(b);
+        } else if b == b'#' {
+            return &line[..i];
+        }
+        i += 1;
+    }
+    line
+}
+
+fn extract_elixir_atom_list_after(s: &str, key: &str) -> Option<Vec<String>> {
+    let idx = s.find(key)?;
+    let after = s[idx + key.len()..].trim_start();
+    let bracket = after.strip_prefix('[')?;
+    let close = bracket.find(']')?;
+    let inner = &bracket[..close];
+    let atoms: Vec<String> = inner
+        .split(',')
+        .filter_map(|item| {
+            let tok = item.trim().strip_prefix(':')?;
+            let clean: String = tok
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if clean.is_empty() { None } else { Some(clean) }
+        })
+        .collect();
+    Some(atoms)
+}
+
+fn parse_phoenix_resource_actions(after_path: &str) -> Vec<&'static str> {
+    let mut actions = vec!["index", "create", "show", "update", "delete"];
+    if let Some(only) = extract_elixir_atom_list_after(after_path, "only:") {
+        actions.retain(|act| only.iter().any(|o| o == act));
+    }
+    if let Some(except) = extract_elixir_atom_list_after(after_path, "except:") {
+        actions.retain(|act| !except.iter().any(|e| e == act));
+    }
+    actions
+}
+
+fn parse_phoenix_router(
+    rel_file: &str,
+    src: &str,
+    cfg: &PhoenixScanConfig,
+    collector: &mut PhoenixRouteCollector<'_>,
 ) {
+    let scan_live = cfg.scan_live;
+    let scan_api = cfg.scan_api;
+    let detect_auth = cfg.detect_auth;
     let mut stack: Vec<ScopeFrame> = Vec::new();
     let mut pending_live_session_auth = false;
 
     for (line_idx, raw_line) in src.lines().enumerate() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        let trimmed = strip_elixir_inline_comment(raw_line).trim();
+        if trimmed.is_empty() {
             continue;
         }
 
@@ -452,13 +519,13 @@ fn parse_phoenix_router(
                     let full = normalize_phoenix_route(&join_paths(&frame.prefix, &sub));
                     let lv_mod = extract_phoenix_target_module(after_path);
                     if let Some(ref m) = lv_mod {
-                        route_hints.add_container(m, &full);
+                        collector.route_hints.add_container(m, &full);
                     }
                     let dyn_params = extract_path_params(&full)
                         .into_iter()
                         .map(|p| p.name)
                         .collect();
-                    page_routes.entry(full.clone()).or_insert_with(|| PageRoute {
+                    collector.page_routes.entry(full.clone()).or_insert_with(|| PageRoute {
                         route: full,
                         file_path: rel_file.to_string(),
                         component_name: lv_mod,
@@ -479,20 +546,74 @@ fn parse_phoenix_router(
                 if let Some((sub, after_path)) = extract_quoted_with_rest(rest) {
                     let base = normalize_phoenix_route(&join_paths(&frame.prefix, &sub));
                     let item = normalize_phoenix_route(&format!("{base}/[id]"));
+                    let actions = parse_phoenix_resource_actions(after_path);
                     if let Some(ctrl) = extract_phoenix_target_module(after_path) {
-                        route_hints.add_container(&ctrl, &base);
-                        route_hints.add_qualified(&ctrl, "index", &base);
-                        route_hints.add_qualified(&ctrl, "create", &base);
-                        route_hints.add_qualified(&ctrl, "show", &item);
-                        route_hints.add_qualified(&ctrl, "update", &item);
-                        route_hints.add_qualified(&ctrl, "delete", &item);
+                        collector.route_hints.add_container(&ctrl, &base);
+                        for act in &actions {
+                            let target = if matches!(*act, "index" | "create") {
+                                &base
+                            } else {
+                                &item
+                            };
+                            collector.route_hints.add_qualified(&ctrl, act, target);
+                        }
                     }
                     let is_auth = detect_auth && frame.is_auth;
-                    insert_phoenix_api(api_by_route, rel_file, line_idx + 1, "GET", &base, is_auth);
-                    insert_phoenix_api(api_by_route, rel_file, line_idx + 1, "POST", &base, is_auth);
-                    insert_phoenix_api(api_by_route, rel_file, line_idx + 1, "GET", &item, is_auth);
-                    insert_phoenix_api(api_by_route, rel_file, line_idx + 1, "PUT", &item, is_auth);
-                    insert_phoenix_api(api_by_route, rel_file, line_idx + 1, "DELETE", &item, is_auth);
+                    for act in actions {
+                        match act {
+                            "index" => insert_phoenix_api(
+                                collector.api_by_route,
+                                rel_file,
+                                line_idx + 1,
+                                "GET",
+                                &base,
+                                is_auth,
+                            ),
+                            "create" => insert_phoenix_api(
+                                collector.api_by_route,
+                                rel_file,
+                                line_idx + 1,
+                                "POST",
+                                &base,
+                                is_auth,
+                            ),
+                            "show" => insert_phoenix_api(
+                                collector.api_by_route,
+                                rel_file,
+                                line_idx + 1,
+                                "GET",
+                                &item,
+                                is_auth,
+                            ),
+                            "update" => {
+                                insert_phoenix_api(
+                                    collector.api_by_route,
+                                    rel_file,
+                                    line_idx + 1,
+                                    "PUT",
+                                    &item,
+                                    is_auth,
+                                );
+                                insert_phoenix_api(
+                                    collector.api_by_route,
+                                    rel_file,
+                                    line_idx + 1,
+                                    "PATCH",
+                                    &item,
+                                    is_auth,
+                                );
+                            }
+                            "delete" => insert_phoenix_api(
+                                collector.api_by_route,
+                                rel_file,
+                                line_idx + 1,
+                                "DELETE",
+                                &item,
+                                is_auth,
+                            ),
+                            _ => {}
+                        }
+                    }
                 }
             }
             continue;
@@ -513,9 +634,9 @@ fn parse_phoenix_router(
                     let (ctrl_opt, action_opt) = extract_phoenix_controller_action(after_path);
                     if let Some(ref ctrl) = ctrl_opt {
                         if let Some(ref act) = action_opt {
-                            route_hints.add_qualified(ctrl, act, &full);
+                            collector.route_hints.add_qualified(ctrl, act, &full);
                         } else {
-                            route_hints.add_container(ctrl, &full);
+                            collector.route_hints.add_container(ctrl, &full);
                         }
                     }
                     let is_auth = detect_auth && frame.is_auth;
@@ -528,7 +649,7 @@ fn parse_phoenix_router(
                     if is_api_route {
                         if scan_api {
                             insert_phoenix_api(
-                                api_by_route,
+                                collector.api_by_route,
                                 rel_file,
                                 line_idx + 1,
                                 method,
@@ -548,7 +669,7 @@ fn parse_phoenix_router(
                             .into_iter()
                             .map(|p| p.name)
                             .collect();
-                        page_routes.entry(full.clone()).or_insert_with(|| PageRoute {
+                        collector.page_routes.entry(full.clone()).or_insert_with(|| PageRoute {
                             route: full,
                             file_path: rel_file.to_string(),
                             component_name: ctrl_opt,
@@ -883,5 +1004,60 @@ end
         assert_eq!(spec.states.len(), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn respects_resources_only_except_and_inline_hash_comments() {
+        let router_src = r#"defmodule DemoWeb.Router do
+  scope "/api", DemoWeb.API do # api root scope
+    pipe_through :api # JSON pipeline
+    resources "/monitors", MonitorController, only: [:index, :show] # read-only
+    resources "/alerts", AlertController, except: [:delete, :update] # create/read
+  end # close api scope
+
+  scope "/", DemoWeb do # browser scope
+    pipe_through :browser
+    get "/about", PageController, :about # static page
+  end # close browser scope
+end
+"#;
+        let mut api_by_route = BTreeMap::new();
+        let mut page_routes = BTreeMap::new();
+        let mut hints = RouteHints::default();
+        let cfg = PhoenixScanConfig {
+            scan_live: true,
+            scan_api: true,
+            detect_auth: true,
+        };
+        let mut collector = PhoenixRouteCollector {
+            api_by_route: &mut api_by_route,
+            page_routes: &mut page_routes,
+            route_hints: &mut hints,
+        };
+        parse_phoenix_router("router.ex", router_src, &cfg, &mut collector);
+
+        let monitors = api_by_route
+            .get("/api/monitors")
+            .expect("/api/monitors extracted");
+        assert_eq!(monitors.methods, vec!["GET"]);
+
+        let monitor_item = api_by_route
+            .get("/api/monitors/[id]")
+            .expect("/api/monitors/[id] extracted");
+        assert_eq!(monitor_item.methods, vec!["GET"]);
+
+        let alerts = api_by_route
+            .get("/api/alerts")
+            .expect("/api/alerts extracted");
+        assert_eq!(alerts.methods, vec!["GET", "POST"]);
+
+        let alert_item = api_by_route
+            .get("/api/alerts/[id]")
+            .expect("/api/alerts/[id] extracted");
+        assert_eq!(alert_item.methods, vec!["GET"]);
+        assert!(!alert_item.methods.contains(&"DELETE".to_string()));
+        assert!(!alert_item.methods.contains(&"PUT".to_string()));
+
+        assert!(page_routes.contains_key("/about"));
     }
 }

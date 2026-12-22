@@ -934,8 +934,13 @@ fn extract_elixir_function_spans(source: &str) -> Vec<FunctionSpan> {
                 if trimmed.ends_with(" do") {
                     header_end = Some(i);
                 } else {
-                    for k in (i + 1)..std::cmp::min(lines.len(), i + 8) {
-                        let lk = strip_hash_comment(lines[k]).trim();
+                    for (k, line_k) in lines
+                        .iter()
+                        .enumerate()
+                        .take(std::cmp::min(lines.len(), i + 8))
+                        .skip(i + 1)
+                    {
+                        let lk = strip_hash_comment(line_k).trim();
                         if lk.contains(", do:") {
                             break;
                         }
@@ -1038,23 +1043,27 @@ fn extract_brace_function_spans(source: &str, lang: CommentLang) -> Vec<Function
     for (idx, mline) in masked_lines.iter().enumerate() {
         let line_no = idx + 1;
         let orig = orig_lines.get(idx).copied().unwrap_or("");
-        let trimmed = orig.trim();
+        let masked_trimmed = mline.trim();
 
-        // Track PHP/JS/TS classes or Rust impl blocks for qualified names
+        // Track PHP/JS/TS classes or Rust impl blocks for qualified names (on comment/string-masked code)
         if matches!(lang, CommentLang::Php | CommentLang::JsTs) {
-            if let Some(cls) = extract_class_name(trimmed) {
+            if let Some(cls) = extract_class_name(masked_trimmed) {
                 container_stack.push((cls, brace_depth));
             }
         }
 
-        // Detect function/handler declaration on this line
+        // Detect function/handler declaration on this line using comment-masked code
         let current_container = container_stack.last().map(|(c, _)| c.clone());
-        let detected = match lang {
-            CommentLang::Rust => detect_rust_fn(orig, &orig_lines, idx),
-            CommentLang::Go => detect_go_fn(orig),
-            CommentLang::Php => detect_php_fn(orig, &orig_lines, idx),
-            CommentLang::JsTs => detect_js_fn(orig),
-            _ => None,
+        let detected = if masked_trimmed.is_empty() {
+            None
+        } else {
+            match lang {
+                CommentLang::Rust => detect_rust_fn(mline, &orig_lines, &masked_lines, idx),
+                CommentLang::Go => detect_go_fn(mline, orig),
+                CommentLang::Php => detect_php_fn(mline, orig, &orig_lines, &masked_lines, idx),
+                CommentLang::JsTs => detect_js_fn(mline, orig),
+                _ => None,
+            }
         };
 
         let opens = mline.bytes().filter(|&b| b == b'{').count() as i32;
@@ -1220,9 +1229,14 @@ fn extract_class_name(trimmed: &str) -> Option<String> {
     if name.is_empty() { None } else { Some(name) }
 }
 
-fn detect_rust_fn(line: &str, all_lines: &[&str], idx: usize) -> Option<(String, Option<String>)> {
-    let trimmed = line.trim();
-    if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
+fn detect_rust_fn(
+    masked_line: &str,
+    orig_lines: &[&str],
+    masked_lines: &[&str],
+    idx: usize,
+) -> Option<(String, Option<String>)> {
+    let trimmed = masked_line.trim();
+    if trimmed.is_empty() {
         return None;
     }
     let fn_pos = find_keyword(trimmed, "fn ")?;
@@ -1239,12 +1253,13 @@ fn detect_rust_fn(line: &str, all_lines: &[&str], idx: usize) -> Option<(String,
     let mut k = idx;
     while k > 0 && idx - k <= 6 {
         k -= 1;
-        let prev = all_lines[k].trim();
-        if prev.is_empty() {
+        let prev_orig = orig_lines[k].trim();
+        let prev_masked = masked_lines.get(k).copied().unwrap_or("").trim();
+        if prev_orig.is_empty() {
             break;
         }
-        if prev.starts_with("#[") {
-            let low = prev.to_lowercase();
+        if prev_masked.starts_with("#[") {
+            let low = prev_orig.to_ascii_lowercase();
             if low.starts_with("#[get(")
                 || low.starts_with("#[post(")
                 || low.starts_with("#[put(")
@@ -1254,31 +1269,38 @@ fn detect_rust_fn(line: &str, all_lines: &[&str], idx: usize) -> Option<(String,
                 || low.contains("::get(")
                 || low.contains("::post(")
             {
-                if let Some(open) = prev.find('(') {
-                    route = extract_first_quoted(&prev[open + 1..]);
+                if let Some(open) = prev_orig.find('(') {
+                    route = extract_first_quoted(&prev_orig[open + 1..]);
                 }
             }
-        } else if !prev.starts_with("///") && !prev.starts_with("//") {
+        } else if !prev_orig.starts_with("///") && !prev_orig.starts_with("//") {
             break;
         }
     }
     Some((name, route))
 }
 
-fn detect_go_fn(line: &str) -> Option<(String, Option<String>)> {
-    let trimmed = line.trim();
-    if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
+fn detect_go_fn(masked_line: &str, orig_line: &str) -> Option<(String, Option<String>)> {
+    let trimmed = masked_line.trim();
+    if trimmed.is_empty() {
         return None;
     }
     // Inline Go route closure: `mux.HandleFunc("GET /decks", func(w http.ResponseWriter, r *http.Request) {`
-    if trimmed.contains("func(") && (trimmed.contains("HandleFunc(") || trimmed.contains(".Get(") || trimmed.contains(".Post(") || trimmed.contains(".GET(") || trimmed.contains(".POST(")) {
-        if let Some(raw) = extract_first_quoted(trimmed) {
-            let route = raw
-                .split_whitespace()
-                .last()
-                .unwrap_or(&raw)
-                .to_string();
-            return Some((format!("handler_{route}"), Some(route)));
+    if masked_line.contains("func(") {
+        for pat in ["HandleFunc(", ".Get(", ".Post(", ".GET(", ".POST("] {
+            if let Some(pos) = masked_line.find(pat) {
+                let start = pos + pat.len();
+                if start <= orig_line.len() && orig_line.is_char_boundary(start) {
+                    if let Some(raw) = extract_first_quoted(&orig_line[start..]) {
+                        let route = raw
+                            .split_whitespace()
+                            .last()
+                            .unwrap_or(&raw)
+                            .to_string();
+                        return Some((format!("handler_{route}"), Some(route)));
+                    }
+                }
+            }
         }
     }
     if let Some(rest) = trimmed.strip_prefix("func ") {
@@ -1301,17 +1323,26 @@ fn detect_go_fn(line: &str) -> Option<(String, Option<String>)> {
     None
 }
 
-fn detect_php_fn(line: &str, all_lines: &[&str], idx: usize) -> Option<(String, Option<String>)> {
-    let trimmed = line.trim();
-    if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') || (trimmed.starts_with('#') && !trimmed.starts_with("#[")) {
+fn detect_php_fn(
+    masked_line: &str,
+    orig_line: &str,
+    orig_lines: &[&str],
+    masked_lines: &[&str],
+    idx: usize,
+) -> Option<(String, Option<String>)> {
+    let trimmed = masked_line.trim();
+    if trimmed.is_empty() {
         return None;
     }
     // Inline Laravel route closure: `Route::get('/decks', function () {`
-    if trimmed.contains("Route::") && trimmed.contains("function") {
-        if let Some(open) = trimmed.find('(') {
-            if let Some(raw_route) = extract_first_quoted(&trimmed[open + 1..]) {
-                let norm = normalize_url_path(&raw_route);
-                return Some((format!("route_{norm}"), Some(norm)));
+    if masked_line.contains("Route::") && masked_line.contains("function") {
+        if let Some(open) = masked_line.find('(') {
+            let start = open + 1;
+            if start <= orig_line.len() && orig_line.is_char_boundary(start) {
+                if let Some(raw_route) = extract_first_quoted(&orig_line[start..]) {
+                    let norm = normalize_url_path(&raw_route);
+                    return Some((format!("route_{norm}"), Some(norm)));
+                }
             }
         }
     }
@@ -1329,33 +1360,38 @@ fn detect_php_fn(line: &str, all_lines: &[&str], idx: usize) -> Option<(String, 
     let mut k = idx;
     while k > 0 && idx - k <= 6 {
         k -= 1;
-        let prev = all_lines[k].trim();
-        if prev.is_empty() {
+        let prev_orig = orig_lines[k].trim();
+        let prev_masked = masked_lines.get(k).copied().unwrap_or("").trim();
+        if prev_orig.is_empty() {
             break;
         }
-        if prev.starts_with("#[") && prev.to_lowercase().contains("route") {
-            if let Some(open) = prev.find('(') {
-                route = extract_first_quoted(&prev[open + 1..]).map(|r| normalize_url_path(&r));
+        if prev_masked.starts_with("#[") && prev_orig.to_ascii_lowercase().contains("route") {
+            if let Some(open) = prev_orig.find('(') {
+                route = extract_first_quoted(&prev_orig[open + 1..]).map(|r| normalize_url_path(&r));
             }
-        } else if !prev.starts_with("//") && !prev.starts_with('*') && !prev.starts_with("/*") {
+        } else if !prev_orig.starts_with("//") && !prev_orig.starts_with('*') && !prev_orig.starts_with("/*") {
             break;
         }
     }
     Some((name, route))
 }
 
-fn detect_js_fn(line: &str) -> Option<(String, Option<String>)> {
-    let trimmed = line.trim();
-    if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
+fn detect_js_fn(masked_line: &str, orig_line: &str) -> Option<(String, Option<String>)> {
+    let trimmed = masked_line.trim();
+    if trimmed.is_empty() {
         return None;
     }
     // Express / Fastify / Hono / Koa inline route callback: `app.get("/decks", async (req, res) => {`
+    let masked_low = masked_line.to_ascii_lowercase();
     for verb in [".get(", ".post(", ".put(", ".patch(", ".delete("] {
-        if let Some(pos) = trimmed.to_lowercase().find(verb) {
-            if trimmed.contains("=>") || trimmed.contains("function") {
-                if let Some(raw_route) = extract_first_quoted(&trimmed[pos + verb.len()..]) {
-                    let norm = normalize_url_path(&raw_route);
-                    return Some((format!("route_{norm}"), Some(norm)));
+        if let Some(pos) = masked_low.find(verb) {
+            if masked_line.contains("=>") || masked_line.contains("function") {
+                let start = pos + verb.len();
+                if start <= orig_line.len() && orig_line.is_char_boundary(start) {
+                    if let Some(raw_route) = extract_first_quoted(&orig_line[start..]) {
+                        let norm = normalize_url_path(&raw_route);
+                        return Some((format!("route_{norm}"), Some(norm)));
+                    }
                 }
             }
         }
@@ -1647,5 +1683,34 @@ func HandleDashboard(w http.ResponseWriter, r *http.Request) {
         assert_eq!(spec.states.len(), 1);
         assert_eq!(spec.states[0].name, "AuthSession");
         assert_eq!(spec.states[0].invariants.len(), 1);
+    }
+
+    #[test]
+    fn handles_multibyte_utf8_and_ignores_commented_out_declarations() {
+        // Turkish dotted capital 'İ' expands in Unicode to_lowercase() (2 bytes -> 3 bytes);
+        // must not panic when slicing JS inline route callbacks.
+        let src = r#"
+/*
+class CommentedOutController {
+  function fakeHandler() {
+    // @story Should not attach to commented class
+  }
+}
+*/
+const İlabel = "İstanbul"; app.get("/utf8-route", (req, res) => {
+  res.send(İlabel);
+  // @story UTF-8 inline route story
+  // @step expect visible "utf8-title"
+});
+"#;
+        let spans = extract_brace_function_spans(src, CommentLang::JsTs);
+        assert!(
+            !spans.iter().any(|s| s.name == "fakeHandler" || s.container.as_deref() == Some("CommentedOutController")),
+            "commented-out class/function declarations must be ignored, got {spans:?}"
+        );
+        assert!(
+            spans.iter().any(|s| s.route.as_deref() == Some("/utf8-route")),
+            "real UTF-8 inline route must be detected without panicking, got {spans:?}"
+        );
     }
 }

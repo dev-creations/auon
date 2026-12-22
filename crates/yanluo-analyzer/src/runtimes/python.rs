@@ -241,16 +241,15 @@ impl RuntimePlugin for PythonRuntimePlugin {
                 if !prefix.is_empty() {
                     per_file_prefix.insert(rel.clone(), prefix.clone());
                 }
-                let file_has_auth = detect_auth
-                    && (src.contains("Depends(")
-                        || src.contains("OAuth2PasswordBearer")
-                        || src.contains("get_current_user"));
+                let router_has_auth = detect_auth && fastapi_router_has_auth(src);
                 let lines: Vec<&str> = src.lines().collect();
                 for (line_idx, line) in lines.iter().enumerate() {
                     let trimmed = line.trim();
                     if let Some((methods, raw_path)) = parse_fastapi_or_flask_decorator(trimmed) {
                         let full_route = normalize_route(&format!("{prefix}{raw_path}"));
                         let handler_name = find_next_py_def_name(&lines, line_idx);
+                        let route_has_auth = detect_auth
+                            && (router_has_auth || py_route_has_auth(&lines, line_idx));
                         if let Some(ref h) = handler_name {
                             route_hints.add_handler(h, &full_route);
                         }
@@ -284,8 +283,8 @@ impl RuntimePlugin for PythonRuntimePlugin {
                                 observed_statuses: Vec::new(),
                                 observed_error_codes: Vec::new(),
                                 observed_json_keys: Vec::new(),
-                                requires_auth: file_has_auth,
-                                has_rate_limit: src.to_lowercase().contains("limiter"),
+                                requires_auth: route_has_auth,
+                                has_rate_limit: src.to_ascii_lowercase().contains("limiter"),
                                 uses_validation: src.contains("BaseModel") || src.contains("pydantic"),
                                 method_schemas: Vec::new(),
                                 location: SourceLocation {
@@ -294,12 +293,13 @@ impl RuntimePlugin for PythonRuntimePlugin {
                                     col: 1,
                                 },
                             });
+                            entry_spec.requires_auth |= route_has_auth;
                             for method in methods {
                                 if !entry_spec.methods.contains(&method) {
                                     entry_spec.methods.push(method.clone());
                                     entry_spec.method_schemas.push(ApiMethodSchema {
                                         method,
-                                        requires_auth: file_has_auth,
+                                        requires_auth: route_has_auth,
                                         path_params: params.clone(),
                                         query_params: Vec::new(),
                                         body_fields: Vec::new(),
@@ -439,12 +439,152 @@ impl RuntimePlugin for PythonRuntimePlugin {
     }
 }
 
+fn has_python_auth_dependency(snippet: &str) -> bool {
+    if snippet.contains("HTTPBearer")
+        || snippet.contains("HTTPBasic")
+        || snippet.contains("HTTPDigest")
+        || snippet.contains("APIKeyHeader")
+        || snippet.contains("APIKeyQuery")
+        || snippet.contains("APIKeyCookie")
+        || snippet.contains("OAuth2")
+        || snippet.contains("Security(")
+        || snippet.contains("login_required")
+        || snippet.contains("jwt_required")
+        || snippet.contains("requires_auth")
+        || snippet.contains("IsAuthenticated")
+    {
+        return true;
+    }
+
+    let mut rest = snippet;
+    while let Some(pos) = rest.find("Depends(") {
+        let after = &rest[pos + "Depends(".len()..];
+        let mut depth = 1usize;
+        let mut end = after.len();
+        for (idx, ch) in after.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = idx;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let inner_low = after[..end].to_ascii_lowercase();
+        const AUTH_KEYWORDS: &[&str] = &[
+            "auth",
+            "user",
+            "session",
+            "token",
+            "jwt",
+            "role",
+            "perm",
+            "login",
+            "security",
+            "bearer",
+            "oauth",
+            "admin",
+            "credential",
+            "api_key",
+            "apikey",
+        ];
+        if AUTH_KEYWORDS.iter().any(|kw| inner_low.contains(kw)) {
+            return true;
+        }
+        rest = if end < after.len() {
+            &after[end + 1..]
+        } else {
+            ""
+        };
+    }
+    false
+}
+
+fn fastapi_router_has_auth(src: &str) -> bool {
+    let mut rest = src;
+    while let Some(idx) = rest.find("APIRouter(") {
+        let after = &rest[idx + "APIRouter(".len()..];
+        let mut depth = 1usize;
+        let mut end = after.len();
+        for (i, ch) in after.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if has_python_auth_dependency(&after[..end]) {
+            return true;
+        }
+        rest = if end < after.len() {
+            &after[end + 1..]
+        } else {
+            ""
+        };
+    }
+    false
+}
+
+fn py_route_has_auth(lines: &[&str], decorator_idx: usize) -> bool {
+    let mut snippet = String::new();
+    // Inspect adjacent decorators right above `decorator_idx`
+    let mut k = decorator_idx;
+    while k > 0 && decorator_idx - k <= 4 {
+        k -= 1;
+        let t = lines[k].trim();
+        if t.starts_with('@') {
+            snippet.push_str(t);
+            snippet.push('\n');
+        } else if !t.is_empty() && !t.starts_with('#') {
+            break;
+        }
+    }
+    // Inspect this decorator line, stacked decorators below, and the handler `def` signature
+    let mut saw_def = false;
+    let mut paren_depth = 0i32;
+    for line in lines
+        .iter()
+        .take(std::cmp::min(lines.len(), decorator_idx + 16))
+        .skip(decorator_idx)
+    {
+        let t = line.trim();
+        snippet.push_str(t);
+        snippet.push('\n');
+        if t.starts_with("async def ") || t.starts_with("def ") {
+            saw_def = true;
+        }
+        if saw_def {
+            for ch in t.chars() {
+                match ch {
+                    '(' => paren_depth += 1,
+                    ')' => paren_depth -= 1,
+                    _ => {}
+                }
+            }
+            if paren_depth <= 0 && t.ends_with(':') {
+                break;
+            }
+        }
+    }
+    has_python_auth_dependency(&snippet)
+}
+
 fn extract_dep_version(text: &str, pkg: &str) -> Option<String> {
-    let pkg_low = pkg.to_lowercase();
+    let pkg_low = pkg.to_ascii_lowercase();
     for line in text.lines() {
-        let low = line.to_lowercase();
+        let low = line.to_ascii_lowercase();
         if let Some(pos) = low.find(&pkg_low) {
-            let after = &line[pos + pkg.len()..];
+            let after = &line[pos + pkg_low.len()..];
             for sep in ["==", ">=", "~=", "^", "="] {
                 if let Some(idx) = after.find(sep) {
                     let cand = after[idx + sep.len()..]
@@ -466,7 +606,11 @@ fn extract_dep_version(text: &str, pkg: &str) -> Option<String> {
 
 fn extract_fastapi_router_prefix(src: &str) -> Option<String> {
     let idx = src.find("APIRouter(")?;
-    let slice = &src[idx..std::cmp::min(src.len(), idx + 200)];
+    let mut end = std::cmp::min(src.len(), idx + 200);
+    while end > idx && !src.is_char_boundary(end) {
+        end -= 1;
+    }
+    let slice = &src[idx..end];
     let p_idx = slice.find("prefix")?;
     extract_first_quoted(&slice[p_idx..])
 }
@@ -515,8 +659,12 @@ fn parse_fastapi_or_flask_decorator(trimmed: &str) -> Option<(Vec<String>, Strin
 }
 
 fn find_next_py_def_name(lines: &[&str], decorator_idx: usize) -> Option<String> {
-    for k in (decorator_idx + 1)..std::cmp::min(lines.len(), decorator_idx + 8) {
-        let t = lines[k].trim();
+    for line in lines
+        .iter()
+        .take(std::cmp::min(lines.len(), decorator_idx + 8))
+        .skip(decorator_idx + 1)
+    {
+        let t = line.trim();
         if t.is_empty() || t.starts_with('@') || t.starts_with('#') {
             continue;
         }
@@ -560,13 +708,26 @@ fn parse_django_path_call(trimmed: &str) -> Option<(String, Option<String>)> {
 }
 
 fn extract_first_quoted(s: &str) -> Option<String> {
-    for q in ['"', '\''] {
-        if let Some(start) = s.find(q) {
-            let rest = &s[start + 1..];
-            if let Some(end) = rest.find(q) {
-                return Some(rest[..end].to_string());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let q = bytes[i];
+        if q == b'"' || q == b'\'' {
+            let start = i + 1;
+            let mut j = start;
+            while j < bytes.len() && bytes[j] != q {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                    continue;
+                }
+                j += 1;
             }
+            if j < bytes.len() {
+                return Some(s[start..j].to_string());
+            }
+            return None;
         }
+        i += 1;
     }
     None
 }
@@ -753,6 +914,90 @@ async def health():
         assert_eq!(spec.stories[0].target, "/tasks");
         assert_eq!(spec.http_contracts.len(), 1);
         assert_eq!(spec.states.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn distinguishes_db_depends_from_auth_depends_and_handles_utf8_and_earliest_quote() {
+        // UTF-8 safety: Turkish 'İ' changes byte length in Unicode to_lowercase()
+        assert_eq!(
+            extract_dep_version("# İstanbul comment\n# İ fastapi==0.115.0\n", "fastapi").as_deref(),
+            Some("0.115.0")
+        );
+        // UTF-8 char-boundary safety around 200-byte slice in extract_fastapi_router_prefix
+        let mut long_src = String::from("router = APIRouter(prefix='/api/utf8', ");
+        while long_src.len() < 198 {
+            long_src.push('a');
+        }
+        long_src.push_str("你好世界)");
+        assert_eq!(
+            extract_fastapi_router_prefix(&long_src).as_deref(),
+            Some("/api/utf8")
+        );
+        // Earliest quote wins: single-quoted route before double-quoted tags
+        assert_eq!(
+            extract_first_quoted("'/api/items', tags=[\"items\"]").as_deref(),
+            Some("/api/items")
+        );
+
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("yanluo_py_auth_dep_{ts}"));
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        std::fs::write(
+            dir.join("pyproject.toml"),
+            "[project]\ndependencies = [\"fastapi>=0.115.0\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("app/routes.py"),
+            r#"from fastapi import APIRouter, Depends
+router = APIRouter(prefix='/api', tags=["main"])
+
+@router.get('/public', tags=["public"])
+async def public_items(db=Depends(get_db)):
+    return []
+
+@router.get('/private', tags=["private"])
+async def private_items(db=Depends(get_db), user=Depends(get_current_user)):
+    return []
+"#,
+        )
+        .unwrap();
+
+        let plugin = PythonRuntimePlugin;
+        let mut spec = ProjectSpec {
+            project_name: "py-auth".into(),
+            root_dir: dir.to_string_lossy().into(),
+            types: BTreeMap::new(),
+            states: vec![],
+            functions: vec![],
+            ui_components: vec![],
+            pages: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            stylesheets: vec![],
+            env_vars: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            runtime: None,
+            skipped_files: vec![],
+        };
+        plugin.discover_project(&dir, &mut spec, &RuntimeOptions::default());
+
+        let public_r = spec
+            .api_routes
+            .iter()
+            .find(|r| r.route == "/api/public")
+            .expect("/api/public extracted");
+        assert!(!public_r.requires_auth, "Depends(get_db) must NOT mark route as auth");
+
+        let private_r = spec
+            .api_routes
+            .iter()
+            .find(|r| r.route == "/api/private")
+            .expect("/api/private extracted");
+        assert!(private_r.requires_auth, "Depends(get_current_user) MUST mark route as auth");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

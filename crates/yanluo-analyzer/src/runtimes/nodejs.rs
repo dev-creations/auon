@@ -350,6 +350,9 @@ fn extract_nodejs_routes(
 ) {
     let lines: Vec<&str> = src.lines().collect();
     let mut nest_prefix = String::new();
+    let mut has_pending_controller = false;
+    let mut brace_depth = 0i32;
+    let mut controller_close_depth: Option<i32> = None;
 
     for (idx, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
@@ -357,24 +360,37 @@ fn extract_nodejs_routes(
             continue;
         }
 
-        // NestJS `@Controller('/api/tasks')`
+        // NestJS `@Controller('/api/tasks')` or `@Controller()`
         if trimmed.starts_with("@Controller(") {
-            if let Some(p) = extract_first_quoted(trimmed) {
-                nest_prefix = normalize_node_route(&p);
-            }
+            nest_prefix = extract_first_quoted(trimmed)
+                .map(|p| normalize_node_route(&p))
+                .unwrap_or_default();
+            has_pending_controller = true;
+            controller_close_depth = None;
             continue;
+        }
+
+        // Track class boundaries so `nest_prefix` resets per controller class
+        if is_ts_class_decl(trimmed) {
+            if has_pending_controller {
+                has_pending_controller = false;
+                controller_close_depth = Some(brace_depth);
+            } else {
+                nest_prefix.clear();
+                controller_close_depth = None;
+            }
         }
 
         // NestJS `@Get('/...')`, `@Post('/...')`, etc.
         if let Some((method, sub_path)) = parse_nestjs_decorator(trimmed) {
             let full = join_prefix(&nest_prefix, &sub_path);
+            let look_start = idx.saturating_sub(4);
+            let look_end = (idx + 5).min(lines.len() - 1);
             let requires_auth = detect_auth
-                && lines[idx.saturating_sub(3)..=(idx + 2).min(lines.len() - 1)]
+                && lines[look_start..=look_end]
                     .iter()
                     .any(|l| l.contains("UseGuards") || l.contains("AuthGuard"));
-            let handler_name = lines
-                .get(idx + 1)
-                .and_then(|l| extract_ts_method_name(l.trim()));
+            let handler_name = find_nestjs_handler_name(&lines, idx);
             if let Some(h) = &handler_name {
                 route_hints.add_handler(h, &full);
             }
@@ -423,7 +439,116 @@ fn extract_nodejs_routes(
                 page_routes,
             );
         }
+
+        // Update brace depth (ignoring strings/comments) to detect when the current controller class closes
+        let (opens, closes) = count_unquoted_js_braces(trimmed);
+        brace_depth += opens;
+        if closes > 0 {
+            brace_depth = (brace_depth - closes).max(0);
+            if let Some(target_depth) = controller_close_depth {
+                if brace_depth <= target_depth {
+                    nest_prefix.clear();
+                    controller_close_depth = None;
+                }
+            }
+        }
     }
+}
+
+fn count_unquoted_js_braces(line: &str) -> (i32, i32) {
+    let bytes = line.as_bytes();
+    let mut opens = 0i32;
+    let mut closes = 0i32;
+    let mut in_quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            break;
+        }
+        if b == b'"' || b == b'\'' || b == b'`' {
+            in_quote = Some(b);
+        } else if b == b'{' {
+            opens += 1;
+        } else if b == b'}' {
+            closes += 1;
+        }
+        i += 1;
+    }
+    (opens, closes)
+}
+
+fn is_ts_class_decl(trimmed: &str) -> bool {
+    let mut s = trimmed;
+    loop {
+        let next = s
+            .strip_prefix("export ")
+            .or_else(|| s.strip_prefix("default "))
+            .or_else(|| s.strip_prefix("abstract "))
+            .map(str::trim_start);
+        match next {
+            Some(rest) => s = rest,
+            None => break,
+        }
+    }
+    s.starts_with("class ")
+}
+
+fn find_nestjs_handler_name(lines: &[&str], decorator_idx: usize) -> Option<String> {
+    let mut paren_depth = 0i32;
+    let mut in_decorator = false;
+    for line in lines
+        .iter()
+        .take(std::cmp::min(lines.len(), decorator_idx + 12))
+        .skip(decorator_idx + 1)
+    {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') {
+            continue;
+        }
+        if in_decorator {
+            for ch in t.chars() {
+                match ch {
+                    '(' => paren_depth += 1,
+                    ')' => paren_depth -= 1,
+                    _ => {}
+                }
+            }
+            if paren_depth <= 0 {
+                in_decorator = false;
+                paren_depth = 0;
+            }
+            continue;
+        }
+        if t.starts_with('@') {
+            for ch in t.chars() {
+                match ch {
+                    '(' => paren_depth += 1,
+                    ')' => paren_depth -= 1,
+                    _ => {}
+                }
+            }
+            if paren_depth > 0 {
+                in_decorator = true;
+            } else {
+                paren_depth = 0;
+            }
+            continue;
+        }
+        return extract_ts_method_name(t);
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -553,11 +678,23 @@ fn parse_nestjs_decorator(trimmed: &str) -> Option<(String, String)> {
 }
 
 fn extract_ts_method_name(trimmed: &str) -> Option<String> {
-    let cleaned = trimmed
-        .trim_start_matches("public ")
-        .trim_start_matches("private ")
-        .trim_start_matches("async ")
-        .trim();
+    let mut cleaned = trimmed;
+    loop {
+        let next = cleaned
+            .strip_prefix("public ")
+            .or_else(|| cleaned.strip_prefix("private "))
+            .or_else(|| cleaned.strip_prefix("protected "))
+            .or_else(|| cleaned.strip_prefix("async "))
+            .or_else(|| cleaned.strip_prefix("static "))
+            .map(str::trim_start);
+        match next {
+            Some(s) => cleaned = s,
+            None => break,
+        }
+    }
+    if cleaned.starts_with('@') {
+        return None;
+    }
     let name: String = cleaned
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -672,5 +809,56 @@ function createTask(req, res) {
         assert_eq!(spec.stories[0].target, "/tasks");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn nestjs_resets_controller_prefix_and_skips_stacked_decorators() {
+        let src = r#"
+@Controller('/api/tasks')
+export class TasksController {
+  @Get(':id')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  public async findOneTask() {
+    return {};
+  }
+}
+
+@Controller()
+export class HealthController {
+  @Get('/health')
+  checkHealth() {
+    return { ok: true };
+  }
+}
+"#;
+        let mut api_by_route = BTreeMap::new();
+        let mut page_routes = BTreeMap::new();
+        let mut hints = RouteHints::default();
+        extract_nodejs_routes(
+            "src/controllers.ts",
+            src,
+            true,
+            &mut api_by_route,
+            &mut page_routes,
+            &mut hints,
+        );
+
+        let task_route = api_by_route
+            .get("/api/tasks/:id")
+            .expect("/api/tasks/:id extracted");
+        assert!(task_route.requires_auth);
+        assert_eq!(
+            hints.by_handler.get("findOneTask").map(String::as_str),
+            Some("/api/tasks/:id"),
+            "stacked decorators must be skipped to find handler name `findOneTask`"
+        );
+
+        assert!(
+            api_by_route.contains_key("/health"),
+            "second @Controller() must reset nest_prefix so /health is NOT /api/tasks/health; got {:?}",
+            api_by_route.keys().collect::<Vec<_>>()
+        );
+        assert!(!api_by_route.contains_key("/api/tasks/health"));
     }
 }

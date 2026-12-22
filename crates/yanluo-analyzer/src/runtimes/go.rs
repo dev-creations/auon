@@ -313,6 +313,21 @@ impl RuntimePlugin for GoRuntimePlugin {
     }
 }
 
+struct GoRouteCollector<'a> {
+    api_by_route: &'a mut BTreeMap<String, ApiRouteSpec>,
+    page_routes: &'a mut BTreeMap<String, PageRoute>,
+    route_hints: &'a mut RouteHints,
+}
+
+struct GoRouteRegistration<'a> {
+    rel_file: &'a str,
+    line: usize,
+    method: &'a str,
+    route: &'a str,
+    handler: Option<&'a str>,
+    auth_required: bool,
+}
+
 fn extract_go_routes(
     rel_file: &str,
     src: &str,
@@ -324,21 +339,28 @@ fn extract_go_routes(
     // Detect sub-mux variables wrapped in auth middleware, e.g. `s.auth.Middleware(authed)`
     let mut authed_receivers: Vec<String> = vec!["authed".to_string(), "protected".to_string(), "authMux".to_string()];
     for line in src.lines() {
-        let low = line.to_lowercase();
+        let low = line.to_ascii_lowercase();
         if low.contains("auth") && low.contains("middleware(") {
             if let Some(idx) = low.find("middleware(") {
                 let after = &line[idx + "middleware(".len()..];
                 if let Some(end) = after.find(')') {
                     let var = after[..end].trim();
-                    if !var.is_empty() && var.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                        if !authed_receivers.iter().any(|r| r == var) {
-                            authed_receivers.push(var.to_string());
-                        }
+                    if !var.is_empty()
+                        && var.chars().all(|c| c.is_alphanumeric() || c == '_')
+                        && !authed_receivers.iter().any(|r| r == var)
+                    {
+                        authed_receivers.push(var.to_string());
                     }
                 }
             }
         }
     }
+
+    let mut collector = GoRouteCollector {
+        api_by_route,
+        page_routes,
+        route_hints,
+    };
 
     for (line_idx, raw_line) in src.lines().enumerate() {
         let line = raw_line.trim();
@@ -353,15 +375,15 @@ fn extract_go_routes(
                     .iter()
                     .any(|r| receiver.eq_ignore_ascii_case(r) || receiver.ends_with(&format!(".{r}")));
             register_go_route(
-                api_by_route,
-                page_routes,
-                route_hints,
-                rel_file,
-                line_idx + 1,
-                &method,
-                &route,
-                handler.as_deref(),
-                is_auth,
+                &mut collector,
+                &GoRouteRegistration {
+                    rel_file,
+                    line: line_idx + 1,
+                    method: &method,
+                    route: &route,
+                    handler: handler.as_deref(),
+                    auth_required: is_auth,
+                },
             );
             continue;
         }
@@ -373,34 +395,24 @@ fn extract_go_routes(
                     .iter()
                     .any(|r| receiver.eq_ignore_ascii_case(r) || receiver.ends_with(&format!(".{r}")));
             register_go_route(
-                api_by_route,
-                page_routes,
-                route_hints,
-                rel_file,
-                line_idx + 1,
-                &method,
-                &route,
-                handler.as_deref(),
-                is_auth,
+                &mut collector,
+                &GoRouteRegistration {
+                    rel_file,
+                    line: line_idx + 1,
+                    method: &method,
+                    route: &route,
+                    handler: handler.as_deref(),
+                    auth_required: is_auth,
+                },
             );
         }
     }
 }
 
-fn register_go_route(
-    api_by_route: &mut BTreeMap<String, ApiRouteSpec>,
-    page_routes: &mut BTreeMap<String, PageRoute>,
-    route_hints: &mut RouteHints,
-    rel_file: &str,
-    line: usize,
-    method: &str,
-    route: &str,
-    handler: Option<&str>,
-    auth_required: bool,
-) {
-    let normalized = normalize_go_route(route);
-    if let Some(h) = handler {
-        route_hints.add_handler(h, &normalized);
+fn register_go_route(collector: &mut GoRouteCollector<'_>, reg: &GoRouteRegistration<'_>) {
+    let normalized = normalize_go_route(reg.route);
+    if let Some(h) = reg.handler {
+        collector.route_hints.add_handler(h, &normalized);
     }
     let is_api = normalized == "/api"
         || normalized.starts_with("/api/")
@@ -408,24 +420,34 @@ fn register_go_route(
         || normalized == "/healthz"
         || normalized == "/readyz"
         || normalized == "/metrics"
-        || method != "GET";
+        || reg.method != "GET";
     if is_api {
-        insert_go_api_route(api_by_route, rel_file, line, method, &normalized, auth_required);
+        insert_go_api_route(
+            collector.api_by_route,
+            reg.rel_file,
+            reg.line,
+            reg.method,
+            &normalized,
+            reg.auth_required,
+        );
     } else {
         let dyn_params = extract_path_params(&normalized)
             .into_iter()
             .map(|p| p.name)
             .collect();
-        page_routes.entry(normalized.clone()).or_insert_with(|| PageRoute {
-            route: normalized,
-            file_path: rel_file.to_string(),
-            component_name: handler.map(str::to_string),
-            imported_components: Vec::new(),
-            dynamic_imports: Vec::new(),
-            dynamic_params: dyn_params,
-            is_async_rsc: false,
-            is_client: false,
-        });
+        collector
+            .page_routes
+            .entry(normalized.clone())
+            .or_insert_with(|| PageRoute {
+                route: normalized,
+                file_path: reg.rel_file.to_string(),
+                component_name: reg.handler.map(str::to_string),
+                imported_components: Vec::new(),
+                dynamic_imports: Vec::new(),
+                dynamic_params: dyn_params,
+                is_async_rsc: false,
+                is_client: false,
+            });
     }
 }
 
@@ -739,5 +761,32 @@ func HandleHealth(w http.ResponseWriter, r *http.Request) {}
         assert_eq!(spec.states.len(), 1);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn handles_multibyte_utf8_in_auth_middleware_detection() {
+        let src = r#"package api
+func (s *Server) routes() {
+    // İstanbul İ prefix before middleware must not panic
+    secureMux := http.NewServeMux()
+    secureMux.HandleFunc("GET /api/v1/secret", s.handleSecret)
+    s.mux.Handle("/api/v1/İ", s.auth.Middleware(secureMux))
+}
+"#;
+        let mut api_by_route = BTreeMap::new();
+        let mut page_routes = BTreeMap::new();
+        let mut hints = RouteHints::default();
+        extract_go_routes(
+            "server.go",
+            src,
+            true,
+            &mut api_by_route,
+            &mut page_routes,
+            &mut hints,
+        );
+        let secret = api_by_route
+            .get("/api/v1/secret")
+            .expect("/api/v1/secret extracted");
+        assert!(secret.requires_auth);
     }
 }

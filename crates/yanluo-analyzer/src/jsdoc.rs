@@ -706,22 +706,25 @@ fn parse_http_case_line(line: &str) -> Option<HttpCaseSpec> {
 fn split_top_level_clauses(input: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
-    let mut in_quotes = false;
-    let mut quote_ch = '"';
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
     let mut depth = 0usize;
 
     for ch in input.chars() {
-        if in_quotes {
+        if let Some(q) = in_quote {
             current.push(ch);
-            if ch == quote_ch {
-                in_quotes = false;
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
             }
             continue;
         }
         match ch {
             '"' | '\'' => {
-                in_quotes = true;
-                quote_ch = ch;
+                in_quote = Some(ch);
                 current.push(ch);
             }
             '{' | '(' | '[' => {
@@ -792,24 +795,36 @@ fn parse_ui_branch_line(line: &str) -> Option<UiBranchExpectation> {
 fn split_effects(input: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
-    let mut in_quotes = false;
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
     let mut paren_depth = 0usize;
 
     for ch in input.chars() {
+        if let Some(q) = in_quote {
+            current.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
         match ch {
             '"' | '\'' => {
-                in_quotes = !in_quotes;
+                in_quote = Some(ch);
                 current.push(ch);
             }
-            '(' if !in_quotes => {
+            '(' => {
                 paren_depth += 1;
                 current.push(ch);
             }
-            ')' if !in_quotes => {
+            ')' => {
                 paren_depth = paren_depth.saturating_sub(1);
                 current.push(ch);
             }
-            ',' | '&' if !in_quotes && paren_depth == 0 => {
+            ',' | '&' if paren_depth == 0 => {
                 parts.push(std::mem::take(&mut current));
             }
             _ => current.push(ch),
@@ -990,7 +1005,6 @@ fn parse_cleanup_step(raw: &str) -> Option<CleanupStep> {
         let (left_all, expected_status) = match rest_api.rsplit_once("->") {
             Some((l, r)) => {
                 let st = r
-                    .trim()
                     .split_whitespace()
                     .next()
                     .and_then(|n| n.parse::<u16>().ok());
@@ -1052,7 +1066,6 @@ fn parse_save_clause(raw: &str) -> (Option<String>, Option<String>) {
     };
     let var_name = var_part.trim().to_string();
     let mut path_str = path_part
-        .trim()
         .split_whitespace()
         .next()
         .unwrap_or("")
@@ -1380,5 +1393,24 @@ mod tests {
                 }
             }
         );
+    }
+
+    #[test]
+    fn splits_clauses_and_effects_with_escaped_and_nested_quotes() {
+        let clauses = split_top_level_clauses(
+            r#"status 200, contains "say \"hello\", world", body { "msg": "don't, split" }"#,
+        );
+        assert_eq!(clauses.len(), 3);
+        assert_eq!(clauses[0].trim(), "status 200");
+        assert_eq!(clauses[1].trim(), r#"contains "say \"hello\", world""#);
+        assert_eq!(clauses[2].trim(), r#"body { "msg": "don't, split" }"#);
+
+        let effects = split_effects(
+            r#"show text("Don't stop, \"now\" & go"), route "/done" & !submitOrder"#,
+        );
+        assert_eq!(effects.len(), 3);
+        assert_eq!(effects[0].trim(), r#"show text("Don't stop, \"now\" & go")"#);
+        assert_eq!(effects[1].trim(), r#"route "/done""#);
+        assert_eq!(effects[2].trim(), "!submitOrder");
     }
 }

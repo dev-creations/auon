@@ -495,30 +495,30 @@ fn check_ui_component(
             }
 
             // If this is an invalid/error branch that explicitly does NOT call the effect, user stays null
-            if br.outcome == "invalid"
-                || br.effects.iter().any(|e| matches!(e, UiExpectedEffect::NotCalled { .. }))
+            if (br.outcome == "invalid"
+                || br.effects.iter().any(|e| matches!(e, UiExpectedEffect::NotCalled { .. })))
+                && state_field_types.contains_key("user")
             {
-                if state_field_types.contains_key("user") {
-                    branch_fixed.insert("user".to_string(), expr::Val::Null);
-                }
+                branch_fixed.insert("user".to_string(), expr::Val::Null);
             }
 
             // YANLUO010: Does the branch's implied post-state violate any @always invariant?
-            if !always_only.is_empty() && !branch_fixed.is_empty() {
-                if !expr::is_satisfiable(&always_only, &always_domains, &branch_fixed) {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            "YANLUO010",
-                            BlameLayer::SpecDefect,
-                            format!(
-                                "Branch `{}` in @ui.action `{}` of `{}` violates an @always system invariant (post-state {:?})",
-                                br.outcome, action.trigger, comp.name, branch_fixed
-                            ),
-                        )
-                        .with_hint("Check whether the expected UI effects (e.g. route + show error) contradict the @always rules")
-                        .with_location(comp.location.clone()),
-                    );
-                }
+            if !always_only.is_empty()
+                && !branch_fixed.is_empty()
+                && !expr::is_satisfiable(&always_only, &always_domains, &branch_fixed)
+            {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "YANLUO010",
+                        BlameLayer::SpecDefect,
+                        format!(
+                            "Branch `{}` in @ui.action `{}` of `{}` violates an @always system invariant (post-state {:?})",
+                            br.outcome, action.trigger, comp.name, branch_fixed
+                        ),
+                    )
+                    .with_hint("Check whether the expected UI effects (e.g. route + show error) contradict the @always rules")
+                    .with_location(comp.location.clone()),
+                );
             }
         }
 
