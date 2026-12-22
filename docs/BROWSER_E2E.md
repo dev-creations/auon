@@ -1,6 +1,6 @@
 # Browser E2E Testing (Playwright Multi-Browser)
 
-Auon's Browser Engine (`runtimes/browser-driver`) runs real **Chromium**, **Firefox**, and **WebKit (Safari)** instances via Playwright against any running web application — whether rendered by **Next.js, Node.js, PHP/Laravel, Elixir/Phoenix LiveView, Python/FastAPI/Django, Rust/Axum, or Go**.
+Yanluo's Browser Engine (`runtimes/browser-driver`) runs real **Chromium**, **Firefox**, and **WebKit (Safari)** instances via Playwright against any running web application — whether rendered by **Next.js, Node.js, PHP/Laravel, Elixir/Phoenix LiveView, Python/FastAPI/Django, Rust/Axum, or Go**.
 
 ---
 
@@ -41,20 +41,20 @@ Start your web server, then run:
 
 ```bash
 # Run all discovered pages + all @story flows
-auon verify ./my-app --driver browser --base-url http://localhost:3000
+yanluo verify ./my-app --driver browser --base-url http://localhost:3000
 
 # Fast targeted run while working on one page (~3–8s)
-auon verify ./my-app --driver browser --base-url http://localhost:3000 --only-route /tasks
+yanluo verify ./my-app --driver browser --base-url http://localhost:3000 --only-route /tasks
 
 # Fast targeted run for a single @story by ID
-auon verify ./my-app --driver browser --base-url http://localhost:3000 --only-story story_create_and_clean_up_a_task
+yanluo verify ./my-app --driver browser --base-url http://localhost:3000 --only-story story_create_and_clean_up_a_task
 ```
 
 ---
 
 ## 4. Configuring Multi-Browser Matrix & Concurrency
 
-Configure the browser engine in `auon.config.json`:
+Configure the browser engine in `yanluo.config.json`:
 
 ```json
 {
@@ -101,7 +101,7 @@ Each role declared in `accounts` gets its own isolated Playwright `BrowserContex
 Launch the local Workbench to watch browser checks run live:
 
 ```bash
-auon workbench ./my-app --port 4173
+yanluo workbench ./my-app --port 4173
 ```
 
 In the Workbench UI you can:
@@ -117,14 +117,14 @@ In the Workbench UI you can:
 Combine all layers in CI with JUnit XML, GitHub/Markdown summary, and JSON reports:
 
 ```bash
-auon verify ./my-app --driver all --base-url http://localhost:3000 \
+yanluo verify ./my-app --driver all --base-url http://localhost:3000 \
   --ci \
-  --junit auon-junit.xml \
-  --summary auon-summary.md \
-  --json-report auon-report.json
+  --junit yanluo-junit.xml \
+  --summary yanluo-summary.md \
+  --json-report yanluo-report.json
 ```
 
-After every CLI, Workbench, or Watch run, Auon also writes compact AI-friendly logs into `.auon/logs/`:
-- `.auon/logs/failures.md` — Only failed checks, blame layer, route/file, screenshot path, and exact 1-line repro command.
-- `.auon/logs/last-run.json` — Structured JSON summary.
-- `.auon/logs/events.jsonl` — Append-only run history (last 200 runs).
+After every CLI, Workbench, or Watch run, Yanluo also writes compact AI-friendly logs into `.yanluo/logs/`:
+- `.yanluo/logs/failures.md` — Only failed checks, blame layer, route/file, screenshot path, and exact 1-line repro command.
+- `.yanluo/logs/last-run.json` — Structured JSON summary.
+- `.yanluo/logs/events.jsonl` — Append-only run history (last 200 runs).

@@ -1,18 +1,18 @@
 # API Testing (`@http` & Live HTTP Driver)
 
-Auon verifies your HTTP APIs at two levels:
+Yanluo verifies your HTTP APIs at two levels:
 
-1. **Static Contract & Route Drift Checking (`auon check`):** Cross-checks every `@http` contract against discovered routes and exported HTTP methods across all 6 backend ecosystems (`AUON011` / `AUON012`).
-2. **Live HTTP Execution (`auon verify --driver http`):** Sends real HTTP/1.1 requests via the native Rust HTTP driver (`auon-driver-http`) and verifies status codes, response latency (`within`), required JSON fields, and body substrings — attributing failures strictly to `BACKEND_DEFECT`.
+1. **Static Contract & Route Drift Checking (`yanluo check`):** Cross-checks every `@http` contract against discovered routes and exported HTTP methods across all 6 backend ecosystems (`YANLUO011` / `YANLUO012`).
+2. **Live HTTP Execution (`yanluo verify --driver http`):** Sends real HTTP/1.1 requests via the native Rust HTTP driver (`yanluo-driver-http`) and verifies status codes, response latency (`within`), required JSON fields, and body substrings — attributing failures strictly to `BACKEND_DEFECT`.
 
 ---
 
 ## 1. Zero-Annotation Discovery
 
-Even before writing a single `@http` comment, `auon discover` scans your router files and maps every API endpoint, HTTP method, path parameter (`[id]`, `{id}`, `:id`, `<id>`), and auth middleware boundary:
+Even before writing a single `@http` comment, `yanluo discover` scans your router files and maps every API endpoint, HTTP method, path parameter (`[id]`, `{id}`, `:id`, `<id>`), and auth middleware boundary:
 
 ```bash
-auon discover ./my-api
+yanluo discover ./my-api
 ```
 
 Example output:
@@ -83,10 +83,10 @@ func HandleHealth(w http.ResponseWriter, r *http.Request) { ... }
 ### Static Route & Method Drift Check (No Server Required)
 
 ```bash
-auon check ./my-api
+yanluo check ./my-api
 ```
 
-If an `@http` contract points to a deleted route or an unsupported HTTP verb (for example `@http PUT /api/health` when only `GET` exists), `auon check` immediately fails with `AUON011`:
+If an `@http` contract points to a deleted route or an unsupported HTTP verb (for example `@http PUT /api/health` when only `GET` exists), `yanluo check` immediately fails with `YANLUO011`:
 - Missing route -> `SPEC_DEFECT`
 - Route exists, method missing -> `BACKEND_DEFECT`
 
@@ -95,24 +95,24 @@ If an `@http` contract points to a deleted route or an unsupported HTTP verb (fo
 Start your backend server (Express, Laravel, Phoenix, FastAPI, Axum, Go, or Next.js), then run:
 
 ```bash
-auon verify ./my-api --driver http --base-url http://localhost:8080
+yanluo verify ./my-api --driver http --base-url http://localhost:8080
 ```
 
 For machine-readable CI output:
 ```bash
-auon verify ./my-api --driver http --base-url http://localhost:8080 \
-  --ci --junit auon-api-junit.xml --json-report auon-api.json
+yanluo verify ./my-api --driver http --base-url http://localhost:8080 \
+  --ci --junit yanluo-api-junit.xml --json-report yanluo-api.json
 ```
 
 ---
 
 ## 4. `live_http` vs `in_process` Mode
 
-In `auon.config.json`, the `http-api` engine supports two modes:
+In `yanluo.config.json`, the `http-api` engine supports two modes:
 
 | Mode | Supported Runtimes | How It Runs |
 |---|---|---|
-| `"live_http"` | **All platforms** (Node.js, PHP, Elixir, Python, Rust, Go, Next.js) | Sends real HTTP requests to `base_url` via `auon-driver-http`. |
+| `"live_http"` | **All platforms** (Node.js, PHP, Elixir, Python, Rust, Go, Next.js) | Sends real HTTP requests to `base_url` via `yanluo-driver-http`. |
 | `"in_process"` | Next.js App Router (`app/api/**/route.ts`) | Imports and invokes exported `GET`/`POST` handlers directly inside the Code-UI sandbox without starting a dev server. |
 
 ```json
@@ -137,7 +137,7 @@ In `auon.config.json`, the `http-api` engine supports two modes:
 
 ## 5. Authentication & Accounts
 
-To test protected endpoints without hardcoding secrets, configure `plugins.auth` and `accounts` in `auon.config.json` and store credentials in `.env`:
+To test protected endpoints without hardcoding secrets, configure `plugins.auth` and `accounts` in `yanluo.config.json` and store credentials in `.env`:
 
 ```json
 {
@@ -158,9 +158,9 @@ To test protected endpoints without hardcoding secrets, configure `plugins.auth`
       "label": "Admin",
       "role": "admin",
       "auth": "env",
-      "email_env": "AUON_ADMIN_EMAIL",
-      "password_env": "AUON_ADMIN_PASSWORD",
-      "token_env": "AUON_ADMIN_TOKEN"
+      "email_env": "YANLUO_ADMIN_EMAIL",
+      "password_env": "YANLUO_ADMIN_PASSWORD",
+      "token_env": "YANLUO_ADMIN_TOKEN"
     }
   ]
 }
@@ -175,4 +175,4 @@ Supported auth plugins:
 
 ## 6. Interactive API Exploration in Workbench
 
-Run `auon workbench ./my-api --port 4173` to inspect all discovered API routes, view extracted path/query/body schemas, switch between `guest` and authenticated accounts, send live requests, and view timing + response payloads side-by-side.
+Run `yanluo workbench ./my-api --port 4173` to inspect all discovered API routes, view extracted path/query/body schemas, switch between `guest` and authenticated accounts, send live requests, and view timing + response payloads side-by-side.

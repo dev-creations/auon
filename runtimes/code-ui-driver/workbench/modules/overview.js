@@ -278,7 +278,7 @@ export function renderOverview(root, ctx) {
     : "";
 
   // Quiet AI log note (so humans know deep triage is automatically available to AI agents)
-  const logPath = agentLogs?.failures_md_path || ".auon/logs/failures.md";
+  const logPath = agentLogs?.failures_md_path || ".yanluo/logs/failures.md";
   const aiLogHtml =
     h.totalFailed > 0 || agentLogs?.failures_md
       ? `<div class="ai-log-note">

@@ -1,6 +1,6 @@
 # User Stories (`@story`) & Automatic `@cleanup`
 
-User stories in Auon describe real end-to-end user journeys — written directly inside your application code using **native language comments**, executed in real browsers, and rendered into living product documentation.
+User stories in Yanluo describe real end-to-end user journeys — written directly inside your application code using **native language comments**, executed in real browsers, and rendered into living product documentation.
 
 ---
 
@@ -8,7 +8,7 @@ User stories in Auon describe real end-to-end user journeys — written directly
 
 Instead of maintaining fragile E2E specs in a separate `e2e/` folder that drifts out of sync with your code, place `@story` **directly at the end inside the function** that renders the page or mounts the view.
 
-Auon detects the enclosing function span, automatically resolves its URL route from your router/decorator, and binds the story to that route — **no extra file and no `@target` tag needed**.
+Yanluo detects the enclosing function span, automatically resolves its URL route from your router/decorator, and binds the story to that route — **no extra file and no `@target` tag needed**.
 
 ### Examples Across Languages
 
@@ -117,8 +117,8 @@ export default async function TasksPage() {
 | Tag | Required | Description | Example |
 |---|---|---|---|
 | `@story <title>` | Yes | Human-readable title (auto-generates a stable slug ID like `story_create_and_clean_up_a_task`) | `@story Create and clean up a task` |
-| `@feature <group>` | No | Groups stories in Workbench & `auon docs` (auto-inferred from route if omitted) | `@feature Tasks` |
-| `@as <role>` | No | Account role (`guest`, `user`, `admin`, or any account ID in `auon.config.json`) | `@as admin` |
+| `@feature <group>` | No | Groups stories in Workbench & `yanluo docs` (auto-inferred from route if omitted) | `@feature Tasks` |
+| `@as <role>` | No | Account role (`guest`, `user`, `admin`, or any account ID in `yanluo.config.json`) | `@as admin` |
 | `@target <route>` | No | Starting URL (auto-inferred from enclosing function when omitted!) | `@target /tasks` |
 
 ---
@@ -173,7 +173,7 @@ Use built-in and captured variables so parallel runs never collide on unique dat
 
 ## 6. Guaranteed `@cleanup` (`try / finally`)
 
-Every mutating story should clean up the records it creates. Auon executes `@cleanup` inside a guaranteed `try / finally` block using the **same authenticated browser context** — even if an assertion fails mid-story.
+Every mutating story should clean up the records it creates. Yanluo executes `@cleanup` inside a guaranteed `try / finally` block using the **same authenticated browser context** — even if an assertion fails mid-story.
 
 ### API Cleanup (Fastest & Recommended)
 
@@ -184,7 +184,7 @@ Every mutating story should clean up the records it creates. Auon executes `@cle
 ```
 
 - Without `-> <status>`, any `2xx` status passes.
-- If the story failed *before* `taskId` was captured, Auon automatically skips cleanup steps referencing unresolved `{{taskId}}` instead of firing malformed requests.
+- If the story failed *before* `taskId` was captured, Yanluo automatically skips cleanup steps referencing unresolved `{{taskId}}` instead of firing malformed requests.
 
 ### UI Cleanup (When No Delete API Exists)
 
@@ -200,4 +200,4 @@ Any `@step` command also works as a `@cleanup` command:
 
 ## 7. Multiple Stories in One Function or File
 
-You can place multiple `@story` blocks in the same function or file (separated by a blank line or separate comment blocks), for example a happy-path story and a validation-error story — Auon extracts and runs all of them independently.
+You can place multiple `@story` blocks in the same function or file (separated by a blank line or separate comment blocks), for example a happy-path story and a validation-error story — Yanluo extracts and runs all of them independently.

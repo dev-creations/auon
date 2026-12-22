@@ -1,4 +1,4 @@
-// Reference implementation of an external out-of-process `auon-driver-v1` driver over stdio JSON-RPC 2.0.
+// Reference implementation of an external out-of-process `yanluo-driver-v1` driver over stdio JSON-RPC 2.0.
 // Demonstrates the exact protocol spoken by e.g. a Unity C# bridge or a custom external driver.
 import readline from "node:readline";
 
@@ -22,7 +22,7 @@ function handle(req) {
         jsonrpc: "2.0",
         id,
         result: {
-          protocol_version: "auon-driver-v1",
+          protocol_version: "yanluo-driver-v1",
           driver_name: "mock-external-stdio-driver",
           active: true,
           branch_control: true,

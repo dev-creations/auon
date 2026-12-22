@@ -152,9 +152,9 @@ async function compileTailwindStylesheets(projectRoot, stylesheets) {
       ? `uid${process.getuid()}`
       : (process.env.USER || process.env.USERNAME || "local").replace(/[^a-zA-Z0-9_-]/g, "_")
   );
-  const baseCacheRoot = process.env.AUON_CACHE_DIR
-    ? path.resolve(process.env.AUON_CACHE_DIR)
-    : path.join(os.tmpdir(), `auon-cache-${userTag}`);
+  const baseCacheRoot = process.env.YANLUO_CACHE_DIR
+    ? path.resolve(process.env.YANLUO_CACHE_DIR)
+    : path.join(os.tmpdir(), `yanluo-cache-${userTag}`);
   const cacheDir = path.join(baseCacheRoot, "tailwind-css");
   fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") {
@@ -174,7 +174,7 @@ async function compileTailwindStylesheets(projectRoot, stylesheets) {
       const result = await postcss([tailwindPostcss({ base: projectRoot })]).process(s.raw, {
         from: s.abs,
       });
-      combined += `\n/* Auon Tailwind v4 compiled: ${s.rel} */\n` + result.css + "\n";
+      combined += `\n/* Yanluo Tailwind v4 compiled: ${s.rel} */\n` + result.css + "\n";
     } catch {
       return null;
     }
@@ -260,7 +260,7 @@ function createNextShimSource() {
 import React from "react";
 
 function rt() {
-  return globalThis.__AUON_RUNTIME__;
+  return globalThis.__YANLUO_RUNTIME__;
 }
 
 export function useRouter() {
@@ -299,8 +299,8 @@ export const RedirectType = { push: "push", replace: "replace" };
 export function redirect(href) {
   rt().navigate(href, "redirect");
   const err = new Error("NEXT_REDIRECT: " + String(href));
-  err.digest = "AUON_REDIRECT";
-  err.auonHref = String(href);
+  err.digest = "YANLUO_REDIRECT";
+  err.yanluoHref = String(href);
   throw err;
 }
 
@@ -311,21 +311,21 @@ export function permanentRedirect(href) {
 export function notFound() {
   rt().emitTrace("sync", "router", "notFound() triggered");
   const err = new Error("NEXT_NOT_FOUND");
-  err.digest = "AUON_NOT_FOUND";
+  err.digest = "YANLUO_NOT_FOUND";
   throw err;
 }
 
 export function forbidden() {
   rt().emitTrace("sync", "router", "forbidden() triggered");
   const err = new Error("NEXT_FORBIDDEN");
-  err.digest = "AUON_NOT_FOUND";
+  err.digest = "YANLUO_NOT_FOUND";
   throw err;
 }
 
 export function unauthorized() {
   rt().emitTrace("sync", "router", "unauthorized() triggered");
   const err = new Error("NEXT_UNAUTHORIZED");
-  err.digest = "AUON_NOT_FOUND";
+  err.digest = "YANLUO_NOT_FOUND";
   throw err;
 }
 
@@ -448,7 +448,7 @@ export default function Script() { return null; }
 function createReactI18nextShimSource(catalogs) {
   return `
 import React from "react";
-const AUON_I18N_CATALOGS = ${JSON.stringify(catalogs || {})};
+const YANLUO_I18N_CATALOGS = ${JSON.stringify(catalogs || {})};
 
 function lookupInCatalog(tree, key) {
   if (!tree || typeof tree !== "object") return undefined;
@@ -473,7 +473,7 @@ function interpolate(str, opts) {
 }
 
 function translateKey(lang, key, opts) {
-  const cat = AUON_I18N_CATALOGS[lang] || AUON_I18N_CATALOGS.en || Object.values(AUON_I18N_CATALOGS)[0];
+  const cat = YANLUO_I18N_CATALOGS[lang] || YANLUO_I18N_CATALOGS.en || Object.values(YANLUO_I18N_CATALOGS)[0];
   let val;
   if (cat) {
     if (opts && typeof opts === "object" && typeof opts.count === "number") {
@@ -500,7 +500,7 @@ function translateKey(lang, key, opts) {
 }
 
 export function useTranslation() {
-  const rt = globalThis.__AUON_RUNTIME__;
+  const rt = globalThis.__YANLUO_RUNTIME__;
   // Subscribe so locale changes re-render immediately
   if (rt && rt.useRouteState) {
     try { rt.useRouteState(); } catch {}
@@ -513,7 +513,7 @@ export function useTranslation() {
       resolvedLanguage: lang,
       changeLanguage: async (next) => { if (rt?.setLocale) rt.setLocale(next); },
       exists: (k) => {
-        const cat = AUON_I18N_CATALOGS[lang] || AUON_I18N_CATALOGS.en;
+        const cat = YANLUO_I18N_CATALOGS[lang] || YANLUO_I18N_CATALOGS.en;
         return Boolean(cat && lookupInCatalog(cat, k) !== undefined);
       },
     },
@@ -542,9 +542,9 @@ function isAsyncFn(fn) {
 
 function wrap(origFn) {
   if (typeof origFn !== "function") return origFn;
-  return function auonJsx(type, props, ...rest) {
-    if (isAsyncFn(type) && globalThis.__AUON_ASYNC_RSC_WRAPPER__) {
-      return origFn(globalThis.__AUON_ASYNC_RSC_WRAPPER__, { __auonFn: type, __auonProps: props || {} }, ...rest);
+  return function yanluoJsx(type, props, ...rest) {
+    if (isAsyncFn(type) && globalThis.__YANLUO_ASYNC_RSC_WRAPPER__) {
+      return origFn(globalThis.__YANLUO_ASYNC_RSC_WRAPPER__, { __yanluoFn: type, __yanluoProps: props || {} }, ...rest);
     }
     return origFn(type, props, ...rest);
   };
@@ -637,7 +637,7 @@ function makeModelProxy(modelName) {
       if (method === "aggregate") return async () => ({ _count: { _all: sample.length }, _sum: {}, _avg: {}, _min: {}, _max: {} });
       if (method === "groupBy") return async () => [];
       if (method === "createMany" || method === "updateMany" || method === "deleteMany") return async () => ({ count: 0 });
-      return async (args) => (sample[0] ? structuredClone(sample[0]) : { id: "auon_1", ...(args?.data || {}) });
+      return async (args) => (sample[0] ? structuredClone(sample[0]) : { id: "yanluo_1", ...(args?.data || {}) });
     },
   });
 }
@@ -706,7 +706,7 @@ function createPrismaGeneratedStubSource(originalPath) {
 function createServerAuthStubSource() {
   return `
 function demoSession() {
-  if (globalThis.process?.env?.AUON_AUTH_STATE === "guest") return null;
+  if (globalThis.process?.env?.YANLUO_AUTH_STATE === "guest") return null;
   return {
     user: {
       id: "user_demo",
@@ -739,7 +739,7 @@ function createGenericServerModuleStub(originalPath) {
   const lines = [
     `// Deterministic server module stub for browser RSC sandbox`,
     `function demoSession() {`,
-    `  if (globalThis.process?.env?.AUON_AUTH_STATE === "guest") return null;`,
+    `  if (globalThis.process?.env?.YANLUO_AUTH_STATE === "guest") return null;`,
     `  return { user: { id: "user_demo", name: "Ada Learner", email: "ada@example.com", appRole: "ADMIN", image: null }, session: { id: "sess_demo" } };`,
     `}`,
     `function makeStub(name) {`,
@@ -834,7 +834,7 @@ function createServerActionModuleShim(originalPath) {
   const exported = extractExportedNames(src);
   const lines = [
     `// Deterministic "use server" action boundary shim (prevents Prisma/Node leaks in the browser)`,
-    `function rt() { return globalThis.__AUON_RUNTIME__; }`,
+    `function rt() { return globalThis.__YANLUO_RUNTIME__; }`,
   ];
   for (const fn of exported) {
     lines.push(`
@@ -851,8 +851,8 @@ function createEffectModuleShim(effectsForFile, originalPath) {
     return createServerActionModuleShim(originalPath);
   }
   const lines = [
-    `// Deterministic effect boundary shim (generated by Auon)`,
-    `function rt() { return globalThis.__AUON_RUNTIME__; }`,
+    `// Deterministic effect boundary shim (generated by Yanluo)`,
+    `function rt() { return globalThis.__YANLUO_RUNTIME__; }`,
     `function createInterceptProxy(prefix) {`,
     `  const target = async (...args) => rt().invokeEffect(prefix, args);`,
     `  return new Proxy(target, {`,
@@ -892,7 +892,7 @@ function createEffectModuleShim(effectsForFile, originalPath) {
     const untouched = [...exported].filter((n) => !fnNames.has(n) && !proxyRoots.has(n));
     if (untouched.length > 0) {
       lines.unshift(
-        `export { ${untouched.join(", ")} } from ${JSON.stringify(originalPath + "?auon-orig")};`
+        `export { ${untouched.join(", ")} } from ${JSON.stringify(originalPath + "?yanluo-orig")};`
       );
     }
   }
@@ -945,7 +945,7 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
       fs.existsSync(headerPath) &&
       fs.existsSync(footerPath)
     ) {
-      layoutChromeImports = `import AuonLayoutHeader from ${JSON.stringify(headerPath)};\nimport AuonLayoutFooter from ${JSON.stringify(footerPath)};`;
+      layoutChromeImports = `import YanluoLayoutHeader from ${JSON.stringify(headerPath)};\nimport YanluoLayoutFooter from ${JSON.stringify(footerPath)};`;
       wrapWithAppChrome = true;
     }
     routeMapEntries = `  ${JSON.stringify(selectedPage.route)}: { Component: SelectedPageComp, name: ${JSON.stringify(selectedPage.component_name || selectedPage.route)}, filePath: ${JSON.stringify(selectedPage.file_path)}, dynamicParams: ${JSON.stringify(selectedPage.dynamic_params || [])}, isPageMount: true, isComponentMount: false, wrapWithAppChrome: ${JSON.stringify(wrapWithAppChrome)} }`;
@@ -964,8 +964,8 @@ function createDeterministicRuntimeSource(manifest, hasCompiledTailwind) {
             if (provFile && provFile !== absFile) {
               const provSrc = fs.readFileSync(provFile, "utf8");
               if (/export\s+default\s+function\b/.test(provSrc)) {
-                providerImports.push(`import AuonCompProvider_${i} from ${JSON.stringify(provFile)};`);
-                compWrappers[i] = `AuonCompProvider_${i}`;
+                providerImports.push(`import YanluoCompProvider_${i} from ${JSON.stringify(provFile)};`);
+                compWrappers[i] = `YanluoCompProvider_${i}`;
               }
             }
           }
@@ -1027,7 +1027,7 @@ ${routeImports}
 
 const HAS_COMPILED_TAILWIND = ${JSON.stringify(Boolean(hasCompiledTailwind))};
 if (HAS_COMPILED_TAILWIND && typeof document !== "undefined" && document.documentElement) {
-  document.documentElement.dataset.auonTailwind = "1";
+  document.documentElement.dataset.yanluoTailwind = "1";
 }
 
 const MANIFEST = ${JSON.stringify(manifest)};
@@ -1055,12 +1055,12 @@ function NotFoundCard({ route }) {
   );
 }
 
-function AuonAsyncRsc({ __auonFn, __auonProps }) {
+function YanluoAsyncRsc({ __yanluoFn, __yanluoProps }) {
   const [state, setState] = useState({ status: "loading", node: null, error: null });
   const propsKey = (() => {
     try {
-      const lang = globalThis.__AUON_RUNTIME__?.routeParams?.lang || "en";
-      const epoch = globalThis.__AUON_RUNTIME__?.resetEpoch || 0;
+      const lang = globalThis.__YANLUO_RUNTIME__?.routeParams?.lang || "en";
+      const epoch = globalThis.__YANLUO_RUNTIME__?.resetEpoch || 0;
       return \`\${lang}_\${epoch}\`;
     } catch { return "0"; }
   })();
@@ -1069,13 +1069,13 @@ function AuonAsyncRsc({ __auonFn, __auonProps }) {
     let alive = true;
     (async () => {
       try {
-        const res = await __auonFn(__auonProps || {});
+        const res = await __yanluoFn(__yanluoProps || {});
         if (alive) setState({ status: "ok", node: res, error: null });
       } catch (err) {
         if (!alive) return;
-        if (err && err.digest === "AUON_NOT_FOUND") {
+        if (err && err.digest === "YANLUO_NOT_FOUND") {
           setState({ status: "not_found", node: null, error: null });
-        } else if (err && err.digest === "AUON_REDIRECT") {
+        } else if (err && err.digest === "YANLUO_REDIRECT") {
           setState({ status: "redirect", node: null, error: null });
         } else {
           setState({ status: "error", node: null, error: err });
@@ -1083,13 +1083,13 @@ function AuonAsyncRsc({ __auonFn, __auonProps }) {
       }
     })();
     return () => { alive = false; };
-  }, [__auonFn, propsKey]);
+  }, [__yanluoFn, propsKey]);
 
   if (state.status === "loading") {
     return React.createElement("div", { style: { padding: "24px", fontFamily: "monospace", fontSize: "12px", opacity: 0.6 } }, "Loading deterministic server component…");
   }
   if (state.status === "not_found") {
-    return React.createElement(NotFoundCard, { route: globalThis.__AUON_RUNTIME__?.getSnapshot?.().route || "/" });
+    return React.createElement(NotFoundCard, { route: globalThis.__YANLUO_RUNTIME__?.getSnapshot?.().route || "/" });
   }
   if (state.status === "redirect") {
     return null;
@@ -1100,7 +1100,7 @@ function AuonAsyncRsc({ __auonFn, __auonProps }) {
   return state.node || null;
 }
 
-globalThis.__AUON_ASYNC_RSC_WRAPPER__ = AuonAsyncRsc;
+globalThis.__YANLUO_ASYNC_RSC_WRAPPER__ = YanluoAsyncRsc;
 
 function parseHref(href) {
   const raw = String(href || "/");
@@ -1176,11 +1176,11 @@ class DeterministicRuntime {
       }
       const reqArg = parsedBody !== undefined ? { method, url: rawUrl, body: parsedBody } : { method, url: rawUrl };
       const result = await rt.invokeEffect(key, [reqArg], { isFetch: true });
-      if (result && result._auonHttp) {
-        if (result._auonHttp.networkError) {
+      if (result && result._yanluoHttp) {
+        if (result._yanluoHttp.networkError) {
           throw new TypeError("Failed to fetch (simulated network_error)");
         }
-        return createFakeResponse(result._auonHttp);
+        return createFakeResponse(result._yanluoHttp);
       }
       return createFakeResponse({ status: 200, body: result });
     };
@@ -1253,10 +1253,10 @@ class DeterministicRuntime {
     }
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
       try {
-        window.parent.postMessage({ source: "auon-sandbox", type: "state", snapshot: snap }, "*");
+        window.parent.postMessage({ source: "yanluo-sandbox", type: "state", snapshot: snap }, "*");
       } catch {
         try {
-          window.parent.postMessage({ source: "auon-sandbox", type: "state", snapshot: JSON.parse(JSON.stringify(snap)) }, "*");
+          window.parent.postMessage({ source: "yanluo-sandbox", type: "state", snapshot: JSON.parse(JSON.stringify(snap)) }, "*");
         } catch {}
       }
     }
@@ -1410,7 +1410,7 @@ class DeterministicRuntime {
               const body = looksLikeList
                 ? []
                 : { ok: true, status: "ok", authenticated: false, needs_setup: false, oidc_enabled: false };
-              sel = { outcome: "ok", payload: { _auonHttp: { status: 200, body } } };
+              sel = { outcome: "ok", payload: { _yanluoHttp: { status: 200, body } } };
             } else if (effectName.includes("getSession")) {
               sel = { outcome: "ok", payload: { data: { user: { id: "«session.userId»", appRole: "USER" } }, error: null } };
             } else if (effectName.includes(".")) {
@@ -1435,9 +1435,9 @@ class DeterministicRuntime {
       ? effDef.outcomes
       : opts.isFetch
         ? [
-            { name: "ok", fields: [], symbolic_payload: { _auonHttp: { status: 200, body: { status: "ok", ok: true } } } },
-            { name: "error", fields: [], symbolic_payload: { _auonHttp: { status: 400, body: { error: { code: "error", message: "«error.message»" } } } } },
-            { name: "network_error", fields: [], symbolic_payload: { _auonHttp: { networkError: true } } },
+            { name: "ok", fields: [], symbolic_payload: { _yanluoHttp: { status: 200, body: { status: "ok", ok: true } } } },
+            { name: "error", fields: [], symbolic_payload: { _yanluoHttp: { status: 400, body: { error: { code: "error", message: "«error.message»" } } } } },
+            { name: "network_error", fields: [], symbolic_payload: { _yanluoHttp: { networkError: true } } },
           ]
         : [
             { name: "ok", fields: [], symbolic_payload: { data: { user: { id: "«ok.userId»", appRole: "USER" } }, error: null } },
@@ -1553,17 +1553,17 @@ class SandboxErrorBoundary extends React.Component {
     return { error };
   }
   componentDidCatch(error) {
-    if (error && (error.digest === "AUON_NOT_FOUND" || error.digest === "AUON_REDIRECT")) return;
+    if (error && (error.digest === "YANLUO_NOT_FOUND" || error.digest === "YANLUO_REDIRECT")) return;
     const msg = error?.message || String(error);
-    globalThis.__AUON_RUNTIME__.uncaughtError = msg;
-    globalThis.__AUON_RUNTIME__.emitTrace("async", "error", \`Uncaught React Error: \${msg}\`);
+    globalThis.__YANLUO_RUNTIME__.uncaughtError = msg;
+    globalThis.__YANLUO_RUNTIME__.emitTrace("async", "error", \`Uncaught React Error: \${msg}\`);
   }
   render() {
     if (this.state.error) {
-      if (this.state.error.digest === "AUON_NOT_FOUND") {
-        return React.createElement(NotFoundCard, { route: globalThis.__AUON_RUNTIME__?.getSnapshot?.().route || "/" });
+      if (this.state.error.digest === "YANLUO_NOT_FOUND") {
+        return React.createElement(NotFoundCard, { route: globalThis.__YANLUO_RUNTIME__?.getSnapshot?.().route || "/" });
       }
-      if (this.state.error.digest === "AUON_REDIRECT") {
+      if (this.state.error.digest === "YANLUO_REDIRECT") {
         return null;
       }
       return React.createElement(
@@ -1598,7 +1598,7 @@ function buildPageProps(entry, rt) {
 }
 
 function DeterministicAppShell() {
-  const rt = globalThis.__AUON_RUNTIME__;
+  const rt = globalThis.__YANLUO_RUNTIME__;
   const [snap, setSnap] = useState(() => rt.getSnapshot());
 
   useEffect(() => {
@@ -1611,7 +1611,7 @@ function DeterministicAppShell() {
     const obs = new MutationObserver(() => {
       if (typeof window !== "undefined" && window.parent && window.parent !== window) {
         try {
-          window.parent.postMessage({ source: "auon-sandbox", type: "state", snapshot: rt.getSnapshot() }, "*");
+          window.parent.postMessage({ source: "yanluo-sandbox", type: "state", snapshot: rt.getSnapshot() }, "*");
         } catch {}
       }
     });
@@ -1637,7 +1637,7 @@ function DeterministicAppShell() {
             style: { padding: "8px 14px", borderRadius: "8px", border: "1px solid var(--border, #cbd5e1)", background: "var(--primary, #0f172a)", color: "var(--primary-foreground, #fff)", fontSize: "13px", fontWeight: 600, cursor: "pointer" },
             onClick: () => {
               if (typeof window !== "undefined" && window.parent && window.parent !== window) {
-                window.parent.postMessage({ source: "auon-sandbox", type: "open_page_route", route: snap.route }, "*");
+                window.parent.postMessage({ source: "yanluo-sandbox", type: "open_page_route", route: snap.route }, "*");
               }
             },
           },
@@ -1652,15 +1652,15 @@ function DeterministicAppShell() {
     const lang = rt.routeParams?.lang || "en";
     const isAsync = typeof entry.Component === "function" && entry.Component.constructor?.name === "AsyncFunction";
     const pageBody = isAsync
-      ? React.createElement(AuonAsyncRsc, { __auonFn: entry.Component, __auonProps: pageProps })
+      ? React.createElement(YanluoAsyncRsc, { __yanluoFn: entry.Component, __yanluoProps: pageProps })
       : React.createElement(entry.Component, pageProps);
     const wrapped = entry.wrapWithAppChrome
       ? React.createElement(
           "div",
           { className: "min-h-screen flex flex-col bg-background text-foreground" },
-          React.createElement(AuonAsyncRsc, { __auonFn: AuonLayoutHeader, __auonProps: { locale: lang } }),
+          React.createElement(YanluoAsyncRsc, { __yanluoFn: YanluoLayoutHeader, __yanluoProps: { locale: lang } }),
           React.createElement("div", { className: "flex-1 flex flex-col" }, pageBody),
-          React.createElement(AuonAsyncRsc, { __auonFn: AuonLayoutFooter, __auonProps: { locale: lang } })
+          React.createElement(YanluoAsyncRsc, { __yanluoFn: YanluoLayoutFooter, __yanluoProps: { locale: lang } })
         )
       : pageBody;
     return React.createElement(
@@ -1712,7 +1712,7 @@ function DeterministicAppShell() {
     if (props.post && typeof props.post === "object") props.post = reviveDateProps(props.post);
     const isAsync = typeof entry.Component === "function" && entry.Component.constructor?.name === "AsyncFunction";
     const compEl = isAsync
-      ? React.createElement(AuonAsyncRsc, { __auonFn: entry.Component, __auonProps: props })
+      ? React.createElement(YanluoAsyncRsc, { __yanluoFn: entry.Component, __yanluoProps: props })
       : React.createElement(entry.Component, props);
     return React.createElement(
       SandboxErrorBoundary,
@@ -1778,27 +1778,27 @@ function findStoryElement(doc, target) {
 }
 
 function defaultStoryOutcomePayload(effectName, outcomeName) {
-  if (outcomeName === "network_error") return { _auonHttp: { networkError: true } };
+  if (outcomeName === "network_error") return { _yanluoHttp: { networkError: true } };
   if (outcomeName === "ok") {
     if (String(effectName).includes("/api/decks") && String(effectName).startsWith("GET ")) {
-      return { _auonHttp: { status: 200, body: { decks: [{ id: "deck-1", name: "HSK 1 Basics", containsVocable: false }] } } };
+      return { _yanluoHttp: { status: 200, body: { decks: [{ id: "deck-1", name: "HSK 1 Basics", containsVocable: false }] } } };
     }
     if (String(effectName) === "POST /api/decks") {
-      return { _auonHttp: { status: 200, body: { deckId: "deck-new-1" } } };
+      return { _yanluoHttp: { status: 200, body: { deckId: "deck-new-1" } } };
     }
     if (String(effectName) === "POST /api/subscription") {
-      return { _auonHttp: { status: 200, body: { url: "/en/subscription?success=1" } } };
+      return { _yanluoHttp: { status: 200, body: { url: "/en/subscription?success=1" } } };
     }
-    return { _auonHttp: { status: 200, body: { ok: true, status: "ok" } } };
+    return { _yanluoHttp: { status: 200, body: { ok: true, status: "ok" } } };
   }
-  return { _auonHttp: { status: 400, body: { error: { code: outcomeName, message: outcomeName } } } };
+  return { _yanluoHttp: { status: 400, body: { error: { code: outcomeName, message: outcomeName } } } };
 }
 
 async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const post = (payload) => {
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
-      try { window.parent.postMessage({ source: "auon-sandbox", ...payload }, "*"); } catch {}
+      try { window.parent.postMessage({ source: "yanluo-sandbox", ...payload }, "*"); } catch {}
     }
   };
   const prevMode = runtime.mode;
@@ -1915,7 +1915,7 @@ async function runLiveStoryInSandbox(runtime, story, stepDelayMs = 340) {
 
 export function mountSandbox(container) {
   const runtime = new DeterministicRuntime();
-  globalThis.__AUON_RUNTIME__ = runtime;
+  globalThis.__YANLUO_RUNTIME__ = runtime;
   const root = createRoot(container);
   root.render(React.createElement(DeterministicAppShell));
 
@@ -1923,7 +1923,7 @@ export function mountSandbox(container) {
     window.addEventListener("message", (event) => {
       if (window.parent && event.source !== window.parent) return;
       const msg = event.data;
-      if (!msg || msg.target !== "auon-sandbox") return;
+      if (!msg || msg.target !== "yanluo-sandbox") return;
       if (msg.cmd === "set_mode") runtime.setMode(msg.mode);
       else if (msg.cmd === "set_preselect") runtime.setPreselect(msg.effectName, msg.selection);
       else if (msg.cmd === "set_oneshot") runtime.setOneShot(msg.effectName, msg.selection);
@@ -1958,7 +1958,7 @@ export function mountSandbox(container) {
 }
 
 if (typeof document !== "undefined" && typeof module === "undefined") {
-  const mountEl = document.getElementById("auon-sandbox-root");
+  const mountEl = document.getElementById("yanluo-sandbox-root");
   if (mountEl) {
     const { runtime } = mountSandbox(mountEl);
     setTimeout(() => runtime.notify(), 50);
@@ -2013,7 +2013,7 @@ function writeBundleMeta(outDir, sig, metafile, headlessOnly, browserOnly) {
   const metaFile = path.join(outDir, headlessOnly ? "headless.meta.json" : browserOnly ? "browser.meta.json" : "bundle.meta.json");
   const tracked = [];
   for (const inputKey of Object.keys(metafile?.inputs || {})) {
-    if (inputKey.includes(":") || inputKey.endsWith("_auon_entry.jsx")) continue;
+    if (inputKey.includes(":") || inputKey.endsWith("_yanluo_entry.jsx")) continue;
     const abs = path.resolve(process.cwd(), inputKey);
     if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       const st = fs.statSync(abs);
@@ -2071,22 +2071,22 @@ export async function buildBundle({ manifest, outDir, headlessOnly = false, brow
   }
 
   const entrySource = createDeterministicRuntimeSource(manifest, hasCompiledTailwind);
-  const virtualEntryPath = path.join(resolvedOutDir, "_auon_entry.jsx");
+  const virtualEntryPath = path.join(resolvedOutDir, "_yanluo_entry.jsx");
   fs.writeFileSync(virtualEntryPath, entrySource, "utf8");
 
   const NODE_AND_SERVER_PKG_RE = /^(?:node:|fs$|fs\/|path$|crypto$|os$|stream$|http$|https$|net$|tls$|zlib$|child_process$|async_hooks$|worker_threads$|perf_hooks$|dns$|url$|util$|buffer$|events$|pg$|pg-pool$|stripe$|better-auth(\/.*)?$|resend$|@sentry\/node$|sharp$|@prisma\/client$|@prisma\/adapter-pg$|ioredis$|bcryptjs$|nodemailer$|@aws-sdk\/.*$|openai$|@google\/.*$|jose$|argon2$|pino$)/;
 
-  const auonPlugin = {
-    name: "auon-deterministic-nextjs",
+  const yanluoPlugin = {
+    name: "yanluo-deterministic-nextjs",
     setup(build) {
       // 0. Unify React / React-DOM to a single physical package copy (+ Async RSC bridge for page mode!)
       build.onResolve({ filter: /^(react|react-dom)(\/.*)?$/ }, (a) => {
         const sub = a.path;
-        if (a.namespace === "auon-jsx-bridge") {
+        if (a.namespace === "yanluo-jsx-bridge") {
           return { path: path.join(reactBaseModules, "react", sub === "react/jsx-dev-runtime" ? "jsx-dev-runtime.js" : "jsx-runtime.js") };
         }
         if (hasServerComponents && (sub === "react/jsx-runtime" || sub === "react/jsx-dev-runtime")) {
-          return { path: sub, namespace: "auon-jsx-bridge" };
+          return { path: sub, namespace: "yanluo-jsx-bridge" };
         }
         let resolved = null;
         if (sub === "react") resolved = path.join(reactBaseModules, "react", "index.js");
@@ -2100,7 +2100,7 @@ export async function buildBundle({ manifest, outDir, headlessOnly = false, brow
         return null;
       });
 
-      build.onLoad({ filter: /.*/, namespace: "auon-jsx-bridge" }, (a) => {
+      build.onLoad({ filter: /.*/, namespace: "yanluo-jsx-bridge" }, (a) => {
         const realPath = path.join(
           reactBaseModules,
           "react",
@@ -2116,71 +2116,71 @@ export async function buildBundle({ manifest, outDir, headlessOnly = false, brow
       // 1. Virtualize Next.js built-ins & server-only imports
       build.onResolve({ filter: /^next\/(navigation|link|router)$/ }, (a) => ({
         path: a.path,
-        namespace: "auon-next-shim",
+        namespace: "yanluo-next-shim",
       }));
       build.onResolve({ filter: /^next\/image$/ }, (a) => ({
         path: a.path,
-        namespace: "auon-next-image",
+        namespace: "yanluo-next-image",
       }));
       build.onResolve({ filter: /^next\/dynamic$/ }, (a) => ({
         path: a.path,
-        namespace: "auon-next-dynamic",
+        namespace: "yanluo-next-dynamic",
       }));
       build.onResolve({ filter: /^next\/font(\/.*)?$/ }, (a) => ({
         path: a.path,
-        namespace: "auon-next-font",
+        namespace: "yanluo-next-font",
       }));
       build.onResolve({ filter: /^(next\/(headers|cache|script|server)|server-only)$/ }, (a) => ({
         path: a.path,
-        namespace: "auon-next-server",
+        namespace: "yanluo-next-server",
       }));
       build.onResolve({ filter: /^react-i18next$/ }, (a) => ({
         path: a.path,
-        namespace: "auon-i18next",
+        namespace: "yanluo-i18next",
       }));
       build.onResolve({ filter: /^better-auth\/react$/ }, (a) => ({
         path: a.path,
-        namespace: "auon-better-auth-react",
+        namespace: "yanluo-better-auth-react",
       }));
       build.onResolve({ filter: NODE_AND_SERVER_PKG_RE }, (a) => ({
         path: a.path,
-        namespace: "auon-node-stub",
+        namespace: "yanluo-node-stub",
       }));
 
-      build.onLoad({ filter: /.*/, namespace: "auon-next-shim" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-next-shim" }, () => ({
         contents: createNextShimSource(),
         loader: "jsx",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-next-image" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-next-image" }, () => ({
         contents: createNextImageShimSource(),
         loader: "jsx",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-next-dynamic" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-next-dynamic" }, () => ({
         contents: createNextDynamicShimSource(),
         loader: "jsx",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-next-font" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-next-font" }, () => ({
         contents: createNextFontShimSource(),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-next-server" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-next-server" }, () => ({
         contents: createNextServerStubSource(),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-i18next" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-i18next" }, () => ({
         contents: createReactI18nextShimSource(i18nCatalogs),
         loader: "jsx",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-better-auth-react" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-better-auth-react" }, () => ({
         contents: `
 function makeProxy(prefix) {
-  const fn = async (...args) => globalThis.__AUON_RUNTIME__?.invokeEffect?.(prefix, args) ?? { data: { user: { id: "user_demo", appRole: "USER" } }, error: null };
+  const fn = async (...args) => globalThis.__YANLUO_RUNTIME__?.invokeEffect?.(prefix, args) ?? { data: { user: { id: "user_demo", appRole: "USER" } }, error: null };
   return new Proxy(fn, {
     get(_t, prop) {
       if (typeof prop === "symbol" || prop === "then" || prop === "$$typeof") return undefined;
@@ -2198,7 +2198,7 @@ export default { createAuthClient };
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-node-stub" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-node-stub" }, () => ({
         contents: `
 const p = new Proxy(function(){ return null; }, { get: (_t, k) => (typeof k === "symbol" || k === "then" ? undefined : p) });
 export function createHash() {
@@ -2250,9 +2250,9 @@ export default p;
         resolveDir: projectRoot,
       }));
 
-      // 2. Bypass query for partial module interception (`?auon-orig`)
-      build.onResolve({ filter: /\?auon-orig$/ }, (a) => ({
-        path: a.path.replace(/\?auon-orig$/, ""),
+      // 2. Bypass query for partial module interception (`?yanluo-orig`)
+      build.onResolve({ filter: /\?yanluo-orig$/ }, (a) => ({
+        path: a.path.replace(/\?yanluo-orig$/, ""),
       }));
 
       // 3. CSS handling (already compiled by Tailwind v4 or sanitized for esbuild)
@@ -2270,7 +2270,7 @@ export default p;
 
       // 4. Resolve tsconfig path aliases AND intercept effect/server boundaries!
       build.onResolve({ filter: /.*/ }, (a) => {
-        if (a.path.endsWith("?auon-orig")) return null;
+        if (a.path.endsWith("?yanluo-orig")) return null;
 
         let resolvedAbs = resolveTsAlias(a.path, projectRoot, tsconfigPaths);
         const matchedAlias = Boolean(resolvedAbs);
@@ -2285,29 +2285,29 @@ export default p;
 
           // Always intercept Prisma DB & generated Prisma client cleanly
           if (norm.endsWith("/prisma/db.ts") || norm.endsWith("/prisma/db.js") || a.path === "@/prisma/db") {
-            return { path: resolvedAbs, namespace: "auon-prisma-db" };
+            return { path: resolvedAbs, namespace: "yanluo-prisma-db" };
           }
           if (norm.includes("/generated/prisma")) {
-            return { path: resolvedAbs, namespace: "auon-prisma-generated" };
+            return { path: resolvedAbs, namespace: "yanluo-prisma-generated" };
           }
 
           if (effectsByModule.has(key)) {
             return {
               path: key,
-              namespace: "auon-effect-boundary",
+              namespace: "yanluo-effect-boundary",
             };
           }
           if (/\.(ts|tsx|js|mjs)$/.test(resolvedAbs) && isUseServerModule(resolvedAbs)) {
             return {
               path: resolvedAbs,
-              namespace: "auon-server-action",
+              namespace: "yanluo-server-action",
             };
           }
           // For full-page & Server-Component mounts, intercept ONLY infra boundaries (auth/DB/Node packages),
-          // NOT business/domain services — let real `services/*.ts` run against `auon-prisma-db` so returned shapes are 100% real!
+          // NOT business/domain services — let real `services/*.ts` run against `yanluo-prisma-db` so returned shapes are 100% real!
           if (hasServerComponents) {
             if (norm.endsWith("/services/auth/index.ts") || a.path === "@/services/auth") {
-              return { path: resolvedAbs, namespace: "auon-server-auth" };
+              return { path: resolvedAbs, namespace: "yanluo-server-auth" };
             }
           }
           if (matchedAlias) {
@@ -2318,32 +2318,32 @@ export default p;
         return null;
       });
 
-      build.onLoad({ filter: /.*/, namespace: "auon-prisma-db" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-prisma-db" }, () => ({
         contents: createPrismaDbStubSource(),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-prisma-generated" }, (a) => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-prisma-generated" }, (a) => ({
         contents: createPrismaGeneratedStubSource(a.path),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-server-auth" }, () => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-server-auth" }, () => ({
         contents: createServerAuthStubSource(),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-server-module" }, (a) => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-server-module" }, (a) => ({
         contents: createGenericServerModuleStub(a.path),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-server-action" }, (a) => ({
+      build.onLoad({ filter: /.*/, namespace: "yanluo-server-action" }, (a) => ({
         contents: createServerActionModuleShim(a.path),
         loader: "js",
         resolveDir: projectRoot,
       }));
-      build.onLoad({ filter: /.*/, namespace: "auon-effect-boundary" }, (a) => {
+      build.onLoad({ filter: /.*/, namespace: "yanluo-effect-boundary" }, (a) => {
         const effs = effectsByModule.get(a.path) || [];
         const orig = originalPathByKey.get(a.path) || null;
         return {
@@ -2373,7 +2373,7 @@ export default p;
     bundle: true,
     jsx: "automatic",
     nodePaths: [path.join(projectRoot, "node_modules"), path.join(__dirname, "node_modules")],
-    plugins: [auonPlugin],
+    plugins: [yanluoPlugin],
     define: defineMap,
     logLevel: "silent",
   };

@@ -2,7 +2,7 @@
 import {
   fetchState,
   fetchConfigBundle,
-  postAuonConfig,
+  postYanluoConfig,
   fetchBrowserEngines,
   fetchLatestAgentLogs,
   fetchHistory,
@@ -159,7 +159,7 @@ function updateTopbarAndRailCounts() {
   const h = computeHealthSummary(state);
 
   elProjectName.textContent = spec.project_name || "Project";
-  document.title = `Auon · ${spec.project_name || "Workbench"}`;
+  document.title = `Yanluo · ${spec.project_name || "Workbench"}`;
 
   if (spec.runtime?.name) {
     const ver = spec.runtime.version ? ` ${spec.runtime.version}` : "";
@@ -464,7 +464,7 @@ function renderMainView() {
       cases: state.spec?.logic_cases || [],
       results: state.logic_report?.results || [],
       running: Boolean(verifyJob?.running),
-      onRunLogic: () => triggerFullVerify({ engine: "auon-core" }),
+      onRunLogic: () => triggerFullVerify({ engine: "yanluo-core" }),
     });
     return;
   }
@@ -515,11 +515,11 @@ function renderMainView() {
       onSaveConfig: async (nextCfg) => {
         settingsSaving = true;
         renderMainView();
-        const res = await postAuonConfig(nextCfg);
+        const res = await postYanluoConfig(nextCfg);
         settingsSaving = false;
         if (res.ok) {
           configData = res.data?.config || nextCfg;
-          showToast("Saved auon.config.json", "pass");
+          showToast("Saved yanluo.config.json", "pass");
           await refreshAllData();
         } else {
           showToast(`Failed to save config: ${res.data?.error || "Unknown error"}`, "fail");
@@ -529,7 +529,7 @@ function renderMainView() {
       onSaveSnapshot: async () => {
         const res = await saveSnapshot();
         if (res.ok) {
-          showToast("Updated auon.snapshot.json", "pass");
+          showToast("Updated yanluo.snapshot.json", "pass");
           await refreshAllData();
         } else {
           showToast(`Snapshot failed: ${res.data?.error || "Unknown error"}`, "fail");
@@ -607,12 +607,12 @@ function renderSandboxEffectsPanel() {
       const out = btn.getAttribute("data-preselect-out") || "ok";
       const payload =
         out === "network_error"
-          ? { _auonHttp: { networkError: true } }
+          ? { _yanluoHttp: { networkError: true } }
           : out === "error"
-            ? { _auonHttp: { status: 400, body: { error: "Simulated error" } } }
-            : { _auonHttp: { status: 200, body: { ok: true, status: "ok", authenticated: false, needs_setup: false } } };
+            ? { _yanluoHttp: { status: 400, body: { error: "Simulated error" } } }
+            : { _yanluoHttp: { status: 200, body: { ok: true, status: "ok", authenticated: false, needs_setup: false } } };
       elSandboxIframe.contentWindow?.postMessage(
-        { target: "auon-sandbox", cmd: "set_preselect", effectName: eff, selection: { outcome: out, payload } },
+        { target: "yanluo-sandbox", cmd: "set_preselect", effectName: eff, selection: { outcome: out, payload } },
         "*"
       );
       showToast(`Preselected "${out}" for ${eff} — click Reset to replay`, "pass");
@@ -798,24 +798,24 @@ elBtnWatch.addEventListener("click", async () => {
 
 document.getElementById("sandbox-mode")?.addEventListener("change", (e) => {
   sandboxMode = /** @type {HTMLSelectElement} */ (e.target).value;
-  elSandboxIframe.contentWindow?.postMessage({ target: "auon-sandbox", cmd: "set_mode", mode: sandboxMode }, "*");
+  elSandboxIframe.contentWindow?.postMessage({ target: "yanluo-sandbox", cmd: "set_mode", mode: sandboxMode }, "*");
 });
 
 document.getElementById("sandbox-locale")?.addEventListener("change", (e) => {
   const locale = /** @type {HTMLSelectElement} */ (e.target).value;
-  elSandboxIframe.contentWindow?.postMessage({ target: "auon-sandbox", cmd: "set_locale", locale }, "*");
+  elSandboxIframe.contentWindow?.postMessage({ target: "yanluo-sandbox", cmd: "set_locale", locale }, "*");
 });
 
 document.getElementById("btn-sandbox-reset")?.addEventListener("click", () => {
   elInterceptGate.classList.add("hidden");
-  elSandboxIframe.contentWindow?.postMessage({ target: "auon-sandbox", cmd: "reset" }, "*");
+  elSandboxIframe.contentWindow?.postMessage({ target: "yanluo-sandbox", cmd: "reset" }, "*");
 });
 
 // Sandbox runtime state & Effect Intercept Gate messages
 window.addEventListener("message", (ev) => {
   if (!elSandboxIframe.contentWindow || ev.source !== elSandboxIframe.contentWindow) return;
   const msg = ev.data;
-  if (!msg || typeof msg !== "object" || msg.source !== "auon-sandbox") return;
+  if (!msg || typeof msg !== "object" || msg.source !== "yanluo-sandbox") return;
 
   if (msg.type === "state" && msg.snapshot) {
     lastSandboxSnapshot = msg.snapshot;
@@ -824,7 +824,7 @@ window.addEventListener("message", (ev) => {
 
     // Sync user's chosen sandbox mode on initial boot
     if (msg.snapshot.mode && msg.snapshot.mode !== sandboxMode) {
-      elSandboxIframe.contentWindow?.postMessage({ target: "auon-sandbox", cmd: "set_mode", mode: sandboxMode }, "*");
+      elSandboxIframe.contentWindow?.postMessage({ target: "yanluo-sandbox", cmd: "set_mode", mode: sandboxMode }, "*");
     }
 
     const pending = msg.snapshot.pendingIntercept;
@@ -834,9 +834,9 @@ window.addEventListener("message", (ev) => {
         Array.isArray(pending.outcomes) && pending.outcomes.length
           ? pending.outcomes
           : [
-              { name: "ok", symbolic_payload: { _auonHttp: { status: 200, body: { ok: true, status: "ok" } } } },
-              { name: "error", symbolic_payload: { _auonHttp: { status: 400, body: { error: "Simulated error" } } } },
-              { name: "network_error", symbolic_payload: { _auonHttp: { networkError: true } } },
+              { name: "ok", symbolic_payload: { _yanluoHttp: { status: 200, body: { ok: true, status: "ok" } } } },
+              { name: "error", symbolic_payload: { _yanluoHttp: { status: 400, body: { error: "Simulated error" } } } },
+              { name: "network_error", symbolic_payload: { _yanluoHttp: { networkError: true } } },
             ];
       elGateButtons.innerHTML = outcomes
         .map((o) => `<button type="button" class="btn btn-sm" data-outcome="${esc(o.name)}">${esc(o.name)}</button>`)
@@ -847,7 +847,7 @@ window.addEventListener("message", (ev) => {
           const chosen = outcomes.find((o) => o.name === name) || { name };
           elSandboxIframe.contentWindow?.postMessage(
             {
-              target: "auon-sandbox",
+              target: "yanluo-sandbox",
               cmd: "resolve_pending",
               outcome: chosen.name,
               payload: chosen.symbolic_payload,

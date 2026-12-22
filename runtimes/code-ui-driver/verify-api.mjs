@@ -105,7 +105,7 @@ function getEffectiveConfig(manifest) {
 function emitProgress(enabled, payload) {
   if (!enabled) return;
   try {
-    process.stderr.write(`AUON_PROGRESS:${JSON.stringify(payload)}\n`);
+    process.stderr.write(`YANLUO_PROGRESS:${JSON.stringify(payload)}\n`);
   } catch {}
 }
 
@@ -252,17 +252,17 @@ export function after(fn) {
     try { Promise.resolve(fn()).catch(() => {}); } catch {}
   }
 }
-export function userAgent() { return { ua: "auon-api-verifier", isBot: false }; }
+export function userAgent() { return { ua: "yanluo-api-verifier", isBot: false }; }
 `;
 }
 
 function createNextHeadersShim() {
   return `
 export async function headers() {
-  return new Headers(globalThis.__AUON_API_CTX__?.headers || {});
+  return new Headers(globalThis.__YANLUO_API_CTX__?.headers || {});
 }
 export async function cookies() {
-  const store = new Map(Object.entries(globalThis.__AUON_API_CTX__?.cookies || {}));
+  const store = new Map(Object.entries(globalThis.__YANLUO_API_CTX__?.cookies || {}));
   return {
     get(name) { return store.has(name) ? { name, value: store.get(name) } : undefined; },
     getAll() { return Array.from(store.entries()).map(([name, value]) => ({ name, value })); },
@@ -290,7 +290,7 @@ export function unstable_noStore() {}
 function createAuthStub() {
   return `
 function getCtxSession() {
-  const ctx = globalThis.__AUON_API_CTX__ || {};
+  const ctx = globalThis.__YANLUO_API_CTX__ || {};
   return ctx.session ?? null;
 }
 
@@ -430,14 +430,14 @@ function createPrismaGeneratedStub(originalPath) {
 
 function createExternalInfraStub(pkgName) {
   return `
-const noopProxy = new Proxy(function AuonStub() { return noopProxy; }, {
+const noopProxy = new Proxy(function YanluoStub() { return noopProxy; }, {
   get(_t, prop) {
     if (prop === "then") return undefined;
     if (prop === "__esModule") return true;
     if (prop === "default") return noopProxy;
     return noopProxy;
   },
-  apply() { return Promise.resolve({ ok: true, id: "auon_stub_1", url: "/en/subscription?success=1", data: null, error: null }); },
+  apply() { return Promise.resolve({ ok: true, id: "yanluo_stub_1", url: "/en/subscription?success=1", data: null, error: null }); },
   construct() { return noopProxy; },
 });
 export default noopProxy;
@@ -481,16 +481,16 @@ async function bundleApiRoute(projectRoot, tsconfigPaths, relPath, cacheDir) {
   }
 
   const plugin = {
-    name: "auon-api-runtime",
+    name: "yanluo-api-runtime",
     setup(build) {
-      build.onResolve({ filter: /^next\/server$/ }, () => ({ path: "next/server", namespace: "auon-next-server" }));
-      build.onResolve({ filter: /^next\/headers$/ }, () => ({ path: "next/headers", namespace: "auon-next-headers" }));
-      build.onResolve({ filter: /^next\/cache$/ }, () => ({ path: "next/cache", namespace: "auon-next-cache" }));
-      build.onResolve({ filter: /^server-only$/ }, () => ({ path: "server-only", namespace: "auon-empty" }));
-      build.onResolve({ filter: /^better-auth\/next-js$/ }, () => ({ path: "better-auth/next-js", namespace: "auon-better-auth-next" }));
+      build.onResolve({ filter: /^next\/server$/ }, () => ({ path: "next/server", namespace: "yanluo-next-server" }));
+      build.onResolve({ filter: /^next\/headers$/ }, () => ({ path: "next/headers", namespace: "yanluo-next-headers" }));
+      build.onResolve({ filter: /^next\/cache$/ }, () => ({ path: "next/cache", namespace: "yanluo-next-cache" }));
+      build.onResolve({ filter: /^server-only$/ }, () => ({ path: "server-only", namespace: "yanluo-empty" }));
+      build.onResolve({ filter: /^better-auth\/next-js$/ }, () => ({ path: "better-auth/next-js", namespace: "yanluo-better-auth-next" }));
       build.onResolve({ filter: /^(?:stripe|resend|@sentry\/nextjs|@prisma\/adapter-pg|pg|ioredis|better-auth(?:\/.*)?)$/ }, (a) => ({
         path: a.path,
-        namespace: "auon-infra-stub",
+        namespace: "yanluo-infra-stub",
       }));
 
       build.onResolve({ filter: /.*/ }, (a) => {
@@ -519,28 +519,28 @@ async function bundleApiRoute(projectRoot, tsconfigPaths, relPath, cacheDir) {
         if (resolvedAbs) {
           const norm = normalizePosix(resolvedAbs);
           if (norm.endsWith("/prisma/db.ts") || norm.endsWith("/prisma/db.js") || a.path === "@/prisma/db") {
-            return { path: resolvedAbs, namespace: "auon-prisma-db" };
+            return { path: resolvedAbs, namespace: "yanluo-prisma-db" };
           }
           if (norm.includes("/generated/prisma")) {
-            return { path: resolvedAbs, namespace: "auon-prisma-generated" };
+            return { path: resolvedAbs, namespace: "yanluo-prisma-generated" };
           }
           if (norm.endsWith("/services/auth/index.ts") || norm.endsWith("/services/auth.ts") || a.path === "@/services/auth") {
-            return { path: resolvedAbs, namespace: "auon-auth-stub" };
+            return { path: resolvedAbs, namespace: "yanluo-auth-stub" };
           }
           return { path: resolvedAbs };
         }
         return null;
       });
 
-      build.onLoad({ filter: /.*/, namespace: "auon-next-server" }, () => ({ contents: createNextServerShim(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "auon-next-headers" }, () => ({ contents: createNextHeadersShim(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "auon-next-cache" }, () => ({ contents: createNextCacheShim(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "auon-empty" }, () => ({ contents: "export {};", loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "auon-better-auth-next" }, () => ({ contents: createBetterAuthNextStub(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "auon-auth-stub" }, () => ({ contents: createAuthStub(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "auon-prisma-db" }, () => ({ contents: createPrismaDbStub(), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "auon-prisma-generated" }, (a) => ({ contents: createPrismaGeneratedStub(a.path), loader: "js" }));
-      build.onLoad({ filter: /.*/, namespace: "auon-infra-stub" }, (a) => ({ contents: createExternalInfraStub(a.path), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-next-server" }, () => ({ contents: createNextServerShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-next-headers" }, () => ({ contents: createNextHeadersShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-next-cache" }, () => ({ contents: createNextCacheShim(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-empty" }, () => ({ contents: "export {};", loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-better-auth-next" }, () => ({ contents: createBetterAuthNextStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-auth-stub" }, () => ({ contents: createAuthStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-prisma-db" }, () => ({ contents: createPrismaDbStub(), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-prisma-generated" }, (a) => ({ contents: createPrismaGeneratedStub(a.path), loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: "yanluo-infra-stub" }, (a) => ({ contents: createExternalInfraStub(a.path), loader: "js" }));
     },
   };
 
@@ -582,13 +582,13 @@ async function invokeHandler(mod, method, url, reqInit, params, sessionMode) {
 
   const session =
     sessionMode === "admin"
-      ? { user: { id: "auon-admin-1", email: "admin@example.com", name: "Admin", role: "admin" }, session: { id: "auon-sess-admin", userId: "auon-admin-1" } }
+      ? { user: { id: "yanluo-admin-1", email: "admin@example.com", name: "Admin", role: "admin" }, session: { id: "yanluo-sess-admin", userId: "yanluo-admin-1" } }
       : sessionMode === "user"
-        ? { user: { id: "auon-user-1", email: "ada@example.com", name: "Ada", role: "user" }, session: { id: "auon-sess-1", userId: "auon-user-1" } }
+        ? { user: { id: "yanluo-user-1", email: "ada@example.com", name: "Ada", role: "user" }, session: { id: "yanluo-sess-1", userId: "yanluo-user-1" } }
         : null;
 
   const headersObj = { "x-forwarded-for": `10.0.${Math.floor(Math.random() * 200)}.${Math.floor(Math.random() * 200)}`, ...(reqInit?.headers || {}) };
-  globalThis.__AUON_API_CTX__ = { session, headers: headersObj, cookies: {} };
+  globalThis.__YANLUO_API_CTX__ = { session, headers: headersObj, cookies: {} };
 
   const req = new Request(url, { method, ...reqInit, headers: headersObj });
   // Attach nextUrl compatibility for handlers reading NextRequest.nextUrl
@@ -681,7 +681,7 @@ async function main() {
     if (process.env[k] === undefined) process.env[k] = String(v);
   }
 
-  // Inspect .env readiness for ALL configured accounts in auon.config.json (booleans & missing keys only, NEVER values!)
+  // Inspect .env readiness for ALL configured accounts in yanluo.config.json (booleans & missing keys only, NEVER values!)
   if (args.checkEnvAuth) {
     const accountStatuses = accounts.map((acc) => {
       const res = resolveAccountEnvCredentials(projectRoot, acc);
@@ -732,7 +732,7 @@ async function main() {
           ok: false,
           account_id: accountId,
           missing_envs: resolved.missingEnvs,
-          error: `Account "${accCfg?.label || accountId}" is missing .env variables: ${missingList} (configured in auon.config.json).`,
+          error: `Account "${accCfg?.label || accountId}" is missing .env variables: ${missingList} (configured in yanluo.config.json).`,
         }));
         return;
       }
@@ -919,7 +919,7 @@ async function main() {
         liveAuthByAccount.set(acc.id, {
           ok: false,
           missingEnvs: envRes.missingEnvs,
-          error: `Account "${acc.label}" (${acc.id}) is missing .env variables: ${envRes.missingEnvs.join(", ")} (configured in auon.config.json)`,
+          error: `Account "${acc.label}" (${acc.id}) is missing .env variables: ${envRes.missingEnvs.join(", ")} (configured in yanluo.config.json)`,
         });
         continue;
       }

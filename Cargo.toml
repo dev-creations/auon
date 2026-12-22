@@ -1,14 +1,14 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/auon-ir",
-  "crates/auon-analyzer",
-  "crates/auon-model-checker",
-  "crates/auon-driver-proto",
-  "crates/auon-driver-http",
-  "crates/auon-driver-runtime",
-  "crates/auon-engine",
-  "crates/auon-cli",
+  "crates/yanluo-ir",
+  "crates/yanluo-analyzer",
+  "crates/yanluo-model-checker",
+  "crates/yanluo-driver-proto",
+  "crates/yanluo-driver-http",
+  "crates/yanluo-driver-runtime",
+  "crates/yanluo-engine",
+  "crates/yanluo-cli",
 ]
 exclude = ["examples/rust"]
 
@@ -16,7 +16,7 @@ exclude = ["examples/rust"]
 version = "1.3.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/dev-creations/auon"
+repository = "https://github.com/dev-creations/yanluo.io"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

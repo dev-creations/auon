@@ -1,7 +1,7 @@
 [workspace]
 
 [package]
-name = "auon-example-rust"
+name = "yanluo-example-rust"
 version = "0.1.0"
 edition = "2021"
 

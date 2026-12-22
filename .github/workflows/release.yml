@@ -39,15 +39,15 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
-            bin: auon
+            bin: yanluo
           - os: macos-latest
             target: aarch64-apple-darwin
             archive: tar.gz
-            bin: auon
+            bin: yanluo
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: zip
-            bin: auon.exe
+            bin: yanluo.exe
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout tagged release
@@ -63,11 +63,11 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2.9.3
 
-      - name: Build auon CLI binary
+      - name: Build yanluo CLI binary
         env:
           TARGET: ${{ matrix.target }}
         shell: bash
-        run: cargo build --release --bin auon --target "${TARGET}"
+        run: cargo build --release --bin yanluo --target "${TARGET}"
 
       - name: Package archive (Unix)
         if: matrix.archive == 'tar.gz'
@@ -77,7 +77,7 @@ jobs:
           BIN: ${{ matrix.bin }}
         shell: bash
         run: |
-          NAME="auon-${TAG}-${TARGET}"
+          NAME="yanluo-${TAG}-${TARGET}"
           mkdir -p "dist/${NAME}"
           cp "target/${TARGET}/release/${BIN}" "dist/${NAME}/"
           cp LICENSE README.md "dist/${NAME}/"
@@ -96,7 +96,7 @@ jobs:
           BIN: ${{ matrix.bin }}
         shell: pwsh
         run: |
-          $name = "auon-$env:TAG-$env:TARGET"
+          $name = "yanluo-$env:TAG-$env:TARGET"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item "target/$env:TARGET/release/$env:BIN" "dist/$name/"
           Copy-Item LICENSE, README.md "dist/$name/"
@@ -112,7 +112,7 @@ jobs:
           EXT: ${{ matrix.archive }}
         shell: bash
         run: |
-          NAME="auon-${TAG}-${TARGET}"
+          NAME="yanluo-${TAG}-${TARGET}"
           gh release upload "${TAG}" \
             "dist/${NAME}.${EXT}" \
             "dist/${NAME}.${EXT}.sha256" \

@@ -1,14 +1,14 @@
 # Supported Platforms & Native Comments
 
-Auon works across **PHP, Elixir, Node.js, Python, Rust, Go**, and **TypeScript / Next.js** using each language's **native comment syntax** — no special preprocessors, no custom file extensions, and no detached test files required.
+Yanluo works across **PHP, Elixir, Node.js, Python, Rust, Go**, and **TypeScript / Next.js** using each language's **native comment syntax** — no special preprocessors, no custom file extensions, and no detached test files required.
 
-Every `@story` can live **directly at the end inside the function** that handles the page, controller action, or LiveView, and Auon automatically resolves its target route from your framework's router or decorators.
+Every `@story` can live **directly at the end inside the function** that handles the page, controller action, or LiveView, and Yanluo automatically resolves its target route from your framework's router or decorators.
 
 ---
 
 ## Platform Matrix
 
-| Language / Ecosystem | Auto-Detected Frameworks | Adapter ID (`auon.config.json`) | Native Comment Syntax | Route Auto-Resolution for In-Function `@story` |
+| Language / Ecosystem | Auto-Detected Frameworks | Adapter ID (`yanluo.config.json`) | Native Comment Syntax | Route Auto-Resolution for In-Function `@story` |
 |---|---|---|---|---|
 | **Node.js** | Express, Fastify, Hono, Koa, Elysia, NestJS, `node:http` | `nodejs` | `//`, `/** ... */`, `/* ... */` | `app.get("/tasks", handler)` or inline callback `app.get("/tasks", (req, res) => { ... })` |
 | **PHP** | Laravel (`artisan`, `routes/*.php`), Symfony (`#[Route]`), Slim | `php-laravel` | `/** ... */`, `//`, `#` (PHP 8 `#[Attr]` ignored) | `routes/web.php` (`[TaskController::class, 'index']`, `'TaskController@index'`) or `#[Route('/tasks')]` |
@@ -22,12 +22,12 @@ Every `@story` can live **directly at the end inside the function** that handles
 
 ## How Native Comment Extraction Works
 
-1. **String-Literal-Aware Scanning:** Auon tokenizes each language's strings accurately — including Rust raw strings (`r#"..."#`) and lifetimes (`'a`), Go raw backtick strings, PHP 8 attributes (`#[Route(...)]`), and Python/Elixir triple-quoted docstrings — so URLs (`https://...`) or `#` / `/*` inside strings never trigger false matches.
+1. **String-Literal-Aware Scanning:** Yanluo tokenizes each language's strings accurately — including Rust raw strings (`r#"..."#`) and lifetimes (`'a`), Go raw backtick strings, PHP 8 attributes (`#[Route(...)]`), and Python/Elixir triple-quoted docstrings — so URLs (`https://...`) or `#` / `/*` inside strings never trigger false matches.
 2. **Consecutive Line Comment Grouping:** Contiguous `//`, `///`, or `#` lines are automatically grouped into a single contract block, preserving relative indentation for indented `@http` cases.
 3. **Both Leading & Trailing (In-Function) Placement:**
    - **Leading comments** above a struct/class/function are great for `@state`, `@always`, and `@http`.
    - **Trailing comments at the end inside a function** are ideal for `@story` — keeping the code clean at the top while co-locating the executable E2E story inside the exact function that renders the route.
-4. **Automatic Route Inference:** When `@story` omits `@target`, Auon locates the innermost enclosing function span (brace-scoped for Node.js/PHP/Rust/Go, indentation-scoped for Python, `do ... end`-scoped for Elixir), resolves its route from the framework's router or decorator, and sets `target` automatically.
+4. **Automatic Route Inference:** When `@story` omits `@target`, Yanluo locates the innermost enclosing function span (brace-scoped for Node.js/PHP/Rust/Go, indentation-scoped for Python, `do ... end`-scoped for Elixir), resolves its route from the framework's router or decorator, and sets `target` automatically.
 
 ---
 
@@ -225,7 +225,7 @@ func HandleHealth(w http.ResponseWriter, r *http.Request) { /* ... */ }
 
 ## Overriding the Runtime Adapter
 
-By default (`"adapter": "auto"`), Auon auto-detects your stack from manifest files (`Cargo.toml`, `go.mod`, `mix.exs`, `composer.json`, `pyproject.toml`, `package.json`). In polyglot monorepos you can pin a specific adapter in `auon.config.json`:
+By default (`"adapter": "auto"`), Yanluo auto-detects your stack from manifest files (`Cargo.toml`, `go.mod`, `mix.exs`, `composer.json`, `pyproject.toml`, `package.json`). In polyglot monorepos you can pin a specific adapter in `yanluo.config.json`:
 
 ```json
 {

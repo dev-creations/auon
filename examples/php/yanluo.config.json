@@ -1,0 +1,31 @@
+{
+  "schema_version": 2,
+  "plugins": {
+    "runtime": {
+      "adapter": "auto",
+      "modules": {}
+    },
+    "engines": [
+      { "id": "yanluo-core", "name": "Yanluo Core", "kind": "yanluo-core", "enabled": true },
+      {
+        "id": "http-api",
+        "name": "HTTP / API Engine",
+        "kind": "http-api",
+        "enabled": true,
+        "mode": "live_http",
+        "base_url": "http://localhost:8000"
+      },
+      {
+        "id": "browser-e2e",
+        "name": "Browser Engine (Playwright)",
+        "kind": "browser",
+        "enabled": true,
+        "mode": "headless",
+        "browsers": ["chromium"],
+        "base_url": "http://localhost:8000",
+        "scope": "all_pages",
+        "include_stories": true
+      }
+    ]
+  }
+}

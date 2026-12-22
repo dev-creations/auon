@@ -1,4 +1,4 @@
-// Dogfooding (P7): Auon verifies the contracts of its own Workbench!
+// Dogfooding (P7): Yanluo verifies the contracts of its own Workbench!
 
 export type WorkbenchActionResult =
   | { kind: "ok"; passedBranches: number }

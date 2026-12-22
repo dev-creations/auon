@@ -148,8 +148,8 @@ async function handlePerform(params) {
   const trace = [];
 
   // Optional deterministic API route interception when scenario specifies a Fetch payload
-  if (scenario.target_effect && scenario.injected_payload && scenario.injected_payload._auonHttp) {
-    const httpSpec = scenario.injected_payload._auonHttp;
+  if (scenario.target_effect && scenario.injected_payload && scenario.injected_payload._yanluoHttp) {
+    const httpSpec = scenario.injected_payload._yanluoHttp;
     const parts = String(scenario.target_effect).split(" ");
     const targetPath = parts.length === 2 ? parts[1] : parts[0];
     if (targetPath.startsWith("/")) {
@@ -269,7 +269,7 @@ async function dispatch(req) {
     switch (method) {
       case "driver.capabilities":
         result = {
-          protocol_version: "auon-driver-v1",
+          protocol_version: "yanluo-driver-v1",
           driver_name: "playwright-browser-driver",
           active: true,
           branch_control: true,

@@ -1,6 +1,6 @@
-# Auon Driver Protocol (`auon-driver-v1`) & SDK
+# Yanluo Driver Protocol (`yanluo-driver-v1`) & SDK
 
-All **Auon** verification drivers (Code-UI driver, HTTP driver, Playwright multi-browser driver, Runtime Trace driver, and any custom external driver such as a **Unity C# bridge**) speak the same **JSON-RPC 2.0 protocol (`auon-driver-v1`)** over newline-delimited `stdin`/`stdout` JSON or implement the Rust trait `auon_driver_proto::rpc::VerificationDriver`.
+All **Yanluo** verification drivers (Code-UI driver, HTTP driver, Playwright multi-browser driver, Runtime Trace driver, and any custom external driver such as a **Unity C# bridge**) speak the same **JSON-RPC 2.0 protocol (`yanluo-driver-v1`)** over newline-delimited `stdin`/`stdout` JSON or implement the Rust trait `yanluo_driver_proto::rpc::VerificationDriver`.
 
 ---
 
@@ -8,7 +8,7 @@ All **Auon** verification drivers (Code-UI driver, HTTP driver, Playwright multi
 
 | Method | Direction | Parameters | Return Value |
 |---|---|---|---|
-| `driver.capabilities` | Engine → Driver | `{}` | `{ protocol_version: "auon-driver-v1", driver_name, active, branch_control, passive_trace }` |
+| `driver.capabilities` | Engine → Driver | `{}` | `{ protocol_version: "yanluo-driver-v1", driver_name, active, branch_control, passive_trace }` |
 | `driver.reset` | Engine → Driver | `{ route, flow_id, base_url? }` | `{ ok: true }` |
 | `driver.perform` | Engine → Driver | `{ scenario: ExecutableBranchScenario }` | `{ ok: true, duration_ms?, trace: TraceEvent[] }` |
 | `driver.observe` | Engine → Driver | `{}` | `ObservedUiState` (`route`, `final_submitting`, `error_text`, `body_text`, `slots`, `called_effects`, `navigation_events`, `uncaught_error`) |
@@ -18,10 +18,10 @@ All **Auon** verification drivers (Code-UI driver, HTTP driver, Playwright multi
 ### CLI Usage
 ```bash
 # Built-in Playwright browser driver (Chromium, Firefox, WebKit/Safari)
-auon verify ./my-app --driver browser --base-url http://127.0.0.1:3000
+yanluo verify ./my-app --driver browser --base-url http://127.0.0.1:3000
 
 # Any external out-of-process driver (e.g., Unity bridge, Python harness, custom CLI)
-auon verify ./my-app --driver external --external-driver "node ./runtimes/examples/mock-external-driver.mjs"
+yanluo verify ./my-app --driver external --external-driver "node ./runtimes/examples/mock-external-driver.mjs"
 ```
 
 ---
@@ -31,7 +31,7 @@ auon verify ./my-app --driver external --external-driver "node ./runtimes/exampl
 A lightweight bridge inside the Unity Editor or a test build reads newline-delimited JSON-RPC 2.0 requests from `stdin` (or via a WebSocket → stdio adapter) and serves the exact same 5 methods:
 
 ```csharp
-// Sketch for a Unity Verification Driver (`auon-driver-v1`)
+// Sketch for a Unity Verification Driver (`yanluo-driver-v1`)
 switch (req.method) {
     case "driver.capabilities":
         return Capabilities("unity-editor-driver", active: true, branchControl: false);
@@ -52,11 +52,11 @@ switch (req.method) {
 }
 ```
 
-Because spec analysis, formal model checking, contract snapshots, and the blame pipeline all live in the Rust core, **Auon** works identically across web apps, REST APIs, real browsers, **and** game engines.
+Because spec analysis, formal model checking, contract snapshots, and the blame pipeline all live in the Rust core, **Yanluo** works identically across web apps, REST APIs, real browsers, **and** game engines.
 
 ---
 
-## 3. Runtime Trace Format (`auon trace` & `runtimes/trace-sdk`)
+## 3. Runtime Trace Format (`yanluo trace` & `runtimes/trace-sdk`)
 
 Runtime events are recorded as JSONL (one JSON object per line) sharing a `flow_id`:
 
@@ -67,6 +67,6 @@ Runtime events are recorded as JSONL (one JSON object per line) sharing a `flow_
 {"flow_id":"flow_01","timestamp_ms":130,"kind":"state_snapshot","state":{"route":"/dashboard","user":"u_42","submitting":false}}
 ```
 
-Running `auon trace <project> --input traces.jsonl --export-repro repro.json` causes `auon-driver-runtime` to automatically distinguish:
+Running `yanluo trace <project> --input traces.jsonl --export-repro repro.json` causes `yanluo-driver-runtime` to automatically distinguish:
 - **`ENVIRONMENT_DRIFT`** — An external effect exceeded `within`, returned an undeclared outcome, or violated an `@assumes` predicate.
 - **`RUNTIME_BUG`** — All external assumptions held, yet an `@always` or `@eventually` invariant failed (with minimal repro export).

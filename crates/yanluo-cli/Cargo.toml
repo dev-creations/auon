@@ -1,0 +1,17 @@
+[package]
+name = "yanluo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "yanluo"
+path = "src/main.rs"
+
+[dependencies]
+yanluo-ir = { path = "../yanluo-ir" }
+yanluo-engine = { path = "../yanluo-engine" }
+yanluo-model-checker = { path = "../yanluo-model-checker" }
+clap.workspace = true
+serde_json.workspace = true

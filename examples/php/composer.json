@@ -1,6 +1,6 @@
 {
-  "name": "auon/example-php-laravel",
-  "description": "Auon PHP / Laravel native contract example",
+  "name": "yanluo/example-php-laravel",
+  "description": "Yanluo PHP / Laravel native contract example",
   "require": {
     "php": "^8.3",
     "laravel/framework": "^12.0"

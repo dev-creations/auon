@@ -7,7 +7,7 @@ export const bearerTokenPlugin = {
   async login({ authConfig, credentials }) {
     const token = String(credentials?.token || credentials?.password || "").trim();
     if (!token) {
-      return { ok: false, error: "Token missing (set `token_env` in auon.config.json or enter a token)." };
+      return { ok: false, error: "Token missing (set `token_env` in yanluo.config.json or enter a token)." };
     }
     const headerName = String(authConfig?.header_name || "authorization").toLowerCase();
     const headerValue = headerName === "authorization" && !/^Bearer\s+/i.test(token) ? `Bearer ${token}` : token;

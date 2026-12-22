@@ -44,7 +44,7 @@ export interface RuntimeInfo {
 export interface EnginePluginConfig {
   id: string;
   name: string;
-  kind: "auon-core" | "http-api" | "browser" | "external" | string;
+  kind: "yanluo-core" | "http-api" | "browser" | "external" | string;
   enabled: boolean;
   mode?: string | null;
   browsers?: string[];
@@ -80,7 +80,7 @@ export interface AccountConfig {
   exclude_routes?: string[];
 }
 
-export interface AuonProjectConfig {
+export interface YanluoProjectConfig {
   schema_version: number;
   storage: StorageConfig;
   plugins: {
@@ -216,7 +216,7 @@ export interface FullCheckResult {
   manifest: {
     scenarios?: unknown[];
   };
-  config: AuonProjectConfig;
+  config: YanluoProjectConfig;
   logic_report?: DriverVerificationReport | null;
   api_report?: DriverVerificationReport | null;
   http_report?: DriverVerificationReport | null;

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Auon Workbench — Precision Editorial Light Instrument
+   Yanluo Workbench — Precision Editorial Light Instrument
    6 core tokens + restrained semantic signals + obsidian preview stage
    ========================================================================== */
 
@@ -1342,10 +1342,10 @@ button, input, select, textarea {
   border: 2px solid var(--border-strong);
   border-top-color: var(--ink);
   border-radius: 50%;
-  animation: auon-spin 0.7s linear infinite;
+  animation: yanluo-spin 0.7s linear infinite;
 }
 
-@keyframes auon-spin {
+@keyframes yanluo-spin {
   to { transform: rotate(360deg); }
 }
 

@@ -1,6 +1,6 @@
 # Contracts, Formal Model Checking, Snapshots, Living Docs & Traces
 
-Beyond live HTTP API tests and Playwright Browser E2E journeys, Auon provides instant static & formal verification layers that catch bugs in milliseconds — before a server or browser ever starts.
+Beyond live HTTP API tests and Playwright Browser E2E journeys, Yanluo provides instant static & formal verification layers that catch bugs in milliseconds — before a server or browser ever starts.
 
 ---
 
@@ -17,10 +17,10 @@ Declare system invariants in any supported language using native comments:
 pub struct AuthSession { ... }
 ```
 
-When you run `auon check`, Auon's pure Rust finite-domain SAT solver (`auon-model-checker`) proves:
-- **`AUON008` (Contradiction SAT):** Are all `@always` invariants simultaneously satisfiable? If two rules contradict each other (e.g., `status == "done" => title != ""` and `status == "done" => title == ""`), `auon check` blocks immediately with `SPEC_DEFECT`.
-- **`AUON010` (Post-State Preservation):** Does any `@ui.action` branch produce a post-state (route + error/user slot) that violates an `@always` invariant?
-- **`AUON009` (Precondition / `@throws` Boundary Consistency):** Do `@param` preconditions contradict `@throws` guards (e.g., overlapping `>= 8` vs `<= 8`)?
+When you run `yanluo check`, Yanluo's pure Rust finite-domain SAT solver (`yanluo-model-checker`) proves:
+- **`YANLUO008` (Contradiction SAT):** Are all `@always` invariants simultaneously satisfiable? If two rules contradict each other (e.g., `status == "done" => title != ""` and `status == "done" => title == ""`), `yanluo check` blocks immediately with `SPEC_DEFECT`.
+- **`YANLUO010` (Post-State Preservation):** Does any `@ui.action` branch produce a post-state (route + error/user slot) that violates an `@always` invariant?
+- **`YANLUO009` (Precondition / `@throws` Boundary Consistency):** Do `@param` preconditions contradict `@throws` guards (e.g., overlapping `>= 8` vs `<= 8`)?
 
 ---
 
@@ -45,14 +45,14 @@ export function nextInterval(currentDays: number, correct: boolean): number {
 
 Run with:
 ```bash
-auon verify ./my-app --driver code-ui
+yanluo verify ./my-app --driver code-ui
 ```
 
 ---
 
 ## 3. Deterministic Client UI Sandboxes (`@ui.action` & `@effect`)
 
-For interactive React / Next.js Client Components (`"use client"`), Auon can test **every** outcome — including rate limits, network failures, and rapid double-click race conditions — without spinning up a backend:
+For interactive React / Next.js Client Components (`"use client"`), Yanluo can test **every** outcome — including rate limits, network failures, and rapid double-click race conditions — without spinning up a backend:
 
 ```ts
 /**
@@ -77,48 +77,48 @@ export async function subscribeNewsletter(email: string) { /* ... */ }
 export function NewsletterForm() { /* ... */ }
 ```
 
-### Static UI Checks (`auon check` — `UI_STATIC_DEFECT`)
+### Static UI Checks (`yanluo check` — `UI_STATIC_DEFECT`)
 
 | Code | What It Checks |
 |---|---|
-| `AUON101` | Component JSX has a real trigger (`<form onSubmit>` or `<button>`) |
-| `AUON102` | Component code actually calls the bound `@effect` / function |
-| `AUON103` | Every union outcome declared by the effect is handled in component branches |
-| `AUON104` | Every declared `show <slot>` has a matching DOM slot/role (`role="alert"`, `data-testid`) |
-| `AUON106` | Async submit handlers reliably reset loading state (`finally`, `useTransition`, `useActionState`, or `handleSubmit`) |
+| `YANLUO101` | Component JSX has a real trigger (`<form onSubmit>` or `<button>`) |
+| `YANLUO102` | Component code actually calls the bound `@effect` / function |
+| `YANLUO103` | Every union outcome declared by the effect is handled in component branches |
+| `YANLUO104` | Every declared `show <slot>` has a matching DOM slot/role (`role="alert"`, `data-testid`) |
+| `YANLUO106` | Async submit handlers reliably reset loading state (`finally`, `useTransition`, `useActionState`, or `handleSubmit`) |
 
-### Deterministic Runtime Sandbox (`auon verify --driver code-ui` — `UI_RUNTIME_DEFECT`)
+### Deterministic Runtime Sandbox (`yanluo verify --driver code-ui` — `UI_RUNTIME_DEFECT`)
 
 `runtimes/code-ui-driver` bundles the component with `esbuild` + `happy-dom`, intercepts `subscribeNewsletter` (or `fetch`), and replays every declared branch + a **rapid double-click race check** to guarantee the submit button locks while pending.
 
 ---
 
-## 4. Contract Snapshots & Silent Drift Detection (`auon snapshot`)
+## 4. Contract Snapshots & Silent Drift Detection (`yanluo snapshot`)
 
-Lock a cryptographic hash (SHA-256) of your public contracts (`@state`, `@http`, `@story`, `@ui.action`, `@case`, API routes, pages) into `auon.snapshot.json`:
+Lock a cryptographic hash (SHA-256) of your public contracts (`@state`, `@http`, `@story`, `@ui.action`, `@case`, API routes, pages) into `yanluo.snapshot.json`:
 
 ```bash
 # Create or update the baseline snapshot
-auon snapshot ./my-app --update
+yanluo snapshot ./my-app --update
 
 # Fail CI if any public contract silently changed without an intentional update
-auon check ./my-app --snapshot
+yanluo check ./my-app --snapshot
 ```
 
-When a contract changes unexpectedly, Auon emits `SNAPSHOT_DRIFT` with an exact diff of added/removed/modified contracts.
+When a contract changes unexpectedly, Yanluo emits `SNAPSHOT_DRIFT` with an exact diff of added/removed/modified contracts.
 
 ---
 
-## 5. Living Product Documentation (`auon docs`)
+## 5. Living Product Documentation (`yanluo docs`)
 
-Generate human-readable product documentation directly from your verified source code — automatically hydrated with the latest pass/fail results from `.auon/history.sqlite`:
+Generate human-readable product documentation directly from your verified source code — automatically hydrated with the latest pass/fail results from `.yanluo/history.sqlite`:
 
 ```bash
 # Markdown (great for GitHub / Notion / docs sites)
-auon docs ./my-app --format md --out docs/product-spec.md
+yanluo docs ./my-app --format md --out docs/product-spec.md
 
 # Self-contained interactive HTML report
-auon docs ./my-app --format html --out docs/product-spec.html
+yanluo docs ./my-app --format html --out docs/product-spec.html
 ```
 
 Living docs include:
@@ -129,15 +129,15 @@ Living docs include:
 
 ---
 
-## 6. Runtime Trace Verification (`auon trace`)
+## 6. Runtime Trace Verification (`yanluo trace`)
 
 Verify passive production/staging JSONL traces emitted by `runtimes/trace-sdk` against your `@state`, `@always`, `@eventually`, and `@assumes` contracts:
 
 ```bash
-auon trace ./my-app --input traces.jsonl --export-repro repro.json
+yanluo trace ./my-app --input traces.jsonl --export-repro repro.json
 ```
 
-Auon distinguishes between:
+Yanluo distinguishes between:
 - **`ENVIRONMENT_DRIFT`** — An `@assumes` assumption was violated in production (e.g., upstream DB/auth latency exceeded `2000ms`).
 - **`RUNTIME_BUG`** — All `@assumes` held, yet an `@always` or `@eventually` contract was violated — exporting a minimal reproducible scenario to `repro.json`.
 
@@ -145,10 +145,10 @@ Auon distinguishes between:
 
 ## 7. Blame Layers Reference
 
-Every Auon failure is attributed to one strict layer so humans and AI agents fix upstream root causes first:
+Every Yanluo failure is attributed to one strict layer so humans and AI agents fix upstream root causes first:
 
 1. **`SPEC_DEFECT`** — Contradictory invariants, duplicate outcomes, missing route references, or unhandled union variants.
-2. **`SNAPSHOT_DRIFT`** — Public contract changed relative to `auon.snapshot.json`.
+2. **`SNAPSHOT_DRIFT`** — Public contract changed relative to `yanluo.snapshot.json`.
 3. **`UI_STATIC_DEFECT`** — Component JSX/TSX does not implement its declared `@ui.action` contract.
 4. **`UI_RUNTIME_DEFECT`** — Deterministic UI sandbox observed wrong DOM state, stuck spinner, or double-submit race.
 5. **`BACKEND_DEFECT`** — Live HTTP endpoint returned wrong status, missed JSON fields, or breached `within` latency SLA.

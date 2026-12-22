@@ -28,7 +28,7 @@ function parseArgs(argv) {
 function emitProgress(enabled, payload) {
   if (!enabled) return;
   try {
-    process.stderr.write(`AUON_PROGRESS:${JSON.stringify(payload)}\n`);
+    process.stderr.write(`YANLUO_PROGRESS:${JSON.stringify(payload)}\n`);
   } catch {}
 }
 
@@ -211,20 +211,20 @@ function findOutcomePayload(effects, effectName, outcomeName) {
     const out = (eff.outcomes || []).find((o) => o.name === outcomeName);
     if (out) return out.symbolic_payload;
   }
-  if (outcomeName === "network_error") return { _auonHttp: { networkError: true } };
+  if (outcomeName === "network_error") return { _yanluoHttp: { networkError: true } };
   if (outcomeName === "ok") {
     if (String(effectName).includes("/api/decks") && String(effectName).startsWith("GET ")) {
-      return { _auonHttp: { status: 200, body: { decks: [{ id: "deck-1", name: "HSK 1 Basics", containsVocable: false }] } } };
+      return { _yanluoHttp: { status: 200, body: { decks: [{ id: "deck-1", name: "HSK 1 Basics", containsVocable: false }] } } };
     }
     if (String(effectName) === "POST /api/decks") {
-      return { _auonHttp: { status: 200, body: { deckId: "deck-new-1" } } };
+      return { _yanluoHttp: { status: 200, body: { deckId: "deck-new-1" } } };
     }
     if (String(effectName) === "POST /api/subscription") {
-      return { _auonHttp: { status: 200, body: { url: "/en/subscription?success=1" } } };
+      return { _yanluoHttp: { status: 200, body: { url: "/en/subscription?success=1" } } };
     }
-    return { _auonHttp: { status: 200, body: { ok: true, status: "ok" } } };
+    return { _yanluoHttp: { status: 200, body: { ok: true, status: "ok" } } };
   }
-  return { _auonHttp: { status: 400, body: { error: { code: outcomeName, message: outcomeName } } } };
+  return { _yanluoHttp: { status: 400, body: { error: { code: outcomeName, message: outcomeName } } } };
 }
 
 function prepareStoryManifest(story, baseManifest) {
@@ -344,8 +344,8 @@ async function executeBundledStory(story, storyManifest, bundlePath) {
   const start = Date.now();
   const win = new Window({ url: "http://localhost:4173/en" });
   setupGlobals(win);
-  win.document.body.innerHTML = '<div id="auon-story-root"></div>';
-  const container = win.document.getElementById("auon-story-root");
+  win.document.body.innerHTML = '<div id="yanluo-story-root"></div>';
+  const container = win.document.getElementById("yanluo-story-root");
 
   delete require.cache[bundlePath];
   const mod = require(bundlePath);

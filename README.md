@@ -1,16 +1,16 @@
-# Auon
+# Yanluo
 
-**Auon** is an open-source, multi-layer verification engine built in **Rust** for modern web applications and AI-assisted development workflows.
+**Yanluo** is an open-source, multi-layer verification engine built in **Rust** for modern web applications and AI-assisted development workflows.
 
-Instead of maintaining disconnected unit tests, API checks, flaky E2E suites, and outdated documentation, Auon lets you write **co-located verification contracts** directly next to your production code — and automatically verifies your app across static analysis, deterministic UI sandboxes, live HTTP APIs, and real browsers (**Chromium, Firefox, and WebKit/Safari**).
+Instead of maintaining disconnected unit tests, API checks, flaky E2E suites, and outdated documentation, Yanluo lets you write **co-located verification contracts** directly next to your production code — and automatically verifies your app across static analysis, deterministic UI sandboxes, live HTTP APIs, and real browsers (**Chromium, Firefox, and WebKit/Safari**).
 
 ---
 
-## What is Auon?
+## What is Yanluo?
 
-Auon turns your codebase into a single, executable source of truth:
+Yanluo turns your codebase into a single, executable source of truth:
 
-- **Zero-Annotation Discovery:** Point `auon` at an existing project and immediately discover pages, dynamic routes, API endpoints, interactive components, and coverage gaps — without writing a single test first.
+- **Zero-Annotation Discovery:** Point `yanluo` at an existing project and immediately discover pages, dynamic routes, API endpoints, interactive components, and coverage gaps — without writing a single test first.
 - **Co-Located Native Contracts:** Express expected behavior right where the code lives using **native language comments** (`//`, `///`, `/* */`, `/** */`, `#`, `"""..."""`, `@doc """..."""`):
   - `@case` — Pure business logic contracts above domain functions.
   - `@http` — Live HTTP/API status, latency, and JSON schema contracts above route handlers.
@@ -18,14 +18,14 @@ Auon turns your codebase into a single, executable source of truth:
   - `@ui.action` & `@effect` — Deterministic UI branch & race-condition contracts above interactive client components (no backend required).
   - `@story` & `@cleanup` — Real end-to-end user journeys placed **directly at the end inside your handler/controller/LiveView/page functions** (no separate story file and no manual `@target` needed), executed in real browsers with guaranteed `try / finally` cleanup and variable capture.
 - **Modular Architecture:**
-  - **Runtime Plugins (All 6+ Ecosystems):** Auto-detects **Node.js (Express / Fastify / Hono / Koa)**, **Next.js (App Router)**, **PHP (Laravel / Symfony / Slim)**, **Elixir (Phoenix / LiveView)**, **Python (FastAPI / Django / Flask)**, **Rust (Axum / Actix-Web / Rocket)**, **Go (`net/http` / Chi / Gin / Echo / Fiber)**, and **Generic TypeScript** — overridable via `auon.config.json`.
+  - **Runtime Plugins (All 6+ Ecosystems):** Auto-detects **Node.js (Express / Fastify / Hono / Koa)**, **Next.js (App Router)**, **PHP (Laravel / Symfony / Slim)**, **Elixir (Phoenix / LiveView)**, **Python (FastAPI / Django / Flask)**, **Rust (Axum / Actix-Web / Rocket)**, **Go (`net/http` / Chi / Gin / Echo / Fiber)**, and **Generic TypeScript** — overridable via `yanluo.config.json`.
   - **Browser Matrix:** Pluggable Playwright adapters for **Chromium**, **Firefox**, and **WebKit (Safari)** with live screencast, network inspection, console/hydration checks, and layout overflow detection.
-  - **Extensible Engines & Protocol:** Built-in engines (`auon-core`, `http-api`, `browser-e2e`) plus an open JSON-RPC 2.0 protocol (`auon-driver-v1`) for custom external drivers (e.g., Unity, mobile, or custom harnesses).
+  - **Extensible Engines & Protocol:** Built-in engines (`yanluo-core`, `http-api`, `browser-e2e`) plus an open JSON-RPC 2.0 protocol (`yanluo-driver-v1`) for custom external drivers (e.g., Unity, mobile, or custom harnesses).
 - **Strict Blame Attribution:** Every failure is attributed to an exact layer (`SPEC_DEFECT` → `SNAPSHOT_DRIFT` → `UI_STATIC_DEFECT` → `UI_RUNTIME_DEFECT` → `BACKEND_DEFECT` → `BROWSER_DEFECT` → `ENVIRONMENT_DRIFT` / `RUNTIME_BUG`).
 - **Built for Humans & AI Agents:**
-  - **Interactive Workbench (`auon workbench`):** Local web UI with live browser previews, watch mode, coverage gap explorer, and SQLite run history (`.auon/history.sqlite`).
-  - **Living Product Documentation (`auon docs`):** Generates Markdown or HTML product specs hydrated with real verification results.
-  - **AI-First Logs (`.auon/logs/`):** Automatically writes token-efficient triage logs (`failures.md`, `last-run.json`, `events.jsonl`) so AI coding agents can read failures and fix root causes immediately.
+  - **Interactive Workbench (`yanluo workbench`):** Local web UI with live browser previews, watch mode, coverage gap explorer, and SQLite run history (`.yanluo/history.sqlite`).
+  - **Living Product Documentation (`yanluo docs`):** Generates Markdown or HTML product specs hydrated with real verification results.
+  - **AI-First Logs (`.yanluo/logs/`):** Automatically writes token-efficient triage logs (`failures.md`, `last-run.json`, `events.jsonl`) so AI coding agents can read failures and fix root causes immediately.
 
 ---
 
@@ -36,25 +36,25 @@ Auon turns your codebase into a single, executable source of truth:
 - **Rust** (1.78+ / Cargo) — [rustup.rs](https://rustup.rs)
 - **Node.js** (18+ / npm) — required for the Code-UI and Playwright Browser drivers
 
-### 1. Install the `auon` CLI
+### 1. Install the `yanluo` CLI
 
-Download a prebuilt binary for Linux, macOS, or Windows from [GitHub Releases](https://github.com/dev-creations/auon/releases), or build from source:
+Download a prebuilt binary for Linux, macOS, or Windows from [GitHub Releases](https://github.com/dev-creations/yanluo.io/releases), or build from source:
 
 ```bash
-git clone https://github.com/dev-creations/auon.git
-cd auon
+git clone https://github.com/dev-creations/yanluo.io.git
+cd yanluo
 
-# Install the `auon` binary into your Cargo bin path (~/.cargo/bin)
-cargo install --path crates/auon-cli
+# Install the `yanluo` binary into your Cargo bin path (~/.cargo/bin)
+cargo install --path crates/yanluo-cli
 
 # Or build locally without installing globally
-cargo build --release -p auon-cli
+cargo build --release -p yanluo-cli
 ```
 
 Verify the installation:
 
 ```bash
-auon --help
+yanluo --help
 ```
 
 ### 2. Install Driver Dependencies
@@ -74,16 +74,16 @@ npx --prefix runtimes/browser-driver playwright install firefox webkit
 
 ### 3. Optional: Install the AI Agent Skill
 
-Auon ships with an open [Agent Skill](skills/auon/SKILL.md) so AI coding agents (Claude Code, Codex, Cursor, Antigravity, Gemini CLI) know how to author contracts, run targeted checks, and triage `.auon/logs/failures.md`:
+Yanluo ships with an open [Agent Skill](skills/yanluo/SKILL.md) so AI coding agents (Claude Code, Codex, Cursor, Antigravity, Gemini CLI) know how to author contracts, run targeted checks, and triage `.yanluo/logs/failures.md`:
 
 ```bash
-npx skills add dev-creations/auon --skill auon
+npx skills add dev-creations/yanluo.io --skill yanluo
 ```
 
 Or copy it manually to your skills directory:
 
 ```bash
-cp -r ./skills/auon ~/.agents/skills/auon
+cp -r ./skills/yanluo ~/.agents/skills/yanluo
 ```
 
 ---
@@ -95,7 +95,7 @@ cp -r ./skills/auon ~/.agents/skills/auon
 Run `discover` on any supported repository to inspect detected runtime, routes, APIs, components, and test coverage:
 
 ```bash
-auon discover ./my-app
+yanluo discover ./my-app
 ```
 
 ### 2. Launch the Interactive Workbench
@@ -103,7 +103,7 @@ auon discover ./my-app
 Open the local Workbench UI to explore routes, run single checks or full suites, inspect live browser screenshots/network logs, configure plugins, and enable watch mode:
 
 ```bash
-auon workbench ./my-app --port 4174
+yanluo workbench ./my-app --port 4174
 ```
 
 Then open [http://127.0.0.1:4174](http://127.0.0.1:4174) in your browser.
@@ -152,7 +152,7 @@ export function NewsletterForm() { ... }
 
 #### Real Browser E2E User Story at the End of a Function (`@story` + `@cleanup`)
 
-Place `@story` directly at the end inside your handler, controller, LiveView, or page function — Auon infers the route automatically in **Node.js, PHP, Elixir, Python, Rust, Go**, and **Next.js**:
+Place `@story` directly at the end inside your handler, controller, LiveView, or page function — Yanluo infers the route automatically in **Node.js, PHP, Elixir, Python, Rust, Go**, and **Next.js**:
 
 ```rust
 // Rust (Axum) — see examples/ for Node.js, PHP, Elixir, Python, Rust & Go
@@ -174,34 +174,34 @@ pub async fn tasks_page() -> Html<&'static str> {
 
 ```bash
 # Static spec analysis + formal SAT model check (instant, Rust-only)
-auon check ./my-app
+yanluo check ./my-app
 
 # Snapshot public contracts and detect silent contract drift
-auon snapshot ./my-app --update
-auon check ./my-app --snapshot
+yanluo snapshot ./my-app --update
+yanluo check ./my-app --snapshot
 
 # Deterministic Code-UI + business logic verification (no live server needed)
-auon verify ./my-app --driver code-ui
+yanluo verify ./my-app --driver code-ui
 
 # Live HTTP/API contract verification
-auon verify ./my-app --driver http --base-url http://localhost:3000
+yanluo verify ./my-app --driver http --base-url http://localhost:3000
 
 # Real browser verification (all routes & @story flows)
-auon verify ./my-app --driver browser --base-url http://localhost:3000
+yanluo verify ./my-app --driver browser --base-url http://localhost:3000
 
 # Fast targeted run for a single route or story during development
-auon verify ./my-app --driver browser --base-url http://localhost:3000 --only-route /en/decks
-auon verify ./my-app --driver browser --base-url http://localhost:3000 --only-story story_create_deck
+yanluo verify ./my-app --driver browser --base-url http://localhost:3000 --only-route /en/decks
+yanluo verify ./my-app --driver browser --base-url http://localhost:3000 --only-story story_create_deck
 
 # Full CI/CD pipeline with JUnit XML and Markdown summary
-auon verify ./my-app --driver all --base-url http://localhost:3000 \
-  --ci --junit auon-junit.xml --summary auon-summary.md
+yanluo verify ./my-app --driver all --base-url http://localhost:3000 \
+  --ci --junit yanluo-junit.xml --summary yanluo-summary.md
 
 # Generate living, verified product documentation
-auon docs ./my-app --format html --out docs/product-spec.html
+yanluo docs ./my-app --format html --out docs/product-spec.html
 
 # Verify production JSONL runtime traces and export minimal repro scenarios
-auon trace ./my-app --input traces.jsonl --export-repro repro.json
+yanluo trace ./my-app --input traces.jsonl --export-repro repro.json
 ```
 
 ### 5. Try the Included Examples & Playground
@@ -210,28 +210,28 @@ Explore lightweight, dependency-free examples for all 6 backend ecosystems in [`
 
 ```bash
 # Run instant discovery & formal check on any language example
-cargo run -p auon-cli -- discover ./examples/rust
-cargo run -p auon-cli -- check ./examples/python
-cargo run -p auon-cli -- check ./examples/elixir
-cargo run -p auon-cli -- check ./examples/php
-cargo run -p auon-cli -- check ./examples/go
-cargo run -p auon-cli -- check ./examples/nodejs
+cargo run -p yanluo-cli -- discover ./examples/rust
+cargo run -p yanluo-cli -- check ./examples/python
+cargo run -p yanluo-cli -- check ./examples/elixir
+cargo run -p yanluo-cli -- check ./examples/php
+cargo run -p yanluo-cli -- check ./examples/go
+cargo run -p yanluo-cli -- check ./examples/nodejs
 
 # Full Next.js + deterministic UI sandbox playground
-cargo run -p auon-cli -- check ./playground/nextjs-register
-cargo run -p auon-cli -- verify ./playground/nextjs-register
-cargo run -p auon-cli -- workbench ./playground/nextjs-register --port 4173
+cargo run -p yanluo-cli -- check ./playground/nextjs-register
+cargo run -p yanluo-cli -- verify ./playground/nextjs-register
+cargo run -p yanluo-cli -- workbench ./playground/nextjs-register --port 4173
 ```
 
-### 6. Project Configuration (`auon.config.json`)
+### 6. Project Configuration (`yanluo.config.json`)
 
-Create an `auon.config.json` in your project root (or configure it directly from the Workbench Settings UI) to override auto-detected runtimes, select browsers, configure auth plugins, or customize storage/AI log directories:
+Create an `yanluo.config.json` in your project root (or configure it directly from the Workbench Settings UI) to override auto-detected runtimes, select browsers, configure auth plugins, or customize storage/AI log directories:
 
 ```json
 {
   "schema_version": 2,
   "storage": {
-    "dir": ".auon",
+    "dir": ".yanluo",
     "auto_gitignore": true,
     "logs_enabled": true,
     "logs_dir": null
@@ -242,7 +242,7 @@ Create an `auon.config.json` in your project root (or configure it directly from
       "modules": {}
     },
     "engines": [
-      { "id": "auon-core", "name": "Auon Core", "kind": "auon-core", "enabled": true },
+      { "id": "yanluo-core", "name": "Yanluo Core", "kind": "yanluo-core", "enabled": true },
       { "id": "http-api", "name": "HTTP / API Engine", "kind": "http-api", "enabled": true, "mode": "live_http", "base_url": "http://localhost:3000" },
       {
         "id": "browser-e2e",
@@ -268,34 +268,34 @@ Create an `auon.config.json` in your project root (or configure it directly from
   },
   "accounts": [
     { "id": "guest", "label": "Guest (Anonymous)", "role": "guest", "auth": "none" },
-    { "id": "admin", "label": "Admin", "role": "admin", "auth": "env", "email_env": "AUON_ADMIN_EMAIL", "password_env": "AUON_ADMIN_PASSWORD" }
+    { "id": "admin", "label": "Admin", "role": "admin", "auth": "env", "email_env": "YANLUO_ADMIN_EMAIL", "password_env": "YANLUO_ADMIN_PASSWORD" }
   ]
 }
 ```
 
-> Never store plaintext credentials in `auon.config.json` — reference `.env` keys via `email_env`, `password_env`, or `token_env`.
+> Never store plaintext credentials in `yanluo.config.json` — reference `.env` keys via `email_env`, `password_env`, or `token_env`.
 
 ---
 
 ## Project Structure
 
 - `crates/` — Rust workspace (8 crates):
-  - `auon-ir` — Canonical `SpecIR`, diagnostics, blame layers, dynamic route matching, config (`auon.config.json`), and contract snapshots (`auon.snapshot.json`)
-  - `auon-analyzer` — Native Rust TS/TSX parser (`oxc_parser`), universal native comment & in-function story extractor (`//`, `///`, `/* */`, `#`, docstrings), modular runtime plugins (`nextjs-app-router`, `nodejs`, `php-laravel`, `elixir-phoenix`, `python-fastapi-django`, `rust-web`, `go-http`, `generic-ts`), and overlay merger
-  - `auon-model-checker` — Pure Rust SAT/domain model checker (`AUON001`–`AUON012`, `AUON101`–`AUON106`) and reusable expression evaluator
-  - `auon-driver-proto` — Unified JSON-RPC 2.0 protocol (`auon-driver-v1`), `VerificationDriver` trait, and `StdioJsonRpcDriver`
-  - `auon-driver-http` — Native Rust HTTP/1.1 API driver (`BACKEND_DEFECT`)
-  - `auon-driver-runtime` — Passive runtime trace & invariant verifier (`ENVIRONMENT_DRIFT` vs `RUNTIME_BUG` + repro export)
-  - `auon-engine` — Modular `EngineRegistry`, blame pipeline, coverage analysis, living docgen, SQLite history (`.auon/history.sqlite`), AI agent logs (`.auon/logs/`), CI reports, snapshots, and Workbench server
-  - `auon-cli` — `auon` CLI binary (`discover`, `check`, `snapshot`, `verify`, `trace`, `workbench`, `docs`)
+  - `yanluo-ir` — Canonical `SpecIR`, diagnostics, blame layers, dynamic route matching, config (`yanluo.config.json`), and contract snapshots (`yanluo.snapshot.json`)
+  - `yanluo-analyzer` — Native Rust TS/TSX parser (`oxc_parser`), universal native comment & in-function story extractor (`//`, `///`, `/* */`, `#`, docstrings), modular runtime plugins (`nextjs-app-router`, `nodejs`, `php-laravel`, `elixir-phoenix`, `python-fastapi-django`, `rust-web`, `go-http`, `generic-ts`), and overlay merger
+  - `yanluo-model-checker` — Pure Rust SAT/domain model checker (`YANLUO001`–`YANLUO012`, `YANLUO101`–`YANLUO106`) and reusable expression evaluator
+  - `yanluo-driver-proto` — Unified JSON-RPC 2.0 protocol (`yanluo-driver-v1`), `VerificationDriver` trait, and `StdioJsonRpcDriver`
+  - `yanluo-driver-http` — Native Rust HTTP/1.1 API driver (`BACKEND_DEFECT`)
+  - `yanluo-driver-runtime` — Passive runtime trace & invariant verifier (`ENVIRONMENT_DRIFT` vs `RUNTIME_BUG` + repro export)
+  - `yanluo-engine` — Modular `EngineRegistry`, blame pipeline, coverage analysis, living docgen, SQLite history (`.yanluo/history.sqlite`), AI agent logs (`.yanluo/logs/`), CI reports, snapshots, and Workbench server
+  - `yanluo-cli` — `yanluo` CLI binary (`discover`, `check`, `snapshot`, `verify`, `trace`, `workbench`, `docs`)
 - `runtimes/` — Pluggable execution drivers & SDKs:
   - `runtimes/code-ui-driver/` — Deterministic Next.js/React bundler (`esbuild`), virtual shims, effect interception, headless logic/UI/API verifiers, auth plugins, and TypeScript-checked Workbench UI
   - `runtimes/browser-driver/` — Modular Playwright driver for Chromium, Firefox, and WebKit/Safari with live screencast, `@story` execution, and `@cleanup`
-  - `runtimes/trace-sdk/` — Lightweight runtime trace SDK emitting `auon-driver-v1` JSONL events
+  - `runtimes/trace-sdk/` — Lightweight runtime trace SDK emitting `yanluo-driver-v1` JSONL events
   - `runtimes/examples/` — Reference external JSON-RPC driver (`mock-external-driver.mjs`)
-- `skills/auon/` — Installable AI Agent Skill ([SKILL.md](skills/auon/SKILL.md) and [contract-syntax.md](skills/auon/references/contract-syntax.md))
+- `skills/yanluo/` — Installable AI Agent Skill ([SKILL.md](skills/yanluo/SKILL.md) and [contract-syntax.md](skills/yanluo/references/contract-syntax.md))
 - `examples/` — Lightweight, dependency-free native comment examples for [Node.js, PHP, Elixir, Python, Rust, and Go](examples/README.md)
-- `docs/` — [Documentation Hub](docs/README.md): [Platforms](docs/PLATFORMS.md), [API Tests](docs/API_TESTS.md), [Browser E2E](docs/BROWSER_E2E.md), [Stories & Cleanup](docs/STORIES.md), [Contracts & Model Check](docs/CONTRACTS_AND_CHECK.md), [Architecture](docs/ARCHITECTURE.md), and [Driver Protocol (`auon-driver-v1`)](docs/DRIVER_PROTOCOL.md)
+- `docs/` — [Documentation Hub](docs/README.md): [Platforms](docs/PLATFORMS.md), [API Tests](docs/API_TESTS.md), [Browser E2E](docs/BROWSER_E2E.md), [Stories & Cleanup](docs/STORIES.md), [Contracts & Model Check](docs/CONTRACTS_AND_CHECK.md), [Architecture](docs/ARCHITECTURE.md), and [Driver Protocol (`yanluo-driver-v1`)](docs/DRIVER_PROTOCOL.md)
 - `playground/` — Self-contained sample projects and non-invasive contract overlays
 
 ---
@@ -309,15 +309,15 @@ Create an `auon.config.json` in your project root (or configure it directly from
 - [User Stories (`@story`) & Automatic `@cleanup`](docs/STORIES.md)
 - [Contracts, SAT Model Checking, Snapshots & Living Docs](docs/CONTRACTS_AND_CHECK.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
-- [Driver Protocol (`auon-driver-v1`) & SDK](docs/DRIVER_PROTOCOL.md)
-- [Compact Contract & CLI Reference](skills/auon/references/contract-syntax.md)
+- [Driver Protocol (`yanluo-driver-v1`) & SDK](docs/DRIVER_PROTOCOL.md)
+- [Compact Contract & CLI Reference](skills/yanluo/references/contract-syntax.md)
 
 ## Versioning & Releases
 
-Auon follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/). Releases are automated via [Release Please](https://github.com/googleapis/release-please):
+Yanluo follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/). Releases are automated via [Release Please](https://github.com/googleapis/release-please):
 
 - Pushing `fix:`, `feat:`, or `BREAKING CHANGE` commits to `main` automatically opens/updates a Release PR that bumps `Cargo.toml` (all workspace crates), `runtimes/*/package.json`, `version.txt`, and `CHANGELOG.md`.
-- Merging the Release PR creates a `vX.Y.Z` Git tag, publishes the GitHub Release, and builds + attaches cross-platform `auon` CLI binaries (Linux, macOS, Windows) with SHA-256 checksums.
+- Merging the Release PR creates a `vX.Y.Z` Git tag, publishes the GitHub Release, and builds + attaches cross-platform `yanluo` CLI binaries (Linux, macOS, Windows) with SHA-256 checksums.
 
 ## License
 

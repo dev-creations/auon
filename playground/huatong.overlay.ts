@@ -1,4 +1,4 @@
-// Non-invasive Auon contract overlay file for Huatong (F:\chinese-learning-app)
+// Non-invasive Yanluo contract overlay file for Huatong (F:\chinese-learning-app)
 // Example overlay for real Next.js projects without modifying the target repository.
 
 /**

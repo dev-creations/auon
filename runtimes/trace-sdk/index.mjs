@@ -9,10 +9,10 @@ export function createFlowId(prefix = "flow") {
 
 /**
  * Lightweight tracer for Next.js Route Handlers, Server Actions & client flows.
- * Writes standardized `auon-driver-v1` JSONL events that can be verified directly
- * via `auon trace` against `@always`, `@eventually`, and `@assumes`.
+ * Writes standardized `yanluo-driver-v1` JSONL events that can be verified directly
+ * via `yanluo trace` against `@always`, `@eventually`, and `@assumes`.
  */
-export function createAuonTracer({ sink, flowId = createFlowId(), clock = () => Date.now() } = {}) {
+export function createYanluoTracer({ sink, flowId = createFlowId(), clock = () => Date.now() } = {}) {
   const t0 = clock();
   const events = [];
 
@@ -79,12 +79,12 @@ export function createAuonTracer({ sink, flowId = createFlowId(), clock = () => 
 }
 
 /**
- * Next.js Route Handler wrapper: propagates `x-auon-flow-id` and records response time & status.
+ * Next.js Route Handler wrapper: propagates `x-yanluo-flow-id` and records response time & status.
  */
-export function withAuonTrace(routeName, handler, sink) {
+export function withYanluoTrace(routeName, handler, sink) {
   return async function tracedHandler(request, context) {
-    const flowId = request?.headers?.get?.("x-auon-flow-id") || createFlowId("http");
-    const tracer = createAuonTracer({ sink, flowId });
+    const flowId = request?.headers?.get?.("x-yanluo-flow-id") || createFlowId("http");
+    const tracer = createYanluoTracer({ sink, flowId });
     tracer.actionStart(routeName);
     const started = Date.now();
     try {

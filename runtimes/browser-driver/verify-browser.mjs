@@ -51,14 +51,14 @@ function sameOrigin(urlA, urlB) {
 function emitProgress(enabled, payload) {
   if (!enabled) return;
   try {
-    process.stderr.write(`AUON_PROGRESS:${JSON.stringify(payload)}\n`);
+    process.stderr.write(`YANLUO_PROGRESS:${JSON.stringify(payload)}\n`);
   } catch {}
 }
 
 function emitLive(enabled, payload) {
   if (!enabled) return;
   try {
-    process.stderr.write(`AUON_BROWSER_LIVE:${JSON.stringify(payload)}\n`);
+    process.stderr.write(`YANLUO_BROWSER_LIVE:${JSON.stringify(payload)}\n`);
   } catch {}
 }
 
@@ -783,7 +783,7 @@ async function runPageCheckInBrowser(browser, {
       warning: isEmptyListFallback404,
       warning_kind: isEmptyListFallback404 ? "empty_list" : undefined,
       detail: isEmptyListFallback404
-        ? `Parent list currently has no entries — fallback "${concretePath}" returned HTTP ${navStatus} as expected ("${layout.heading || "Not Found"}"). Optionally configure a fixed ID via route_params or exclude via exclude_routes in auon.config.json.`
+        ? `Parent list currently has no entries — fallback "${concretePath}" returned HTTP ${navStatus} as expected ("${layout.heading || "Not Found"}"). Optionally configure a fixed ID via route_params or exclude via exclude_routes in yanluo.config.json.`
         : statusOk
           ? `${browserLabel} loaded ${finalUrl} with HTTP ${navStatus} (${durationMs}ms)`
           : layout.isSoft404
@@ -894,7 +894,7 @@ async function resolvePlaywrightLocator(page, target) {
   const byTestId = page.getByTestId(raw).first();
   if ((await byTestId.count().catch(() => 0)) > 0) return byTestId;
   if (/^[a-zA-Z0-9_-]+$/.test(raw)) {
-    const byId = page.locator(`#${raw}, [data-slot="${raw}"], [data-auon-slot="${raw}"]`).first();
+    const byId = page.locator(`#${raw}, [data-slot="${raw}"], [data-yanluo-slot="${raw}"]`).first();
     if ((await byId.count().catch(() => 0)) > 0) return byId;
   }
 
@@ -1896,7 +1896,7 @@ async function main() {
 
   const passedCount = allFinalResults.filter((r) => r.passed).length;
   const report = {
-    driver: "auon-browser-driver",
+    driver: "yanluo-browser-driver",
     passed: allFinalResults.length > 0 && passedCount === allFinalResults.length,
     total_branches: allFinalResults.length,
     passed_branches: passedCount,

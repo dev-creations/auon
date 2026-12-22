@@ -10,7 +10,7 @@ export interface RuntimeTraceEvent {
   assumption_violated: string | null;
 }
 
-export interface AuonTracer {
+export interface YanluoTracer {
   flowId: string;
   events: RuntimeTraceEvent[];
   actionStart(name: string, state?: Record<string, unknown>): RuntimeTraceEvent;
@@ -26,13 +26,13 @@ export interface AuonTracer {
 
 
 export function createFlowId(prefix?: string): string;
-export function createAuonTracer(options?: {
+export function createYanluoTracer(options?: {
   sink?: (line: string) => void;
   flowId?: string;
   clock?: () => number;
-}): AuonTracer;
-export function withAuonTrace<TReq, TCtx, TRes>(
+}): YanluoTracer;
+export function withYanluoTrace<TReq, TCtx, TRes>(
   routeName: string,
-  handler: (req: TReq, ctx: TCtx, tracer: AuonTracer) => Promise<TRes>,
+  handler: (req: TReq, ctx: TCtx, tracer: YanluoTracer) => Promise<TRes>,
   sink?: (line: string) => void
 ): (req: TReq, ctx: TCtx) => Promise<TRes>;

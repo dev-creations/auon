@@ -1,6 +1,6 @@
-# Auon Multi-Language Examples
+# Yanluo Multi-Language Examples
 
-Lightweight, dependency-free reference sketches showing how **Auon** works natively across **Node.js**, **PHP**, **Elixir**, **Python**, **Rust**, and **Go**.
+Lightweight, dependency-free reference sketches showing how **Yanluo** works natively across **Node.js**, **PHP**, **Elixir**, **Python**, **Rust**, and **Go**.
 
 Every example models the same minimal **Task Board** app (`/tasks`, `/api/health`, `/api/tasks`, `/api/tasks/:id`) using only **native language comments** — with `@story` blocks placed **directly at the end inside the page/controller/LiveView function** (no separate story file and no manual `@target` needed).
 
@@ -23,22 +23,22 @@ No `npm install`, `composer install`, `pip install`, or `mix deps.get` is requir
 
 ```bash
 # Discover routes, pages, @http contracts, @state invariants, and in-function @stories
-cargo run -p auon-cli -- discover ./examples/nodejs
-cargo run -p auon-cli -- discover ./examples/php
-cargo run -p auon-cli -- discover ./examples/elixir
-cargo run -p auon-cli -- discover ./examples/python
-cargo run -p auon-cli -- discover ./examples/rust
-cargo run -p auon-cli -- discover ./examples/go
+cargo run -p yanluo-cli -- discover ./examples/nodejs
+cargo run -p yanluo-cli -- discover ./examples/php
+cargo run -p yanluo-cli -- discover ./examples/elixir
+cargo run -p yanluo-cli -- discover ./examples/python
+cargo run -p yanluo-cli -- discover ./examples/rust
+cargo run -p yanluo-cli -- discover ./examples/go
 
 # Run static contract verification + SAT invariant checking
-cargo run -p auon-cli -- check ./examples/rust
+cargo run -p yanluo-cli -- check ./examples/rust
 
 # Generate Living Documentation (Markdown)
-cargo run -p auon-cli -- docs ./examples/python --format md --out /tmp/python-docs.md
+cargo run -p yanluo-cli -- docs ./examples/python --format md --out /tmp/python-docs.md
 
 # Execute live API + Browser E2E tests against a running server
-cargo run -p auon-cli -- verify ./examples/go --driver http --base-url http://localhost:8080
-cargo run -p auon-cli -- verify ./examples/go --driver browser --base-url http://localhost:8080
+cargo run -p yanluo-cli -- verify ./examples/go --driver http --base-url http://localhost:8080
+cargo run -p yanluo-cli -- verify ./examples/go --driver browser --base-url http://localhost:8080
 ```
 
 See [`docs/PLATFORMS.md`](../docs/PLATFORMS.md) for detailed setup instructions per ecosystem.

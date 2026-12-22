@@ -1,0 +1,13 @@
+[package]
+name = "yanluo-driver-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yanluo-ir = { path = "../yanluo-ir" }
+yanluo-driver-proto = { path = "../yanluo-driver-proto" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -50,4 +50,4 @@ jobs:
           npm --prefix playground/nextjs-register exec -- tsc -p playground/nextjs-register/tsconfig.json --noEmit
 
       - name: Verify playground contract snapshot
-        run: cargo run -p auon-cli -- check ./playground/nextjs-register --snapshot
+        run: cargo run -p yanluo-cli -- check ./playground/nextjs-register --snapshot

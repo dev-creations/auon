@@ -99,7 +99,7 @@ async function main() {
   }
 
   const aliasPlugin = {
-    name: "auon-logic-alias",
+    name: "yanluo-logic-alias",
     setup(build) {
       build.onResolve({ filter: /.*/ }, (a) => {
         for (const [pat, targets] of Object.entries(tsconfigPaths)) {

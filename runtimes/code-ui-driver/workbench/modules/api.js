@@ -1,7 +1,7 @@
 // @ts-check
 
 function getCsrfToken() {
-  const meta = document.querySelector('meta[name="auon-csrf"]');
+  const meta = document.querySelector('meta[name="yanluo-csrf"]');
   return meta ? meta.getAttribute("content") || "" : "";
 }
 
@@ -9,8 +9,8 @@ function getCsrfToken() {
 async function fetchJson(url, opts = {}) {
   const headers = new Headers(opts.headers || {});
   const csrf = getCsrfToken();
-  if (csrf && !headers.has("X-Auon-Token")) {
-    headers.set("X-Auon-Token", csrf);
+  if (csrf && !headers.has("X-Yanluo-Token")) {
+    headers.set("X-Yanluo-Token", csrf);
   }
   const res = await fetch(url, { ...opts, headers });
   const text = await res.text();
@@ -34,7 +34,7 @@ export async function fetchConfigBundle() {
 }
 
 /** @param {any} config */
-export async function postAuonConfig(config) {
+export async function postYanluoConfig(config) {
   return fetchJson("/api/config", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -23,7 +23,7 @@ export function renderSettingsView(root, ctx) {
   const engines = Array.isArray(cfg?.plugins?.engines) ? cfg.plugins.engines : [];
   const browserEngine = engines.find((e) => e.kind === "browser") || engines.find((e) => e.id === "browser-e2e");
   const apiEngine = engines.find((e) => e.kind === "http-api");
-  const storage = cfg.storage || { dir: ".auon", auto_gitignore: true, logs_enabled: true, logs_dir: null };
+  const storage = cfg.storage || { dir: ".yanluo", auto_gitignore: true, logs_enabled: true, logs_dir: null };
   const accounts = Array.isArray(cfg.accounts) ? cfg.accounts : [];
   const activeTab = ctx.activeTab || "runtime";
 
@@ -165,13 +165,13 @@ export function renderSettingsView(root, ctx) {
         <div class="card-body">
           <div class="form-grid">
             <div class="field">
-              <label for="cfg-storage-dir">Auon Data Directory</label>
-              <input id="cfg-storage-dir" class="text-input mono-sm" value="${esc(storage.dir || ".auon")}" />
+              <label for="cfg-storage-dir">Yanluo Data Directory</label>
+              <input id="cfg-storage-dir" class="text-input mono-sm" value="${esc(storage.dir || ".yanluo")}" />
               <span class="field-hint">Holds SQLite run history and auto-generates <code>.gitignore</code>.</span>
             </div>
             <div class="field">
               <label for="cfg-logs-dir">Custom AI Logs Directory (optional)</label>
-              <input id="cfg-logs-dir" class="text-input mono-sm" value="${esc(storage.logs_dir || "")}" placeholder=".auon/logs" />
+              <input id="cfg-logs-dir" class="text-input mono-sm" value="${esc(storage.logs_dir || "")}" placeholder=".yanluo/logs" />
               <span class="field-hint">Writes <code>failures.md</code>, <code>last-run.json</code>, and <code>events.jsonl</code> after every run.</span>
             </div>
           </div>
@@ -195,7 +195,7 @@ export function renderSettingsView(root, ctx) {
       <div class="card">
         <div class="card-head">
           <h2 class="card-title">Semantic Contract Snapshot</h2>
-          <button type="button" class="btn btn-sm btn-primary" id="btn-save-snapshot">Update auon.snapshot.json</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-save-snapshot">Update yanluo.snapshot.json</button>
         </div>
         <div class="card-body">
           <p class="muted-sm">Current hash: <code class="mono-sm">${esc(hash)}</code></p>
@@ -209,7 +209,7 @@ export function renderSettingsView(root, ctx) {
       <div>
         <div class="eyebrow">Configuration</div>
         <h1 class="page-title">Project Settings</h1>
-        <p class="page-sub">Stored in <code>auon.config.json</code>. Secrets always stay in <code>.env</code>.</p>
+        <p class="page-sub">Stored in <code>yanluo.config.json</code>. Secrets always stay in <code>.env</code>.</p>
       </div>
       <div class="header-actions">
         <button type="button" class="btn btn-primary" id="btn-save-settings" ${ctx.saving ? "disabled" : ""}>
@@ -273,8 +273,8 @@ export function renderSettingsView(root, ctx) {
     const logsDirEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-logs-dir"));
     const logsEnabledEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-logs-enabled"));
     if (storageDirEl) {
-      cfg.storage = cfg.storage || { dir: ".auon", auto_gitignore: true, logs_enabled: true, logs_dir: null };
-      cfg.storage.dir = storageDirEl.value.trim() || ".auon";
+      cfg.storage = cfg.storage || { dir: ".yanluo", auto_gitignore: true, logs_enabled: true, logs_dir: null };
+      cfg.storage.dir = storageDirEl.value.trim() || ".yanluo";
     }
     if (logsDirEl && cfg.storage) {
       const val = logsDirEl.value.trim();

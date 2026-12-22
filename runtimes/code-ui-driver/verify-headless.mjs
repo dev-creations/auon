@@ -211,8 +211,8 @@ async function main() {
 
   for (const scenario of manifest.scenarios) {
     const start = Date.now();
-    win.document.body.innerHTML = '<div id="auon-headless-root"></div>';
-    const container = win.document.getElementById("auon-headless-root");
+    win.document.body.innerHTML = '<div id="yanluo-headless-root"></div>';
+    const container = win.document.getElementById("yanluo-headless-root");
 
     const { runtime, root, setReactInputValue } = mod.mountSandbox(container);
     runtime.setMode("headless");

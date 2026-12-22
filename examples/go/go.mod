@@ -1,3 +1,3 @@
-module github.com/example/auon-go-tasks
+module github.com/example/yanluo-go-tasks
 
 go 1.24
