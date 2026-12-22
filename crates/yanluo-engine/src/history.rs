@@ -143,6 +143,10 @@ pub struct PersistedLatestReports {
     pub story_report: Option<DriverVerificationReport>,
     pub driver_report: Option<DriverVerificationReport>,
     pub browser_report: Option<DriverVerificationReport>,
+    #[serde(default)]
+    pub http_report: Option<DriverVerificationReport>,
+    #[serde(default)]
+    pub external_report: Option<DriverVerificationReport>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,6 +157,10 @@ pub struct RunDetail {
     pub story_report: Option<DriverVerificationReport>,
     pub driver_report: Option<DriverVerificationReport>,
     pub browser_report: Option<DriverVerificationReport>,
+    #[serde(default)]
+    pub http_report: Option<DriverVerificationReport>,
+    #[serde(default)]
+    pub external_report: Option<DriverVerificationReport>,
     pub coverage: Option<CoverageReport>,
 }
 
@@ -200,6 +208,8 @@ impl HistoryStore {
                 story_report_json TEXT,
                 driver_report_json TEXT,
                 browser_report_json TEXT,
+                http_report_json TEXT,
+                external_report_json TEXT,
                 coverage_json TEXT
             );
 
@@ -229,12 +239,35 @@ impl HistoryStore {
         )
         .map_err(|e| EngineError::Driver(format!("SQLite schema init failed: {e}")))?;
 
+        // Forward-compatible migration for existing SQLite databases created before
+        // `http_report_json` and `external_report_json` columns existed.
+        for col in ["http_report_json", "external_report_json"] {
+            let has_col: bool = conn
+                .prepare("PRAGMA table_info(runs)")
+                .and_then(|mut stmt| {
+                    let names: Vec<String> = stmt
+                        .query_map([], |row| row.get::<_, String>(1))?
+                        .filter_map(Result::ok)
+                        .collect();
+                    Ok(names.iter().any(|n| n == col))
+                })
+                .unwrap_or(false);
+            if !has_col {
+                conn.execute(&format!("ALTER TABLE runs ADD COLUMN {col} TEXT"), [])
+                    .map_err(|e| EngineError::Driver(format!("SQLite schema migration failed ({col}): {e}")))?;
+            }
+        }
+
         Ok(Self {
             project_root: project_root.to_path_buf(),
             db_path,
             gitignored,
             conn: Mutex::new(conn),
         })
+    }
+
+    fn lock_conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn record_full_run(
@@ -274,6 +307,16 @@ impl HistoryStore {
                 outcomes.push((eng, item));
             }
         }
+        if let Some(r) = &state.http_report {
+            for item in &r.results {
+                outcomes.push(("http", item));
+            }
+        }
+        if let Some(r) = &state.external_report {
+            for item in &r.results {
+                outcomes.push(("external", item));
+            }
+        }
 
         let total_checks = outcomes.len();
         let passed_checks = outcomes.iter().filter(|(_, r)| r.passed).count();
@@ -292,9 +335,11 @@ impl HistoryStore {
         let story_json = state.story_report.as_ref().and_then(|r| serde_json::to_string(r).ok());
         let driver_json = state.driver_report.as_ref().and_then(|r| serde_json::to_string(r).ok());
         let browser_json = state.browser_report.as_ref().and_then(|r| serde_json::to_string(r).ok());
+        let http_json = state.http_report.as_ref().and_then(|r| serde_json::to_string(r).ok());
+        let external_json = state.external_report.as_ref().and_then(|r| serde_json::to_string(r).ok());
         let coverage_json = state.coverage.as_ref().and_then(|c| serde_json::to_string(c).ok());
 
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn();
         let tx = conn
             .transaction()
             .map_err(|e| EngineError::Driver(format!("SQLite transaction start failed: {e}")))?;
@@ -306,8 +351,9 @@ impl HistoryStore {
                 total_checks, passed_checks, failed_checks, warning_checks,
                 coverage_percent, git_branch, git_commit,
                 logic_report_json, api_report_json, story_report_json,
-                driver_report_json, browser_report_json, coverage_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                driver_report_json, browser_report_json,
+                http_report_json, external_report_json, coverage_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
             "#,
             params![
                 created_at_ms,
@@ -326,6 +372,8 @@ impl HistoryStore {
                 story_json,
                 driver_json,
                 browser_json,
+                http_json,
+                external_json,
                 coverage_json,
             ],
         )
@@ -399,7 +447,7 @@ impl HistoryStore {
     ) -> Result<(), EngineError> {
         let serialized = serde_json::to_string(result_json)
             .map_err(|e| EngineError::Driver(format!("JSON error in single_run: {e}")))?;
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn();
         conn.execute(
             r#"
             INSERT INTO single_runs (target_key, kind, updated_at_ms, status, result_json)
@@ -418,13 +466,14 @@ impl HistoryStore {
 
     /// Hydrates the latest persisted reports on startup (filling each engine slot from the newest run that contains it).
     pub fn load_latest_reports(&self) -> Result<Option<PersistedLatestReports>, EngineError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn();
         let mut stmt = conn
             .prepare(
                 r#"
                 SELECT id, created_at_ms, duration_ms,
                        logic_report_json, api_report_json, story_report_json,
-                       driver_report_json, browser_report_json
+                       driver_report_json, browser_report_json,
+                       http_report_json, external_report_json
                 FROM runs
                 ORDER BY id DESC
                 LIMIT 12
@@ -449,8 +498,10 @@ impl HistoryStore {
             let story_j: Option<String> = row.get(5).ok().flatten();
             let driver_j: Option<String> = row.get(6).ok().flatten();
             let browser_j: Option<String> = row.get(7).ok().flatten();
+            let http_j: Option<String> = row.get(8).ok().flatten();
+            let external_j: Option<String> = row.get(9).ok().flatten();
 
-            let acc = out.get_or_insert_with(|| PersistedLatestReports {
+            let acc = out.get_or_insert(PersistedLatestReports {
                 run_id,
                 created_at_ms,
                 duration_ms,
@@ -459,6 +510,8 @@ impl HistoryStore {
                 story_report: None,
                 driver_report: None,
                 browser_report: None,
+                http_report: None,
+                external_report: None,
             });
             if acc.logic_report.is_none() {
                 acc.logic_report = logic_j.and_then(|s| serde_json::from_str(&s).ok());
@@ -475,11 +528,19 @@ impl HistoryStore {
             if acc.browser_report.is_none() {
                 acc.browser_report = browser_j.and_then(|s| serde_json::from_str(&s).ok());
             }
+            if acc.http_report.is_none() {
+                acc.http_report = http_j.and_then(|s| serde_json::from_str(&s).ok());
+            }
+            if acc.external_report.is_none() {
+                acc.external_report = external_j.and_then(|s| serde_json::from_str(&s).ok());
+            }
 
             if acc.logic_report.is_some()
                 && acc.api_report.is_some()
                 && acc.driver_report.is_some()
                 && acc.browser_report.is_some()
+                && acc.http_report.is_some()
+                && acc.external_report.is_some()
             {
                 break;
             }
@@ -498,7 +559,7 @@ impl HistoryStore {
     pub fn load_single_runs_with_meta(
         &self,
     ) -> Result<Vec<(String, String, i64, serde_json::Value)>, EngineError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn();
         let mut stmt = conn
             .prepare("SELECT target_key, kind, updated_at_ms, result_json FROM single_runs ORDER BY updated_at_ms ASC LIMIT 200")
             .map_err(|e| EngineError::Driver(format!("SQLite single_runs query failed: {e}")))?;
@@ -525,7 +586,7 @@ impl HistoryStore {
 
     pub fn list_runs(&self, limit: usize) -> Result<HistoryOverview, EngineError> {
         let single_runs = self.load_single_runs().unwrap_or_default();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn();
 
         let total_runs: usize = conn
             .query_row("SELECT COUNT(*) FROM runs", [], |r| r.get::<_, i64>(0))
@@ -657,7 +718,7 @@ impl HistoryStore {
     }
 
     pub fn load_run_by_id(&self, run_id: i64) -> Result<Option<RunDetail>, EngineError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn();
         let row_opt = conn
             .query_row(
                 r#"
@@ -665,7 +726,8 @@ impl HistoryStore {
                        total_checks, passed_checks, failed_checks, warning_checks,
                        coverage_percent, git_branch, git_commit,
                        logic_report_json, api_report_json, story_report_json,
-                       driver_report_json, browser_report_json, coverage_json
+                       driver_report_json, browser_report_json,
+                       http_report_json, external_report_json, coverage_json
                 FROM runs
                 WHERE id = ?1
                 "#,
@@ -690,7 +752,9 @@ impl HistoryStore {
                     let story_j: Option<String> = row.get(14)?;
                     let driver_j: Option<String> = row.get(15)?;
                     let browser_j: Option<String> = row.get(16)?;
-                    let cov_j: Option<String> = row.get(17)?;
+                    let http_j: Option<String> = row.get(17)?;
+                    let external_j: Option<String> = row.get(18)?;
+                    let cov_j: Option<String> = row.get(19)?;
                     Ok(RunDetail {
                         summary,
                         logic_report: logic_j.and_then(|s| serde_json::from_str(&s).ok()),
@@ -698,6 +762,8 @@ impl HistoryStore {
                         story_report: story_j.and_then(|s| serde_json::from_str(&s).ok()),
                         driver_report: driver_j.and_then(|s| serde_json::from_str(&s).ok()),
                         browser_report: browser_j.and_then(|s| serde_json::from_str(&s).ok()),
+                        http_report: http_j.and_then(|s| serde_json::from_str(&s).ok()),
+                        external_report: external_j.and_then(|s| serde_json::from_str(&s).ok()),
                         coverage: cov_j.and_then(|s| serde_json::from_str(&s).ok()),
                     })
                 },
@@ -709,7 +775,7 @@ impl HistoryStore {
     }
 
     pub fn clear_all(&self) -> Result<(), EngineError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn();
         conn.execute_batch("DELETE FROM check_outcomes; DELETE FROM runs; DELETE FROM single_runs;")
             .map_err(|e| EngineError::Driver(format!("SQLite clear failed: {e}")))?;
         Ok(())
@@ -885,6 +951,111 @@ mod tests {
         let store2 = HistoryStore::open(&tmp).unwrap();
         let latest = store2.load_latest_reports().unwrap().expect("latest hydrated");
         assert_eq!(latest.browser_report.unwrap().passed_branches, 2);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn sqlite_migrates_legacy_schema_and_persists_http_and_external_reports() {
+        let tmp = std::env::temp_dir().join(format!("yanluo_hist_mig_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join(".yanluo")).unwrap();
+
+        // Create legacy DB WITHOUT http_report_json and external_report_json columns
+        let db_path = tmp.join(".yanluo").join("history.sqlite");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at_ms INTEGER NOT NULL,
+                    engine_filter TEXT NOT NULL,
+                    duration_ms INTEGER NOT NULL,
+                    passed INTEGER NOT NULL,
+                    total_checks INTEGER NOT NULL,
+                    passed_checks INTEGER NOT NULL,
+                    failed_checks INTEGER NOT NULL,
+                    warning_checks INTEGER NOT NULL,
+                    coverage_percent INTEGER,
+                    git_branch TEXT,
+                    git_commit TEXT,
+                    logic_report_json TEXT,
+                    api_report_json TEXT,
+                    story_report_json TEXT,
+                    driver_report_json TEXT,
+                    browser_report_json TEXT,
+                    coverage_json TEXT
+                );
+                "#,
+            )
+            .unwrap();
+        }
+
+        // Opening via HistoryStore must auto-migrate the missing columns
+        let store = HistoryStore::open(&tmp).unwrap();
+        let base_spec = yanluo_ir::ProjectSpec {
+            project_name: "mig-demo".into(),
+            root_dir: tmp.to_string_lossy().to_string(),
+            types: BTreeMap::new(),
+            states: vec![],
+            functions: vec![],
+            ui_components: vec![],
+            pages: vec![],
+            stylesheets: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            env_vars: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            runtime: None,
+            skipped_files: vec![],
+        };
+        let state = FullCheckResult {
+            manifest: crate::manifest::build_manifest(&base_spec),
+            model_report: yanluo_model_checker::check_project(&base_spec),
+            snapshot: yanluo_ir::ContractSnapshot::from_spec(&base_spec),
+            snapshot_diff: None,
+            config: yanluo_ir::YanluoProjectConfig::default(),
+            active_env: BTreeMap::new(),
+            spec: base_spec,
+            driver_report: None,
+            logic_report: None,
+            story_report: None,
+            api_report: None,
+            http_report: Some(DriverVerificationReport {
+                driver: "rust-http-driver".into(),
+                passed: true,
+                total_branches: 1,
+                passed_branches: 1,
+                failed_branches: 0,
+                results: vec![make_branch("http::health::ok", "GET /health", true, false)],
+            }),
+            browser_report: None,
+            external_report: Some(DriverVerificationReport {
+                driver: "external-rpc".into(),
+                passed: false,
+                total_branches: 1,
+                passed_branches: 0,
+                failed_branches: 1,
+                results: vec![make_branch("ext::sim::fail", "UnitySim", false, false)],
+            }),
+            coverage: None,
+            overall_passed: false,
+            primary_blame: Some(yanluo_ir::BlameLayer::RuntimeBug),
+        };
+
+        let summary = store.record_full_run("all", 250, &state).unwrap();
+        assert_eq!(summary.total_checks, 2);
+        assert_eq!(summary.failed_checks, 1);
+
+        let latest = store.load_latest_reports().unwrap().expect("hydrated");
+        assert_eq!(latest.http_report.as_ref().unwrap().driver, "rust-http-driver");
+        assert_eq!(latest.external_report.as_ref().unwrap().driver, "external-rpc");
+
+        let detail = store.load_run_by_id(summary.id).unwrap().expect("run detail");
+        assert!(detail.http_report.is_some());
+        assert!(detail.external_report.is_some());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -215,13 +215,11 @@ pub(super) fn extract_http_origin(raw: &str) -> Option<(String, String, u16)> {
         .or_else(|| trimmed.strip_prefix("HTTP://"))
     {
         ("http".to_string(), 80u16, r)
-    } else if let Some(r) = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("HTTPS://"))
-    {
-        ("https".to_string(), 443u16, r)
     } else {
-        return None;
+        let r = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("HTTPS://"))?;
+        ("https".to_string(), 443u16, r)
     };
 
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");

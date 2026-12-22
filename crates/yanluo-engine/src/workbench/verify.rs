@@ -1,10 +1,11 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
-use yanluo_driver_proto::{BranchExecutionResult, DriverVerificationReport};
+use yanluo_driver_proto::{BranchExecutionResult, BranchManifest, DriverVerificationReport};
 
-use crate::verify_project_with_progress;
+use crate::{verify_project_with_progress, RunOptions};
 use super::auth::serialize_live_sessions_headers;
 use super::http_util::{lock_or_recover, now_epoch_ms, read_or_recover, write_or_recover};
 use super::WorkbenchShared;
@@ -57,6 +58,61 @@ pub(super) struct TargetedVerifyRequest {
     pub(super) history_label: Option<String>,
 }
 
+pub(super) fn strip_browser_suffix(id: &str) -> &str {
+    for suffix in ["::chromium", "::firefox", "::webkit"] {
+        if let Some(stripped) = id.strip_suffix(suffix) {
+            return stripped;
+        }
+    }
+    id
+}
+
+/// Preserves live UI selection fields (`selected_page`, selected component/story mounts,
+/// and `env_overrides`) on top of a freshly discovered `BranchManifest`, and attaches the
+/// current `config`, without discarding newly discovered routes/stories/APIs/scenarios.
+pub(super) fn apply_refreshed_manifest(
+    next_manifest: &mut BranchManifest,
+    prev_manifest: &BranchManifest,
+    active_opts: &RunOptions,
+    config: &yanluo_ir::YanluoProjectConfig,
+) {
+    if let Some(ref prev_page) = prev_manifest.selected_page {
+        next_manifest.selected_page = next_manifest
+            .routes
+            .iter()
+            .find(|r| {
+                r.file_path.eq_ignore_ascii_case(&prev_page.file_path)
+                    || r.route.eq_ignore_ascii_case(&prev_page.route)
+            })
+            .cloned()
+            .or_else(|| Some(prev_page.clone()));
+    } else if let Some(ref sel_page_str) = active_opts.selected_page {
+        next_manifest.selected_page = next_manifest
+            .routes
+            .iter()
+            .find(|r| {
+                r.file_path.eq_ignore_ascii_case(sel_page_str)
+                    || r.route.eq_ignore_ascii_case(sel_page_str)
+            })
+            .cloned();
+    }
+
+    if let Some(ref sp) = next_manifest.selected_page {
+        next_manifest.components.clear();
+        next_manifest.default_route = sp.route.clone();
+    } else if (!active_opts.components.is_empty() || active_opts.component_file.is_some())
+        && !prev_manifest.components.is_empty()
+    {
+        next_manifest.components = prev_manifest.components.clone();
+        next_manifest.default_route = prev_manifest.default_route.clone();
+    }
+
+    for (k, v) in &active_opts.env_overrides {
+        next_manifest.env_vars.insert(k.clone(), v.clone());
+    }
+    next_manifest.config = Some(config.clone());
+}
+
 pub(super) fn build_failed_only_verify_request(shared: &Arc<WorkbenchShared>) -> Option<TargetedVerifyRequest> {
     let st = read_or_recover(&shared.state);
     let core_failed = st.logic_report.as_ref().map(|r| !r.passed).unwrap_or(false)
@@ -70,7 +126,8 @@ pub(super) fn build_failed_only_verify_request(shared: &Arc<WorkbenchShared>) ->
             if r.passed {
                 continue;
             }
-            if let Some(sid) = r.scenario_id.strip_prefix("browser_story::") {
+            if let Some(raw_sid) = r.scenario_id.strip_prefix("browser_story::") {
+                let sid = strip_browser_suffix(raw_sid);
                 if !failed_stories.iter().any(|s| s == sid) {
                     failed_stories.push(sid.to_string());
                 }
@@ -124,18 +181,31 @@ pub(super) fn merge_browser_reports(
     }
 }
 
+pub(super) struct SingleBrowserBranchTarget<'a> {
+    pub(super) story_id: Option<&'a str>,
+    pub(super) story_title: Option<&'a str>,
+    pub(super) route_pattern: &'a str,
+    pub(super) fallback_route: &'a str,
+    pub(super) file_path: Option<&'a str>,
+    pub(super) fallback_account: &'a str,
+    pub(super) fallback_browser: &'a str,
+    pub(super) multi_browser: bool,
+}
+
 /// Converts a single interactive browser check JSON result (`verify-browser.mjs --single`)
 /// into a canonical `BranchExecutionResult` matching full-suite runs so Overview, Sidebar,
 /// Living Docs, Coverage, and SQLite hydration stay 100% consistent.
 pub(super) fn single_browser_result_to_branch(
     val: &serde_json::Value,
-    story_id: Option<&str>,
-    story_title: Option<&str>,
-    route_pattern: &str,
-    fallback_route: &str,
-    fallback_account: &str,
-    fallback_browser: &str,
+    target: &SingleBrowserBranchTarget<'_>,
 ) -> yanluo_driver_proto::BranchExecutionResult {
+    let story_id = target.story_id;
+    let story_title = target.story_title;
+    let route_pattern = target.route_pattern;
+    let fallback_route = target.fallback_route;
+    let fallback_account = target.fallback_account;
+    let fallback_browser = target.fallback_browser;
+
     let passed = val.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
     let warning = val.get("warning").and_then(|v| v.as_bool()).unwrap_or(false);
     let duration_ms = val.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -168,18 +238,29 @@ pub(super) fn single_browser_result_to_branch(
         .and_then(|v| v.as_str())
         .unwrap_or(&url)
         .to_string();
-    let resolved_route = if !fallback_route.is_empty() {
-        fallback_route.to_string()
-    } else if !route_pattern.is_empty() {
-        route_pattern.to_string()
-    } else {
-        "/".to_string()
-    };
+    let resolved_route = val
+        .get("route")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| (!fallback_route.is_empty()).then(|| fallback_route.to_string()))
+        .or_else(|| (!route_pattern.is_empty()).then(|| route_pattern.to_string()))
+        .unwrap_or_else(|| "/".to_string());
     let effective_route_pattern = if !route_pattern.is_empty() {
         route_pattern.to_string()
     } else {
         resolved_route.clone()
     };
+    let observed_file_path = target
+        .file_path
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            val.get("file_path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+        })
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| effective_route_pattern.clone());
 
     let checks: Vec<yanluo_driver_proto::OracleCheck> = val
         .get("checks")
@@ -227,9 +308,14 @@ pub(super) fn single_browser_result_to_branch(
         .filter(|s| !s.is_empty());
 
     let is_story = story_id.is_some();
+    let id_suffix = if target.multi_browser && browser_id != "chromium" {
+        format!("::{browser_id}")
+    } else {
+        String::new()
+    };
     let scenario_id = match story_id {
-        Some(sid) => format!("browser_story::{sid}"),
-        None => format!("browser::{effective_route_pattern}::{account_id}"),
+        Some(sid) => format!("browser_story::{sid}{id_suffix}"),
+        None => format!("browser::{resolved_route}::{account_id}{id_suffix}"),
     };
     let component = match story_id {
         Some(sid) => format!("▶ {}", story_title.unwrap_or(sid)),
@@ -252,6 +338,7 @@ pub(super) fn single_browser_result_to_branch(
         "story_id": story_id,
         "route_pattern": effective_route_pattern,
         "resolved_url": resolved_route,
+        "file_path": observed_file_path,
         "warning": warning,
         "browser": browser_label,
         "browser_id": browser_id,
@@ -279,7 +366,7 @@ pub(super) fn single_browser_result_to_branch(
         },
         duration_ms,
         observed: yanluo_driver_proto::ObservedUiState {
-            route: effective_route_pattern,
+            route: observed_file_path,
             sync_submitting: false,
             final_submitting: false,
             error_text,
@@ -460,6 +547,7 @@ pub(super) fn start_background_verification_targeted(
 
     let sh = Arc::clone(shared);
     std::thread::spawn(move || {
+        let started_config_version = sh.config_version.load(Ordering::Acquire);
         let mut verify_opts = lock_or_recover(&sh.active_opts).clone();
         verify_opts.driver = crate::DriverSelection::All;
         verify_opts.selected_page = None;
@@ -576,43 +664,88 @@ pub(super) fn start_background_verification_targeted(
         match res {
             Ok(verified) => {
                 {
+                    let current_opts = lock_or_recover(&sh.active_opts).clone();
                     let mut st = write_or_recover(&sh.state);
-                    let kept_manifest = st.manifest.clone();
-                    let kept_env = st.active_env.clone();
+                    let prev_manifest = st.manifest.clone();
+                    let prev_config = st.config.clone();
                     let prev_driver = st.driver_report.clone();
                     let prev_logic = st.logic_report.clone();
                     let prev_story = st.story_report.clone();
                     let prev_api = st.api_report.clone();
+                    let prev_http = st.http_report.clone();
                     let prev_browser = st.browser_report.clone();
+                    let prev_external = st.external_report.clone();
+                    let config_updated_during_verify =
+                        sh.config_version.load(Ordering::Acquire) != started_config_version;
                     let is_api_only = engine_filter.as_deref() == Some("http-api");
                     let is_core_only = engine_filter.as_deref() == Some("yanluo-core");
                     let is_browser_only = matches!(
                         engine_filter.as_deref(),
-                        Some("browser") | Some("browser-e2e")
+                        Some("browser") | Some("browser-e2e") | Some("browser-chromium")
                     );
                     *st = verified;
-                    st.manifest = kept_manifest;
-                    st.manifest.config = Some(st.config.clone());
-                    st.active_env = kept_env;
+                    if config_updated_during_verify {
+                        st.config = prev_config;
+                    }
+                    // Keep newly discovered routes/stories/APIs/scenarios in `verified.manifest`,
+                    // preserving ONLY live UI selection fields + current `st.config`.
+                    let cur_cfg = st.config.clone();
+                    apply_refreshed_manifest(
+                        &mut st.manifest,
+                        &prev_manifest,
+                        &current_opts,
+                        &cur_cfg,
+                    );
+                    st.active_env = st.manifest.env_vars.clone();
+
                     if is_api_only {
                         st.driver_report = prev_driver;
                         st.logic_report = prev_logic;
                         st.story_report = prev_story;
                         st.browser_report = prev_browser;
+                        st.external_report = prev_external;
+                        if st.http_report.is_none() {
+                            st.http_report = prev_http;
+                        }
                     } else if is_core_only {
                         st.api_report = prev_api;
+                        st.http_report = prev_http;
                         st.browser_report = prev_browser;
+                        st.external_report = prev_external;
+                        if st.story_report.is_none() {
+                            st.story_report = prev_story;
+                        }
                     } else if is_browser_only {
                         st.driver_report = prev_driver;
                         st.logic_report = prev_logic;
                         st.story_report = prev_story;
                         st.api_report = prev_api;
+                        st.http_report = prev_http;
+                        st.external_report = prev_external;
                         if merge_browser_results {
                             st.browser_report = merge_browser_reports(prev_browser, st.browser_report.take());
                         }
-                    } else if merge_browser_results {
-                        st.browser_report = merge_browser_reports(prev_browser, st.browser_report.take());
+                    } else {
+                        if merge_browser_results {
+                            st.browser_report = merge_browser_reports(prev_browser, st.browser_report.take());
+                        } else if st.browser_report.is_none() {
+                            st.browser_report = prev_browser;
+                        }
+                        if st.http_report.is_none() {
+                            st.http_report = prev_http;
+                        }
+                        if st.external_report.is_none() {
+                            st.external_report = prev_external;
+                        }
+                        if st.story_report.is_none() {
+                            st.story_report = prev_story;
+                        }
                     }
+                    st.primary_blame = crate::compute_primary_blame(
+                        &st.model_report,
+                        &crate::VerificationReports::from_result(&st),
+                    );
+                    st.overall_passed = st.primary_blame.is_none();
                     st.coverage = Some(crate::coverage::compute_coverage(
                         &st.spec,
                         st.logic_report.as_ref(),
@@ -771,15 +904,17 @@ mod tests {
             "network_requests": []
         });
 
-        let branch = single_browser_result_to_branch(
-            &single_json,
-            Some("story_guest_auth"),
-            Some("Guest sees auth screen"),
-            "/",
-            "/",
-            "guest",
-            "Chromium",
-        );
+        let target = SingleBrowserBranchTarget {
+            story_id: Some("story_guest_auth"),
+            story_title: Some("Guest sees auth screen"),
+            route_pattern: "/",
+            fallback_route: "/",
+            file_path: Some("main.go"),
+            fallback_account: "guest",
+            fallback_browser: "Chromium",
+            multi_browser: false,
+        };
+        let branch = single_browser_result_to_branch(&single_json, &target);
         merge_single_browser_result_into_state(&mut st, branch);
 
         let br = st.browser_report.as_ref().expect("browser_report populated");
@@ -787,23 +922,122 @@ mod tests {
         assert_eq!(br.total_branches, 1);
         assert_eq!(br.passed_branches, 1);
         assert_eq!(br.results[0].scenario_id, "browser_story::story_guest_auth");
+        assert_eq!(br.results[0].observed.route, "main.go");
         let data = br.results[0].trace[0].data.as_ref().expect("trace data");
         assert_eq!(data["kind"], "story");
         assert_eq!(data["story_id"], "story_guest_auth");
         assert_eq!(br.results[0].checks[0].label, "1. assert");
 
         // Re-running the same story replaces instead of duplicating
-        let branch2 = single_browser_result_to_branch(
-            &single_json,
-            Some("story_guest_auth"),
-            Some("Guest sees auth screen"),
-            "/",
-            "/",
-            "guest",
-            "Chromium",
-        );
+        let branch2 = single_browser_result_to_branch(&single_json, &target);
         merge_single_browser_result_into_state(&mut st, branch2);
         assert_eq!(st.browser_report.as_ref().unwrap().results.len(), 1);
+
+        // Single page run uses concrete route in scenario_id and file_path in observed.route
+        // so it aligns with full-suite verify-browser.mjs and updates page coverage!
+        let page_json = serde_json::json!({
+            "passed": true,
+            "warning": false,
+            "status": 200,
+            "duration_ms": 180,
+            "account_id": "guest",
+            "browser": "Chromium",
+            "browser_id": "chromium",
+            "route": "/en",
+            "url": "http://localhost:8080/en",
+            "final_url": "http://localhost:8080/en",
+            "checks": [{ "label": "HTTP 200", "passed": true, "detail": "OK" }],
+            "console_logs": [],
+            "network_requests": []
+        });
+        let page_branch = single_browser_result_to_branch(
+            &page_json,
+            &SingleBrowserBranchTarget {
+                story_id: None,
+                story_title: None,
+                route_pattern: "/[lang]",
+                fallback_route: "/en",
+                file_path: Some("main.go"),
+                fallback_account: "guest",
+                fallback_browser: "Chromium",
+                multi_browser: false,
+            },
+        );
+        assert_eq!(page_branch.scenario_id, "browser::/en::guest");
+        assert_eq!(page_branch.observed.route, "main.go");
+        merge_single_browser_result_into_state(&mut st, page_branch);
+        let cov = st.coverage.as_ref().expect("coverage updated");
+        let pages_dim = cov.dimensions.iter().find(|d| d.id == "pages").unwrap();
+        assert_eq!(pages_dim.verified_passed, 1);
+    }
+
+    #[test]
+    fn strips_multi_browser_suffixes_and_preserves_ui_selection_on_refresh() {
+        assert_eq!(strip_browser_suffix("my_story::firefox"), "my_story");
+        assert_eq!(strip_browser_suffix("my_story::webkit"), "my_story");
+        assert_eq!(strip_browser_suffix("my_story::chromium"), "my_story");
+        assert_eq!(strip_browser_suffix("my_story"), "my_story");
+
+        let prev_manifest = BranchManifest {
+            project_name: "demo".into(),
+            root_dir: ".".into(),
+            default_route: "/tasks".into(),
+            selected_page: Some(yanluo_driver_proto::RouteEntry {
+                route: "/tasks".into(),
+                file_path: "app/tasks/page.tsx".into(),
+                component_name: Some("TasksPage".into()),
+                is_async_rsc: false,
+                dynamic_params: vec![],
+            }),
+            routes: vec![],
+            components: vec![],
+            stylesheets: vec![],
+            effects: vec![],
+            scenarios: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            env_vars: BTreeMap::new(),
+            config: None,
+            runtime: None,
+        };
+        let mut refreshed = BranchManifest {
+            routes: vec![
+                yanluo_driver_proto::RouteEntry {
+                    route: "/tasks".into(),
+                    file_path: "app/tasks/page.tsx".into(),
+                    component_name: Some("TasksPage".into()),
+                    is_async_rsc: false,
+                    dynamic_params: vec![],
+                },
+                yanluo_driver_proto::RouteEntry {
+                    route: "/new-route".into(),
+                    file_path: "app/new-route/page.tsx".into(),
+                    component_name: None,
+                    is_async_rsc: false,
+                    dynamic_params: vec![],
+                },
+            ],
+            selected_page: None,
+            ..prev_manifest.clone()
+        };
+        let mut opts = RunOptions::default();
+        opts.env_overrides.insert("FEATURE_X".into(), "on".into());
+        let cfg = yanluo_ir::YanluoProjectConfig::default();
+
+        apply_refreshed_manifest(&mut refreshed, &prev_manifest, &opts, &cfg);
+        assert_eq!(refreshed.routes.len(), 2, "newly discovered routes must be kept");
+        assert_eq!(
+            refreshed.selected_page.as_ref().map(|p| p.route.as_str()),
+            Some("/tasks"),
+            "live UI page selection must be preserved"
+        );
+        assert_eq!(
+            refreshed.env_vars.get("FEATURE_X").map(String::as_str),
+            Some("on")
+        );
+        assert!(refreshed.config.is_some());
     }
 }
 

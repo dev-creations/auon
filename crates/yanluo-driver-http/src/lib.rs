@@ -261,7 +261,7 @@ fn encode_request_body(case: &HttpCaseSpec) -> (Option<String>, Option<Vec<u8>>)
     }
 }
 
-/// Tolerantly converts compact JSDoc object literals like `{ email: "ada@example.com", locale: "en" }`
+/// Tolerantly converts compact JSDoc object literals like `{ email: 'ada@example.com', locale: "en" }`
 /// into valid JSON.
 pub fn relax_js_object_to_json(input: &str) -> String {
     if serde_json::from_str::<Value>(input).is_ok() {
@@ -270,23 +270,35 @@ pub fn relax_js_object_to_json(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 16);
     let chars: Vec<char> = input.chars().collect();
     let mut i = 0;
-    let mut in_string = false;
+    let mut in_quote: Option<char> = None;
     while i < chars.len() {
         let ch = chars[i];
-        if in_string {
-            out.push(ch);
+        if let Some(q) = in_quote {
             if ch == '\\' && i + 1 < chars.len() {
-                i += 1;
-                out.push(chars[i]);
-            } else if ch == '"' {
-                in_string = false;
+                let next = chars[i + 1];
+                if q == '\'' && next == '\'' {
+                    out.push('\'');
+                } else {
+                    out.push('\\');
+                    out.push(next);
+                }
+                i += 2;
+                continue;
+            }
+            if ch == q {
+                in_quote = None;
+                out.push('"');
+            } else if q == '\'' && ch == '"' {
+                out.push_str("\\\"");
+            } else {
+                out.push(ch);
             }
             i += 1;
             continue;
         }
-        if ch == '"' {
-            in_string = true;
-            out.push(ch);
+        if ch == '"' || ch == '\'' {
+            in_quote = Some(ch);
+            out.push('"');
             i += 1;
             continue;
         }
@@ -384,17 +396,35 @@ pub fn execute_http_request(
         }
     }
 
-    if url.starts_with("https://") {
-        return execute_https_via_curl(&safe_method, url, content_type, body, timeout_ms);
+    if url.len() >= 8 && url.is_char_boundary(8) && url[..8].eq_ignore_ascii_case("https://") {
+        let normalized_url = format!("https://{}", &url[8..]);
+        return execute_https_via_curl(&safe_method, &normalized_url, content_type, body, timeout_ms);
     }
-    let rest = url
-        .strip_prefix("http://")
-        .ok_or_else(|| HttpDriverError::InvalidUrl(url.to_string()))?;
-
-    let (host_port, path_and_query) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
+    let rest = if url.len() >= 7 && url.is_char_boundary(7) && url[..7].eq_ignore_ascii_case("http://") {
+        &url[7..]
+    } else {
+        return Err(HttpDriverError::InvalidUrl(url.to_string()));
     };
+
+    let rest_no_frag = rest.split('#').next().unwrap_or(rest);
+    let slash_idx = rest_no_frag.find('/');
+    let query_idx = rest_no_frag.find('?');
+    let (host_port, path_and_query_cow): (&str, std::borrow::Cow<'_, str>) = match (slash_idx, query_idx) {
+        (Some(s), Some(q)) if q < s => (
+            &rest_no_frag[..q],
+            std::borrow::Cow::Owned(format!("/{}", &rest_no_frag[q..])),
+        ),
+        (Some(s), _) => (
+            &rest_no_frag[..s],
+            std::borrow::Cow::Borrowed(&rest_no_frag[s..]),
+        ),
+        (None, Some(q)) => (
+            &rest_no_frag[..q],
+            std::borrow::Cow::Owned(format!("/{}", &rest_no_frag[q..])),
+        ),
+        (None, None) => (rest_no_frag, std::borrow::Cow::Borrowed("/")),
+    };
+    let path_and_query = path_and_query_cow.as_ref();
     if host_port.is_empty() || host_port.contains('@') {
         return Err(HttpDriverError::InvalidUrl(url.to_string()));
     }
@@ -641,6 +671,23 @@ fn execute_https_via_curl(
             url: url.to_string(),
             detail: format!("curl error: {e}"),
         })?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let code = out
+            .status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "signal".to_string());
+        let detail = if stderr.is_empty() {
+            format!("curl exited with status {code}")
+        } else {
+            format!("curl exited with status {code}: {stderr}")
+        };
+        return Err(HttpDriverError::Connection {
+            url: url.to_string(),
+            detail,
+        });
+    }
     let duration_ms = started.elapsed().as_millis() as u64;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let (body_part, status_part) = stdout
@@ -650,6 +697,17 @@ fn execute_https_via_curl(
             detail: String::from_utf8_lossy(&out.stderr).to_string(),
         })?;
     let status = status_part.trim().parse::<u16>().unwrap_or(0);
+    if status == 0 {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(HttpDriverError::Connection {
+            url: url.to_string(),
+            detail: if stderr.is_empty() {
+                "curl returned HTTP status 0".to_string()
+            } else {
+                stderr
+            },
+        });
+    }
     Ok(HttpResponseData {
         status,
         headers: BTreeMap::new(),
@@ -825,5 +883,73 @@ mod tests {
         .expect("localhost must connect cleanly to IPv4-only listener");
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body, "{\"ok\":true}");
+    }
+
+    #[test]
+    fn handles_query_string_without_leading_slash_and_case_insensitive_scheme() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let cap_clone = captured.clone();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                if let Ok(n) = stream.read(&mut buf) {
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if let Some(first_line) = req.lines().next() {
+                        *cap_clone.lock().unwrap() = first_line.to_string();
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+        let resp = execute_http_request(
+            "GET",
+            &format!("HTTP://127.0.0.1:{port}?a=1&next=/home#frag"),
+            None,
+            None,
+            2000,
+        )
+        .expect("query without leading slash must succeed");
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, "ok");
+        assert_eq!(
+            *captured.lock().unwrap(),
+            "GET /?a=1&next=/home HTTP/1.1"
+        );
+    }
+
+    #[test]
+    fn relax_js_object_converts_single_quoted_strings_and_escapes() {
+        let relaxed = relax_js_object_to_json(
+            r#"{ email: 'ada@example.com', 'note': 'O\'Connor says "hi"', path: 'a\\b' }"#,
+        );
+        let parsed: Value = serde_json::from_str(&relaxed)
+            .unwrap_or_else(|e| panic!("expected valid JSON, got `{relaxed}`: {e}"));
+        assert_eq!(parsed["email"], "ada@example.com");
+        assert_eq!(parsed["note"], r#"O'Connor says "hi""#);
+        assert_eq!(parsed["path"], r#"a\b"#);
+    }
+
+    #[test]
+    fn https_scheme_case_insensitive_and_reports_curl_failure() {
+        // Unreachable local port via uppercase HTTPS:// must route through curl and return Err
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let err = execute_http_request(
+            "GET",
+            &format!("HTTPS://127.0.0.1:{closed_port}/health"),
+            None,
+            None,
+            1000,
+        )
+        .expect_err("unreachable HTTPS endpoint must return Connection error");
+        match err {
+            HttpDriverError::Connection { .. } => {}
+            other => panic!("expected Connection error from curl, got {other:?}"),
+        }
     }
 }

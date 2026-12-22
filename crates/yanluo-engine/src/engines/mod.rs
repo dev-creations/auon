@@ -148,7 +148,12 @@ impl EngineRegistry {
         }
 
         // Native Rust HTTP-Contract-Verifier if DriverSelection::Http or All with explicit @http + base_url
-        if matches!(opts.driver, DriverSelection::Http | DriverSelection::All)
+        let http_allowed = matches!(
+            opts.engine_filter.as_deref(),
+            None | Some("all") | Some("http-api")
+        );
+        if http_allowed
+            && matches!(opts.driver, DriverSelection::Http | DriverSelection::All)
             && !result.spec.http_contracts.is_empty()
             && result.http_report.is_none()
         {

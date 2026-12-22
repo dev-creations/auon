@@ -323,14 +323,38 @@ impl LiveStatus {
     }
 }
 
+fn strip_browser_suffix(id: &str) -> &str {
+    for suffix in ["::chromium", "::firefox", "::webkit"] {
+        if let Some(stripped) = id.strip_suffix(suffix) {
+            return stripped;
+        }
+    }
+    id
+}
+
 fn story_result<'a>(
     state: &'a FullCheckResult,
     story: &UserStorySpec,
 ) -> Option<&'a BranchExecutionResult> {
-    let target_id = format!("browser_story::{}", story.id);
     if let Some(br) = &state.browser_report {
-        if let Some(found) = br.results.iter().find(|r| r.scenario_id == target_id) {
-            return Some(found);
+        let mut first_match: Option<&BranchExecutionResult> = None;
+        for r in &br.results {
+            let matches = r
+                .scenario_id
+                .strip_prefix("browser_story::")
+                .map(|raw| strip_browser_suffix(raw) == story.id)
+                .unwrap_or(false);
+            if matches {
+                if !r.passed {
+                    return Some(r);
+                }
+                if first_match.is_none() {
+                    first_match = Some(r);
+                }
+            }
+        }
+        if first_match.is_some() {
+            return first_match;
         }
     }
     if let Some(sr) = &state.story_report {
@@ -1150,5 +1174,29 @@ mod tests {
         assert!(html.contains("<!doctype html>"));
         assert!(html.contains("US-001 · Login &lt;Admin&gt;"));
         assert!(html.contains("yanluo verify . --driver all --ci"));
+
+        // Story lookup matches multi-browser suffixed IDs (::firefox / ::webkit / ::chromium)
+        let mut state_ff = state;
+        state_ff.browser_report = Some(DriverVerificationReport {
+            driver: "yanluo-browser-driver".into(),
+            passed: true,
+            total_branches: 1,
+            passed_branches: 1,
+            failed_branches: 0,
+            results: vec![BranchExecutionResult {
+                scenario_id: "browser_story::story_demo::firefox".into(),
+                flow_id: "story_demo".into(),
+                component: "▶ US-001 · Login <Admin>".into(),
+                outcome: "E2E Story · Firefox (guest)".into(),
+                passed: true,
+                blame: None,
+                duration_ms: 120,
+                observed: yanluo_driver_proto::ObservedUiState::default(),
+                checks: vec![],
+                trace: vec![],
+            }],
+        });
+        let md_ff = generate_living_markdown(&state_ff);
+        assert!(md_ff.contains("✅ VERIFIED"));
     }
 }

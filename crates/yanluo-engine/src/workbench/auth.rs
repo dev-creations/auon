@@ -101,19 +101,34 @@ pub(super) fn perform_live_login(
     manifest: &BranchManifest,
     req_body: &str,
 ) -> Result<serde_json::Value, EngineError> {
-    let parsed = serde_json::from_str::<serde_json::Value>(req_body)
+    let mut parsed = serde_json::from_str::<serde_json::Value>(req_body)
         .unwrap_or_else(|_| serde_json::json!({}));
+    let cfg = read_or_recover(&shared.state).config.clone();
+    let fallback_base_url = if !cfg.plugins.auth.base_url.trim().is_empty() {
+        cfg.plugins.auth.base_url.as_str()
+    } else {
+        "http://localhost:3000"
+    };
     let raw_base_url = parsed
         .get("base_url")
         .and_then(|v| v.as_str())
-        .unwrap_or("http://localhost:3000");
-    let cfg = read_or_recover(&shared.state).config.clone();
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(fallback_base_url);
     let base_url = validate_target_base_url(raw_base_url, &cfg).map_err(EngineError::Server)?;
+    if let Some(obj) = parsed.as_object_mut() {
+        obj.insert(
+            "base_url".to_string(),
+            serde_json::Value::String(base_url.clone()),
+        );
+    } else {
+        parsed = serde_json::json!({ "base_url": base_url });
+    }
+    let validated_body = parsed.to_string();
     let res = driver_runner::live_login_api(
         &shared.project_root,
         &shared.runtime_dir,
         manifest,
-        req_body,
+        &validated_body,
     )?;
     if res.get("ok").and_then(|v| v.as_bool()) == Some(true) {
         let account_id = res

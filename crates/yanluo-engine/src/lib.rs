@@ -183,7 +183,7 @@ pub fn analyze_and_check_with_options(
     );
     manifest.config = Some(config.clone());
     let active_env = manifest.env_vars.clone();
-    let primary_blame = compute_primary_blame(&model_report, None, None, None, None, None, None, None);
+    let primary_blame = compute_primary_blame(&model_report, &VerificationReports::default());
     let overall_passed = primary_blame.is_none();
 
     let coverage = Some(coverage::compute_coverage(&spec, None, None, None, None, None));
@@ -297,13 +297,7 @@ pub fn verify_project_with_progress(
 
     result.primary_blame = compute_primary_blame(
         &result.model_report,
-        result.driver_report.as_ref(),
-        result.logic_report.as_ref(),
-        result.story_report.as_ref(),
-        result.api_report.as_ref(),
-        result.http_report.as_ref(),
-        result.browser_report.as_ref(),
-        result.external_report.as_ref(),
+        &VerificationReports::from_result(&result),
     );
     result.overall_passed = result.primary_blame.is_none();
     result.coverage = Some(coverage::compute_coverage(
@@ -368,17 +362,36 @@ pub(crate) fn split_command_line(cmd: &str) -> Vec<String> {
     parts
 }
 
+#[derive(Default)]
+pub(crate) struct VerificationReports<'a> {
+    pub(crate) driver_report: Option<&'a DriverVerificationReport>,
+    pub(crate) logic_report: Option<&'a DriverVerificationReport>,
+    pub(crate) story_report: Option<&'a DriverVerificationReport>,
+    pub(crate) api_report: Option<&'a DriverVerificationReport>,
+    pub(crate) http_report: Option<&'a DriverVerificationReport>,
+    pub(crate) browser_report: Option<&'a DriverVerificationReport>,
+    pub(crate) external_report: Option<&'a DriverVerificationReport>,
+}
+
+impl<'a> VerificationReports<'a> {
+    pub(crate) fn from_result(res: &'a FullCheckResult) -> Self {
+        Self {
+            driver_report: res.driver_report.as_ref(),
+            logic_report: res.logic_report.as_ref(),
+            story_report: res.story_report.as_ref(),
+            api_report: res.api_report.as_ref(),
+            http_report: res.http_report.as_ref(),
+            browser_report: res.browser_report.as_ref(),
+            external_report: res.external_report.as_ref(),
+        }
+    }
+}
+
 /// Strict blame priority (M1–M4):
 /// `SPEC_DEFECT` -> `SNAPSHOT_DRIFT` -> `UI_STATIC_DEFECT` -> `UI_RUNTIME_DEFECT` -> `BACKEND_DEFECT` -> `BROWSER_DEFECT` -> `RUNTIME_BUG`.
-fn compute_primary_blame(
+pub(crate) fn compute_primary_blame(
     model_report: &ModelCheckReport,
-    driver_report: Option<&DriverVerificationReport>,
-    logic_report: Option<&DriverVerificationReport>,
-    story_report: Option<&DriverVerificationReport>,
-    api_report: Option<&DriverVerificationReport>,
-    http_report: Option<&DriverVerificationReport>,
-    browser_report: Option<&DriverVerificationReport>,
-    external_report: Option<&DriverVerificationReport>,
+    reports: &VerificationReports<'_>,
 ) -> Option<BlameLayer> {
     let priority = [
         BlameLayer::SpecDefect,
@@ -399,37 +412,37 @@ fn compute_primary_blame(
         }
     }
 
-    if let Some(lr) = logic_report {
+    if let Some(lr) = reports.logic_report {
         if !lr.passed {
             return Some(BlameLayer::RuntimeBug);
         }
     }
-    if let Some(dr) = driver_report {
+    if let Some(dr) = reports.driver_report {
         if !dr.passed {
             return Some(BlameLayer::UiRuntimeDefect);
         }
     }
-    if let Some(sr) = story_report {
+    if let Some(sr) = reports.story_report {
         if !sr.passed {
             return Some(BlameLayer::UiRuntimeDefect);
         }
     }
-    if let Some(ar) = api_report {
+    if let Some(ar) = reports.api_report {
         if !ar.passed {
             return Some(BlameLayer::BackendDefect);
         }
     }
-    if let Some(hr) = http_report {
+    if let Some(hr) = reports.http_report {
         if !hr.passed {
             return Some(BlameLayer::BackendDefect);
         }
     }
-    if let Some(br) = browser_report {
+    if let Some(br) = reports.browser_report {
         if !br.passed {
             return Some(BlameLayer::BrowserDefect);
         }
     }
-    if let Some(er) = external_report {
+    if let Some(er) = reports.external_report {
         if !er.passed {
             return Some(BlameLayer::RuntimeBug);
         }

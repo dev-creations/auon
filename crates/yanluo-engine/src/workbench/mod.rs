@@ -6,6 +6,7 @@ mod watch;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 use tiny_http::{Header, Method, Response, Server};
@@ -28,9 +29,10 @@ use http_util::{
     validate_target_base_url, validate_workbench_request, write_or_recover, MAX_JSON_BODY_BYTES,
 };
 use verify::{
-    build_failed_only_verify_request, merge_single_browser_result_into_state,
-    single_browser_result_to_branch, start_background_verification_targeted,
-    TargetedVerifyRequest, VerifyJobState,
+    apply_refreshed_manifest, build_failed_only_verify_request,
+    merge_single_browser_result_into_state, single_browser_result_to_branch,
+    start_background_verification_targeted, SingleBrowserBranchTarget, TargetedVerifyRequest,
+    VerifyJobState,
 };
 use watch::{build_watch_state_from_runtime, scan_watched_files, spawn_runtime_watcher_thread, WatchState};
 #[derive(Debug, Clone, Serialize)]
@@ -69,8 +71,61 @@ struct WorkbenchShared {
     live_sessions: Mutex<HashMap<String, LiveAuthSession>>,
     account_env_status: RwLock<serde_json::Value>,
     browser_jobs: Mutex<HashMap<String, BrowserLiveJob>>,
+    browser_job_seq: AtomicU64,
+    config_version: AtomicU64,
     watch: Mutex<WatchState>,
     history: Option<crate::history::HistoryStore>,
+}
+
+fn is_multi_browser_configured(cfg: &yanluo_ir::YanluoProjectConfig) -> bool {
+    cfg.plugins
+        .engines
+        .iter()
+        .find(|e| e.kind == "browser")
+        .map(|e| e.browsers.len() > 1)
+        .unwrap_or(false)
+}
+
+fn resolve_browser_target_file_path(
+    spec: &yanluo_ir::ProjectSpec,
+    story_id: Option<&str>,
+    route_pattern: &str,
+    concrete_route: &str,
+    explicit_file_path: Option<&str>,
+) -> String {
+    if let Some(fp) = explicit_file_path.filter(|s| !s.is_empty()) {
+        return fp.to_string();
+    }
+    if let Some(sid) = story_id {
+        if let Some(story) = spec.stories.iter().find(|s| s.id == sid) {
+            if let Some(ref tf) = story.target_file {
+                if !tf.is_empty() {
+                    return tf.clone();
+                }
+            }
+            if let Some(pg) = spec.pages.iter().find(|p| {
+                p.route.eq_ignore_ascii_case(&story.target)
+                    || p.file_path.eq_ignore_ascii_case(&story.target)
+            }) {
+                return pg.file_path.clone();
+            }
+            if !story.target.is_empty() {
+                return story.target.clone();
+            }
+        }
+    }
+    if let Some(pg) = spec.pages.iter().find(|p| {
+        p.file_path.eq_ignore_ascii_case(route_pattern)
+            || p.route.eq_ignore_ascii_case(route_pattern)
+            || p.route.eq_ignore_ascii_case(concrete_route)
+    }) {
+        return pg.file_path.clone();
+    }
+    if !route_pattern.is_empty() {
+        route_pattern.to_string()
+    } else {
+        concrete_route.to_string()
+    }
 }
 
 
@@ -103,9 +158,12 @@ pub fn serve_workbench_with_options(
                 initial_state.story_report = latest.story_report;
                 initial_state.driver_report = latest.driver_report;
                 initial_state.browser_report = latest.browser_report;
+                initial_state.http_report = latest.http_report;
+                initial_state.external_report = latest.external_report;
             }
             // Also hydrate manual single-flow / single-page runs performed after the last full run
             if let Ok(singles) = store.load_single_runs_with_meta() {
+                let multi_browser = is_multi_browser_configured(&initial_state.config);
                 for (target_key, kind, updated_at_ms, val) in singles {
                     if updated_at_ms < latest_run_ms {
                         continue;
@@ -141,14 +199,30 @@ pub fn serve_workbench_with_options(
                             }
                         })
                         .to_string();
+                    let concrete_route = val
+                        .get("route")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&route_pattern);
+                    let explicit_fp = val.get("file_path").and_then(|v| v.as_str());
+                    let file_path = resolve_browser_target_file_path(
+                        &initial_state.spec,
+                        story_id_owned.as_deref(),
+                        &route_pattern,
+                        concrete_route,
+                        explicit_fp,
+                    );
                     let branch = single_browser_result_to_branch(
                         &val,
-                        story_id_owned.as_deref(),
-                        story_title.as_deref(),
-                        &route_pattern,
-                        &route_pattern,
-                        "guest",
-                        "Chromium",
+                        &SingleBrowserBranchTarget {
+                            story_id: story_id_owned.as_deref(),
+                            story_title: story_title.as_deref(),
+                            route_pattern: &route_pattern,
+                            fallback_route: concrete_route,
+                            file_path: Some(&file_path),
+                            fallback_account: "guest",
+                            fallback_browser: "Chromium",
+                            multi_browser,
+                        },
                     );
                     merge_single_browser_result_into_state(&mut initial_state, branch);
                 }
@@ -213,6 +287,8 @@ pub fn serve_workbench_with_options(
         live_sessions: Mutex::new(HashMap::new()),
         account_env_status: RwLock::new(initial_account_status),
         browser_jobs: Mutex::new(HashMap::new()),
+        browser_job_seq: AtomicU64::new(1),
+        config_version: AtomicU64::new(1),
         watch: Mutex::new(initial_watch),
         history,
     });
@@ -577,27 +653,40 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         let st = read_or_recover(&shared.state);
                         st.config.plugins.runtime != new_cfg.plugins.runtime
                     };
+                    shared.config_version.fetch_add(1, Ordering::Release);
+                    lock_or_recover(&shared.bundle_cache).clear();
                     if runtime_changed {
                         let opts = lock_or_recover(&shared.active_opts).clone();
                         if let Ok(refreshed) = analyze_and_check_with_options(&shared.project_root, &opts) {
                             let mut st = write_or_recover(&shared.state);
-                            let kept_manifest = st.manifest.clone();
-                            let kept_env = st.active_env.clone();
+                            let prev_manifest = st.manifest.clone();
                             let kept_driver = st.driver_report.clone();
                             let kept_logic = st.logic_report.clone();
                             let kept_story = st.story_report.clone();
                             let kept_api = st.api_report.clone();
+                            let kept_http = st.http_report.clone();
                             let kept_browser = st.browser_report.clone();
+                            let kept_external = st.external_report.clone();
                             *st = refreshed;
-                            st.manifest = kept_manifest;
-                            st.manifest.config = Some(new_cfg.clone());
+                            st.config = new_cfg.clone();
+                            apply_refreshed_manifest(&mut st.manifest, &prev_manifest, &opts, &new_cfg);
                             st.manifest.runtime = st.spec.runtime.clone();
-                            st.active_env = kept_env;
+                            st.active_env = st.manifest.env_vars.clone();
                             st.driver_report = kept_driver;
                             st.logic_report = kept_logic;
                             st.story_report = kept_story;
                             st.api_report = kept_api;
+                            st.http_report = kept_http;
                             st.browser_report = kept_browser;
+                            st.external_report = kept_external;
+                            st.coverage = Some(crate::coverage::compute_coverage(
+                                &st.spec,
+                                st.logic_report.as_ref(),
+                                st.api_report.as_ref(),
+                                st.story_report.as_ref(),
+                                st.driver_report.as_ref(),
+                                st.browser_report.as_ref(),
+                            ));
                         }
                     }
                     let (cur_manifest, cur_spec) = {
@@ -607,6 +696,27 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         st.manifest.runtime = st.spec.runtime.clone();
                         (st.manifest.clone(), st.spec.clone())
                     };
+                    // Refresh watch configuration & state to match the updated runtime/config
+                    {
+                        let mut w = lock_or_recover(&shared.watch);
+                        let was_enabled = w.enabled;
+                        let prev_events = w.events.clone();
+                        let prev_count = w.trigger_count;
+                        let prev_last = w.last_change_at_ms;
+                        *w = build_watch_state_from_runtime(cur_spec.runtime.as_ref(), was_enabled);
+                        w.events = prev_events;
+                        w.trigger_count = prev_count;
+                        w.last_change_at_ms = prev_last;
+                        if was_enabled {
+                            w.watched_files = scan_watched_files(
+                                &shared.project_root,
+                                &w.watch_paths,
+                                &w.ignore_patterns,
+                                &w.extensions,
+                            )
+                            .len();
+                        }
+                    }
                     let refreshed_status = driver_runner::inspect_account_env_status(
                         &shared.project_root,
                         &shared.runtime_dir,
@@ -1120,7 +1230,16 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             let req_route = parsed
                 .get("route")
                 .and_then(|v| v.as_str())
-                .unwrap_or("/en")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    parsed
+                        .get("route_pattern")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| s.starts_with('/'))
+                })
+                .unwrap_or("/")
                 .to_string();
             if let Err(msg) = validate_relative_route(&req_route) {
                 respond_json(req, 400, serde_json::json!({ "ok": false, "error": msg }).to_string());
@@ -1188,7 +1307,8 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 _ => "Chromium",
             };
             let started_ms = now_epoch_ms();
-            let job_id = format!("br_{started_ms}");
+            let job_seq = shared.browser_job_seq.fetch_add(1, Ordering::Relaxed);
+            let job_id = format!("br_{started_ms}_{job_seq}");
             let initial_job = BrowserLiveJob {
                 job_id: job_id.clone(),
                 running: true,
@@ -1248,6 +1368,30 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| req_route.clone());
+            let explicit_fp_bg = parsed
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            let (file_path_bg, multi_browser_bg) = {
+                let st = read_or_recover(&shared.state);
+                (
+                    resolve_browser_target_file_path(
+                        &st.spec,
+                        story_id_bg.as_deref(),
+                        &route_pattern_bg,
+                        &req_route,
+                        explicit_fp_bg.as_deref(),
+                    ),
+                    is_multi_browser_configured(&st.config),
+                )
+            };
+            if let Some(obj) = parsed.as_object_mut() {
+                obj.insert(
+                    "base_url".to_string(),
+                    serde_json::Value::String(base_url.clone()),
+                );
+            }
             let target_key_bg = parsed
                 .get("target_key")
                 .and_then(|v| v.as_str())
@@ -1321,15 +1465,21 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                             }
                             obj.entry("route_pattern".to_string())
                                 .or_insert_with(|| serde_json::Value::String(route_pattern_bg.clone()));
+                            obj.entry("file_path".to_string())
+                                .or_insert_with(|| serde_json::Value::String(file_path_bg.clone()));
                         }
                         let branch = single_browser_result_to_branch(
                             &val,
-                            story_id_bg.as_deref(),
-                            story_title_bg.as_deref(),
-                            &route_pattern_bg,
-                            &req_route_bg,
-                            &account_id_bg,
-                            &req_browser_bg,
+                            &SingleBrowserBranchTarget {
+                                story_id: story_id_bg.as_deref(),
+                                story_title: story_title_bg.as_deref(),
+                                route_pattern: &route_pattern_bg,
+                                fallback_route: &req_route_bg,
+                                file_path: Some(&file_path_bg),
+                                fallback_account: &account_id_bg,
+                                fallback_browser: &req_browser_bg,
+                                multi_browser: multi_browser_bg,
+                            },
                         );
                         if let Some(hist) = &shared_bg.history {
                             let passed = val.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1493,6 +1643,17 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&sync_route)
                 .to_string();
+            let sync_explicit_fp = parsed
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            if let Some(obj) = parsed.as_object_mut() {
+                obj.insert(
+                    "base_url".to_string(),
+                    serde_json::Value::String(base_url.clone()),
+                );
+            }
             let final_json = parsed.to_string();
             match driver_runner::run_single_browser_check(
                 &shared.project_root,
@@ -1501,6 +1662,20 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 &final_json,
             ) {
                 Ok(mut val) => {
+                    let (story_title, sync_file_path, sync_multi_browser) = {
+                        let st = read_or_recover(&shared.state);
+                        let title = sync_story_id.as_deref().and_then(|sid| {
+                            st.spec.stories.iter().find(|s| s.id == sid).map(|s| s.title.clone())
+                        });
+                        let fp = resolve_browser_target_file_path(
+                            &st.spec,
+                            sync_story_id.as_deref(),
+                            &sync_route_pattern,
+                            &sync_route,
+                            sync_explicit_fp.as_deref(),
+                        );
+                        (title, fp, is_multi_browser_configured(&st.config))
+                    };
                     if let Some(obj) = val.as_object_mut() {
                         if let Some(ref sid) = sync_story_id {
                             obj.entry("story_id".to_string())
@@ -1508,19 +1683,21 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         }
                         obj.entry("route_pattern".to_string())
                             .or_insert_with(|| serde_json::Value::String(sync_route_pattern.clone()));
+                        obj.entry("file_path".to_string())
+                            .or_insert_with(|| serde_json::Value::String(sync_file_path.clone()));
                     }
-                    let story_title = sync_story_id.as_deref().and_then(|sid| {
-                        let st = read_or_recover(&shared.state);
-                        st.spec.stories.iter().find(|s| s.id == sid).map(|s| s.title.clone())
-                    });
                     let branch = single_browser_result_to_branch(
                         &val,
-                        sync_story_id.as_deref(),
-                        story_title.as_deref(),
-                        &sync_route_pattern,
-                        &sync_route,
-                        &account_id,
-                        "Chromium",
+                        &SingleBrowserBranchTarget {
+                            story_id: sync_story_id.as_deref(),
+                            story_title: story_title.as_deref(),
+                            route_pattern: &sync_route_pattern,
+                            fallback_route: &sync_route,
+                            file_path: Some(&sync_file_path),
+                            fallback_account: &account_id,
+                            fallback_browser: "Chromium",
+                            multi_browser: sync_multi_browser,
+                        },
                     );
                     if let Some(hist) = &shared.history {
                         let passed = val.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1584,6 +1761,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         let kept_api = st.api_report.clone();
                         let kept_http = st.http_report.clone();
                         let kept_browser = st.browser_report.clone();
+                        let kept_external = st.external_report.clone();
                         *st = new_state;
                         st.driver_report = kept_driver;
                         st.logic_report = kept_logic;
@@ -1591,6 +1769,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         st.api_report = kept_api;
                         st.http_report = kept_http;
                         st.browser_report = kept_browser;
+                        st.external_report = kept_external;
                         st.coverage = Some(crate::coverage::compute_coverage(
                             &st.spec,
                             st.logic_report.as_ref(),
@@ -1645,13 +1824,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 }
                 let st = read_or_recover(&shared.state);
                 let rt = st.spec.runtime.as_ref().map(|r| r.id.clone());
-                let m = manifest::build_manifest_with_options(
+                let mut m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
                     opts.component_file.as_deref(),
                     opts.selected_page.as_deref(),
                     &opts.env_overrides,
                 );
+                m.config = Some(st.config.clone());
                 (opts, m, rt)
             };
 
@@ -1661,6 +1841,8 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     *write_or_recover(&shared.cache_dir) = new_cache;
                     let body = {
                         let mut st = write_or_recover(&shared.state);
+                        let mut next_manifest = next_manifest;
+                        next_manifest.config = Some(st.config.clone());
                         st.active_env = next_manifest.env_vars.clone();
                         st.manifest = next_manifest;
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
@@ -1705,13 +1887,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 }
                 let st = read_or_recover(&shared.state);
                 let rt = st.spec.runtime.as_ref().map(|r| r.id.clone());
-                let m = manifest::build_manifest_with_options(
+                let mut m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
                     opts.component_file.as_deref(),
                     opts.selected_page.as_deref(),
                     &opts.env_overrides,
                 );
+                m.config = Some(st.config.clone());
                 (opts, m, rt)
             };
 
@@ -1721,6 +1904,8 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     *write_or_recover(&shared.cache_dir) = new_cache;
                     let body = {
                         let mut st = write_or_recover(&shared.state);
+                        let mut next_manifest = next_manifest;
+                        next_manifest.config = Some(st.config.clone());
                         st.active_env = next_manifest.env_vars.clone();
                         st.manifest = next_manifest;
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
@@ -1806,6 +1991,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         }
                     }
                 }
+                m.config = Some(st.config.clone());
                 (opts, m, rt)
             };
 
@@ -1815,6 +2001,8 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     *write_or_recover(&shared.cache_dir) = new_cache;
                     let body = {
                         let mut st = write_or_recover(&shared.state);
+                        let mut next_manifest = next_manifest;
+                        next_manifest.config = Some(st.config.clone());
                         st.active_env = next_manifest.env_vars.clone();
                         st.manifest = next_manifest;
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
@@ -1883,13 +2071,14 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                 }
                 let st = read_or_recover(&shared.state);
                 let rt = st.spec.runtime.as_ref().map(|r| r.id.clone());
-                let m = manifest::build_manifest_with_options(
+                let mut m = manifest::build_manifest_with_options(
                     &st.spec,
                     &opts.components,
                     opts.component_file.as_deref(),
                     opts.selected_page.as_deref(),
                     &opts.env_overrides,
                 );
+                m.config = Some(st.config.clone());
                 (opts, m, rt)
             };
 
@@ -1899,6 +2088,8 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                     *write_or_recover(&shared.cache_dir) = new_cache;
                     let body = {
                         let mut st = write_or_recover(&shared.state);
+                        let mut next_manifest = next_manifest;
+                        next_manifest.config = Some(st.config.clone());
                         st.active_env = next_manifest.env_vars.clone();
                         st.manifest = next_manifest;
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
@@ -1916,6 +2107,7 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
         }
         (Method::Post, "/api/verify") => {
             // Backwards-compatible synchronous full-project verify
+            let started_config_version = shared.config_version.load(Ordering::Acquire);
             let mut verify_opts = lock_or_recover(&shared.active_opts).clone();
             verify_opts.driver = crate::DriverSelection::All;
             verify_opts.selected_page = None;
@@ -1928,12 +2120,32 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             ) {
                 Ok(verified) => {
                     let body = {
+                        let current_opts = lock_or_recover(&shared.active_opts).clone();
                         let mut st = write_or_recover(&shared.state);
-                        let kept_manifest = st.manifest.clone();
-                        let kept_env = st.active_env.clone();
+                        let prev_manifest = st.manifest.clone();
+                        let prev_config = st.config.clone();
+                        let prev_http = st.http_report.clone();
+                        let prev_external = st.external_report.clone();
+                        let config_updated =
+                            shared.config_version.load(Ordering::Acquire) != started_config_version;
                         *st = verified;
-                        st.manifest = kept_manifest;
-                        st.active_env = kept_env;
+                        if config_updated {
+                            st.config = prev_config;
+                        }
+                        let cur_cfg = st.config.clone();
+                        apply_refreshed_manifest(
+                            &mut st.manifest,
+                            &prev_manifest,
+                            &current_opts,
+                            &cur_cfg,
+                        );
+                        st.active_env = st.manifest.env_vars.clone();
+                        if st.http_report.is_none() {
+                            st.http_report = prev_http;
+                        }
+                        if st.external_report.is_none() {
+                            st.external_report = prev_external;
+                        }
                         serde_json::to_string(&*st).unwrap_or_else(|_| "{}".to_string())
                     };
                     respond_json(request, 200, body);
@@ -1956,19 +2168,42 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
                         analyze_and_check_with_options(&shared.project_root, &opts)
                     {
                         let mut st = write_or_recover(&shared.state);
-                        let kept_manifest = st.manifest.clone();
-                        let kept_env = st.active_env.clone();
+                        let prev_manifest = st.manifest.clone();
+                        let prev_config = st.config.clone();
                         let kept_driver = st.driver_report.clone();
                         let kept_logic = st.logic_report.clone();
                         let kept_story = st.story_report.clone();
                         let kept_api = st.api_report.clone();
+                        let kept_http = st.http_report.clone();
+                        let kept_browser = st.browser_report.clone();
+                        let kept_external = st.external_report.clone();
+                        let kept_coverage = st.coverage.clone();
                         *st = refreshed;
-                        st.manifest = kept_manifest;
-                        st.active_env = kept_env;
+                        st.config = prev_config;
+                        let cur_cfg = st.config.clone();
+                        apply_refreshed_manifest(
+                            &mut st.manifest,
+                            &prev_manifest,
+                            &opts,
+                            &cur_cfg,
+                        );
+                        st.active_env = st.manifest.env_vars.clone();
                         st.driver_report = kept_driver;
                         st.logic_report = kept_logic;
                         st.story_report = kept_story;
                         st.api_report = kept_api;
+                        st.http_report = kept_http;
+                        st.browser_report = kept_browser;
+                        st.external_report = kept_external;
+                        st.coverage = Some(crate::coverage::compute_coverage(
+                            &st.spec,
+                            st.logic_report.as_ref(),
+                            st.api_report.as_ref(),
+                            st.story_report.as_ref(),
+                            st.driver_report.as_ref(),
+                            st.browser_report.as_ref(),
+                        ))
+                        .or(kept_coverage);
                     }
                     let body = {
                         let st = read_or_recover(&shared.state);

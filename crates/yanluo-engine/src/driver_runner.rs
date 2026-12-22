@@ -2,12 +2,42 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use yanluo_driver_proto::{BranchManifest, DriverVerificationReport};
 
 use crate::EngineError;
 
 pub type ProgressCallback<'a> = &'a (dyn Fn(serde_json::Value) + Send + Sync);
+
+static MANIFEST_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Writes a per-invocation unique manifest file (`manifest-<pid>-<seq>.json`) and automatically
+/// removes it on `Drop` after the child driver exits, eliminating concurrent write races.
+struct TempManifestGuard {
+    path: PathBuf,
+}
+
+impl TempManifestGuard {
+    fn write_unique(dir: &Path, manifest: &BranchManifest) -> Result<Self, EngineError> {
+        let pid = std::process::id();
+        let seq = MANIFEST_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("manifest-{pid}-{seq}.json"));
+        let json = serde_json::to_string_pretty(manifest)?;
+        std::fs::write(&path, json)?;
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempManifestGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
 
 pub fn resolve_runtime_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("YANLUO_RUNTIME_DIR") {
@@ -144,8 +174,8 @@ pub fn build_deterministic_bundle_in_dir(
 ) -> Result<PathBuf, EngineError> {
     std::fs::create_dir_all(out_dir)?;
 
-    let manifest_path = out_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(out_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = runtime_dir.join("build-bundle.mjs");
     if !script.exists() {
@@ -158,7 +188,7 @@ pub fn build_deterministic_bundle_in_dir(
     let output = Command::new("node")
         .arg(&script)
         .arg("--manifest")
-        .arg(&manifest_path)
+        .arg(manifest_path)
         .arg("--out")
         .arg(out_dir)
         .arg("--browser-only")
@@ -316,8 +346,8 @@ pub fn run_headless_verification_with_progress(
 ) -> Result<DriverVerificationReport, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("headless_run");
     std::fs::create_dir_all(&cache_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let builder = runtime_dir.join("build-bundle.mjs");
     if !builder.exists() {
@@ -329,7 +359,7 @@ pub fn run_headless_verification_with_progress(
     let build_out = Command::new("node")
         .arg(&builder)
         .arg("--manifest")
-        .arg(&manifest_path)
+        .arg(manifest_path)
         .arg("--out")
         .arg(&cache_dir)
         .arg("--headless-only")
@@ -354,7 +384,7 @@ pub fn run_headless_verification_with_progress(
     let report = run_node_verifier(
         &script,
         "Headless Code-UI-Driver",
-        &manifest_path,
+        manifest_path,
         &cache_dir,
         on_progress,
     )?;
@@ -385,8 +415,8 @@ pub fn run_logic_verification_with_progress(
 ) -> Result<DriverVerificationReport, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("logic_run");
     std::fs::create_dir_all(&cache_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = runtime_dir.join("verify-logic.mjs");
     if !script.exists() {
@@ -399,7 +429,7 @@ pub fn run_logic_verification_with_progress(
     let report = run_node_verifier(
         &script,
         "Business-Logic-Driver",
-        &manifest_path,
+        manifest_path,
         &cache_dir,
         on_progress,
     )?;
@@ -430,8 +460,8 @@ pub fn run_story_verification_with_progress(
 ) -> Result<DriverVerificationReport, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("stories_run");
     std::fs::create_dir_all(&cache_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = runtime_dir.join("verify-stories.mjs");
     if !script.exists() {
@@ -444,7 +474,7 @@ pub fn run_story_verification_with_progress(
     let report = run_node_verifier(
         &script,
         "User-Story-Driver",
-        &manifest_path,
+        manifest_path,
         &cache_dir,
         on_progress,
     )?;
@@ -485,8 +515,8 @@ pub fn run_api_verification_with_options(
 ) -> Result<DriverVerificationReport, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("api_run");
     std::fs::create_dir_all(&cache_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = runtime_dir.join("verify-api.mjs");
     if !script.exists() {
@@ -504,7 +534,7 @@ pub fn run_api_verification_with_options(
     let report = run_node_verifier_with_args(
         &script,
         "API-Route-Driver",
-        &manifest_path,
+        manifest_path,
         &cache_dir,
         &extra_args,
         live_sessions_json,
@@ -530,14 +560,14 @@ pub fn verify_single_api_route(
 ) -> Result<DriverVerificationReport, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("api_run");
     std::fs::create_dir_all(&cache_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = runtime_dir.join("verify-api.mjs");
     let mut cmd = Command::new("node");
     cmd.arg(&script)
         .arg("--manifest")
-        .arg(&manifest_path)
+        .arg(manifest_path)
         .arg("--cache")
         .arg(&cache_dir)
         .arg("--only-route")
@@ -569,14 +599,14 @@ pub fn invoke_api_route(
 ) -> Result<serde_json::Value, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("api_run");
     std::fs::create_dir_all(&cache_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = runtime_dir.join("verify-api.mjs");
     let mut cmd = Command::new("node");
     cmd.arg(&script)
         .arg("--manifest")
-        .arg(&manifest_path)
+        .arg(manifest_path)
         .arg("--cache")
         .arg(&cache_dir)
         .arg("--invoke-stdin");
@@ -604,14 +634,14 @@ pub fn live_login_api(
 ) -> Result<serde_json::Value, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("api_run");
     std::fs::create_dir_all(&cache_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = runtime_dir.join("verify-api.mjs");
     let mut cmd = Command::new("node");
     cmd.arg(&script)
         .arg("--manifest")
-        .arg(&manifest_path)
+        .arg(manifest_path)
         .arg("--cache")
         .arg(&cache_dir)
         .arg("--live-login-stdin");
@@ -638,15 +668,15 @@ pub fn inspect_account_env_status(
     if std::fs::create_dir_all(&cache_dir).is_err() {
         return serde_json::json!({ "accounts": [], "auth_plugins": [] });
     }
-    let manifest_path = cache_dir.join("manifest.json");
-    if let Ok(text) = serde_json::to_string_pretty(manifest) {
-        let _ = std::fs::write(&manifest_path, text);
-    }
+    let Ok(manifest_guard) = TempManifestGuard::write_unique(&cache_dir, manifest) else {
+        return serde_json::json!({ "accounts": [], "auth_plugins": [] });
+    };
+    let manifest_path = manifest_guard.path();
     let script = runtime_dir.join("verify-api.mjs");
     let Ok(output) = Command::new("node")
         .arg(&script)
         .arg("--manifest")
-        .arg(&manifest_path)
+        .arg(manifest_path)
         .arg("--cache")
         .arg(&cache_dir)
         .arg("--check-env-auth")
@@ -690,8 +720,8 @@ pub fn run_browser_suite_filtered_with_progress(
     let screenshots_dir = browser_screenshots_dir(project_root);
     std::fs::create_dir_all(&cache_dir)?;
     std::fs::create_dir_all(&screenshots_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = resolve_browser_verifier_script(runtime_dir);
     if !script.exists() {
@@ -720,7 +750,7 @@ pub fn run_browser_suite_filtered_with_progress(
     let report = run_node_verifier_with_args(
         &script,
         "Browser Engine (Chromium)",
-        &manifest_path,
+        manifest_path,
         &cache_dir,
         &extra,
         live_sessions_json,
@@ -758,8 +788,8 @@ pub fn run_single_browser_check_streaming(
     let screenshots_dir = browser_screenshots_dir(project_root);
     std::fs::create_dir_all(&cache_dir)?;
     std::fs::create_dir_all(&screenshots_dir)?;
-    let manifest_path = cache_dir.join("manifest.json");
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(manifest)?)?;
+    let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
+    let manifest_path = manifest_guard.path();
 
     let script = resolve_browser_verifier_script(runtime_dir);
     if !script.exists() {
@@ -772,7 +802,7 @@ pub fn run_single_browser_check_streaming(
     let mut cmd = Command::new("node");
     cmd.arg(&script)
         .arg("--manifest")
-        .arg(&manifest_path)
+        .arg(manifest_path)
         .arg("--cache")
         .arg(&cache_dir)
         .arg("--screenshots-dir")
@@ -863,4 +893,52 @@ pub fn list_available_browser_engines(runtime_dir: &Path) -> serde_json::Value {
     let stdout = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str::<serde_json::Value>(stdout.trim())
         .unwrap_or_else(|_| serde_json::json!({ "browsers": [] }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn temp_manifest_guard_writes_unique_files_and_cleans_up_on_drop() {
+        let dir = std::env::temp_dir().join(format!("yanluo_manifest_guard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let manifest = BranchManifest {
+            project_name: "guard-test".into(),
+            root_dir: ".".into(),
+            default_route: "/".into(),
+            stylesheets: vec![],
+            routes: vec![],
+            selected_page: None,
+            components: vec![],
+            env_vars: BTreeMap::new(),
+            effects: vec![],
+            scenarios: vec![],
+            stories: vec![],
+            logic_cases: vec![],
+            api_routes: vec![],
+            http_contracts: vec![],
+            config: None,
+            runtime: None,
+        };
+
+        let p1;
+        let p2;
+        {
+            let g1 = TempManifestGuard::write_unique(&dir, &manifest).unwrap();
+            let g2 = TempManifestGuard::write_unique(&dir, &manifest).unwrap();
+            p1 = g1.path().to_path_buf();
+            p2 = g2.path().to_path_buf();
+            assert_ne!(p1, p2, "concurrent invocations must get unique manifest paths");
+            assert!(p1.exists());
+            assert!(p2.exists());
+        }
+        assert!(!p1.exists(), "manifest file must be cleaned up on Drop");
+        assert!(!p2.exists(), "manifest file must be cleaned up on Drop");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -503,6 +503,8 @@ fn main() -> ExitCode {
                             res.story_report = latest.story_report;
                             res.driver_report = latest.driver_report;
                             res.browser_report = latest.browser_report;
+                            res.http_report = latest.http_report;
+                            res.external_report = latest.external_report;
                             res.coverage = Some(coverage::compute_coverage(
                                 &res.spec,
                                 res.logic_report.as_ref(),
@@ -514,9 +516,11 @@ fn main() -> ExitCode {
                             let any_failed = [
                                 res.logic_report.as_ref(),
                                 res.api_report.as_ref(),
+                                res.story_report.as_ref(),
                                 res.driver_report.as_ref(),
                                 res.browser_report.as_ref(),
                                 res.http_report.as_ref(),
+                                res.external_report.as_ref(),
                             ]
                             .into_iter()
                             .flatten()

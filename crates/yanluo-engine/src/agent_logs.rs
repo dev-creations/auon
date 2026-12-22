@@ -91,7 +91,7 @@ fn repro_cmd_for_result(engine: &str, r: &BranchExecutionResult) -> Option<Strin
         }
     } else if engine == "http-api" {
         return Some("yanluo verify . --driver http --ci".to_string());
-    } else if engine == "yanluo-core" {
+    } else if engine == "yanluo-core" || engine == "story" {
         return Some("yanluo verify . --driver code-ui --ci".to_string());
     }
     None
@@ -114,12 +114,14 @@ pub fn write_run_logs(
     let paths = resolve_log_paths(project_root, storage);
     std::fs::create_dir_all(&paths.logs_dir)?;
 
-    let reports: [(&str, Option<&DriverVerificationReport>); 5] = [
+    let reports: [(&str, Option<&DriverVerificationReport>); 7] = [
         ("yanluo-core", state.logic_report.as_ref()),
         ("http-api", state.api_report.as_ref()),
+        ("story", state.story_report.as_ref()),
         ("yanluo-core", state.driver_report.as_ref()),
         ("browser", state.browser_report.as_ref()),
         ("http-api", state.http_report.as_ref()),
+        ("external", state.external_report.as_ref()),
     ];
 
     let mut total_checks = 0usize;
@@ -371,6 +373,69 @@ mod tests {
         state.config.storage.logs_enabled = false;
         let disabled = write_run_logs(&dir, &state, "disabled", 10).unwrap();
         assert!(disabled.is_none());
+
+        // 4. Story and external report failures are included in failures.md and last-run.json
+        state.config.storage.logs_enabled = true;
+        state.config.storage.logs_dir = None;
+        state.overall_passed = false;
+        state.story_report = Some(DriverVerificationReport {
+            driver: "story-driver".into(),
+            passed: false,
+            total_branches: 1,
+            passed_branches: 0,
+            failed_branches: 1,
+            results: vec![BranchExecutionResult {
+                scenario_id: "story_checkout".into(),
+                flow_id: "flow_1".into(),
+                component: "CheckoutFlow".into(),
+                outcome: "failed".into(),
+                passed: false,
+                blame: Some(yanluo_ir::BlameLayer::UiRuntimeDefect),
+                duration_ms: 50,
+                observed: yanluo_driver_proto::ObservedUiState::default(),
+                checks: vec![yanluo_driver_proto::OracleCheck {
+                    label: "confirm_visible".into(),
+                    passed: false,
+                    detail: "Missing confirmation banner".into(),
+                }],
+                trace: vec![],
+            }],
+        });
+        state.external_report = Some(DriverVerificationReport {
+            driver: "external-rpc".into(),
+            passed: false,
+            total_branches: 1,
+            passed_branches: 0,
+            failed_branches: 1,
+            results: vec![BranchExecutionResult {
+                scenario_id: "ext_physics".into(),
+                flow_id: "flow_2".into(),
+                component: "PhysicsEngine".into(),
+                outcome: "failed".into(),
+                passed: false,
+                blame: Some(yanluo_ir::BlameLayer::RuntimeBug),
+                duration_ms: 75,
+                observed: yanluo_driver_proto::ObservedUiState::default(),
+                checks: vec![yanluo_driver_proto::OracleCheck {
+                    label: "collision_invariant".into(),
+                    passed: false,
+                    detail: "Tunneling detected".into(),
+                }],
+                trace: vec![],
+            }],
+        });
+        let fail_paths = write_run_logs(&dir, &state, "ci", 125)
+            .unwrap()
+            .expect("failure logs written");
+        let md = std::fs::read_to_string(&fail_paths.failures_md).unwrap();
+        assert!(md.contains("CheckoutFlow"));
+        assert!(md.contains("PhysicsEngine"));
+        let last_run: AgentLastRunLog =
+            serde_json::from_str(&std::fs::read_to_string(&fail_paths.last_run_json).unwrap())
+                .unwrap();
+        assert_eq!(last_run.failed_checks, 2);
+        assert!(last_run.failures.iter().any(|f| f.scenario_id == "story_checkout" && f.engine == "story"));
+        assert!(last_run.failures.iter().any(|f| f.scenario_id == "ext_physics" && f.engine == "external"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
