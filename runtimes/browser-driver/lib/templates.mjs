@@ -59,33 +59,78 @@ export function matchAndCaptureRoute(actualPath, pattern, materializeBrowserRout
   const actualSegs = String(actualPath || "/").split("?")[0].split("/").filter(Boolean);
   const normPat = String(pattern || "/").split("?")[0];
   const patSegs = normPat.split("/").filter(Boolean);
-  const hasCaptures = patSegs.some(
-    (s) => /^:[a-zA-Z_][a-zA-Z0-9_]*$/.test(s) || /^\{[a-zA-Z_][a-zA-Z0-9_]*\}$/.test(s)
-  );
+  const parseParamSeg = (s) => {
+    let m;
+    if ((m = s.match(/^\[\[\.\.\.([^\]]+)\]\]$/))) return { key: m[1].trim(), catchAll: true, optional: true };
+    if ((m = s.match(/^\[\.\.\.([^\]]+)\]$/))) return { key: m[1].trim(), catchAll: true, optional: false };
+    if ((m = s.match(/^\[([^\]]+)\]$/))) return { key: m[1].trim(), catchAll: false, optional: false };
+    if ((m = s.match(/^\{(\.\.\.)?([a-zA-Z_][a-zA-Z0-9_]*)(?::[^}?]+)?(\?)?\}$/))) {
+      return { key: m[2], catchAll: Boolean(m[1]), optional: Boolean(m[3]) };
+    }
+    if ((m = s.match(/^<(?:([a-zA-Z_][a-zA-Z0-9_]*):)?([a-zA-Z_][a-zA-Z0-9_]*)>$/))) {
+      return { key: m[2], catchAll: (m[1] || "").toLowerCase() === "path", optional: false };
+    }
+    if ((m = s.match(/^:([a-zA-Z_][a-zA-Z0-9_]*)(\?)?$/))) {
+      return { key: m[1], catchAll: false, optional: Boolean(m[2]) };
+    }
+    return null;
+  };
+  const hasCaptures = patSegs.some((s) => Boolean(parseParamSeg(s)));
   if (!hasCaptures) {
     const normExp = materializeBrowserRoute(normPat);
     const ok = actualPath === normExp || actualPath.endsWith(normExp);
     return { ok, captured: Object.create(null) };
   }
-  if (actualSegs.length !== patSegs.length) {
-    return { ok: false, captured: Object.create(null) };
-  }
   const captured = Object.create(null);
-  for (let i = 0; i < patSegs.length; i++) {
-    const ps = patSegs[i];
-    const as = actualSegs[i];
-    if (/^:[a-zA-Z_][a-zA-Z0-9_]*$/.test(ps)) {
-      const key = ps.slice(1);
-      if (!FORBIDDEN_KEYS.has(key)) captured[key] = decodeURIComponent(as);
-    } else if (/^\{[a-zA-Z_][a-zA-Z0-9_]*\}$/.test(ps)) {
-      const key = ps.slice(1, -1);
-      if (!FORBIDDEN_KEYS.has(key)) captured[key] = decodeURIComponent(as);
-    } else if (ps.startsWith("[") && ps.endsWith("]")) {
-      const key = ps.slice(1, -1);
-      if (!FORBIDDEN_KEYS.has(key)) captured[key] = decodeURIComponent(as);
-    } else if (ps !== as) {
+  let pi = 0;
+  let ai = 0;
+  while (pi < patSegs.length) {
+    const ps = patSegs[pi];
+    const param = parseParamSeg(ps);
+    if (param) {
+      if (param.catchAll) {
+        const remaining = patSegs.length - pi - 1;
+        const end = actualSegs.length - remaining;
+        if (!param.optional && end <= ai) {
+          return { ok: false, captured: Object.create(null) };
+        }
+        if (end < ai) {
+          return { ok: false, captured: Object.create(null) };
+        }
+        if (!FORBIDDEN_KEYS.has(param.key)) {
+          captured[param.key] = actualSegs
+            .slice(ai, end)
+            .map((seg) => {
+              try { return decodeURIComponent(seg); } catch { return seg; }
+            })
+            .join("/");
+        }
+        ai = end;
+        pi++;
+        continue;
+      }
+      if (ai >= actualSegs.length) {
+        if (param.optional) {
+          pi++;
+          continue;
+        }
+        return { ok: false, captured: Object.create(null) };
+      }
+      if (!FORBIDDEN_KEYS.has(param.key)) {
+        try { captured[param.key] = decodeURIComponent(actualSegs[ai]); } catch { captured[param.key] = actualSegs[ai]; }
+      }
+      ai++;
+      pi++;
+      continue;
+    }
+    if (ai >= actualSegs.length || ps !== actualSegs[ai]) {
       return { ok: false, captured: Object.create(null) };
     }
+    ai++;
+    pi++;
+  }
+  if (ai !== actualSegs.length) {
+    return { ok: false, captured: Object.create(null) };
   }
   return { ok: true, captured };
 }

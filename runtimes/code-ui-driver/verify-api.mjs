@@ -151,53 +151,288 @@ function resolveWithExt(base) {
   return null;
 }
 
+const VIRTUAL_NS_RE = /^[a-zA-Z0-9_-]{2,}:/;
+const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function parseDynamicSegment(seg) {
+  const s = String(seg || "");
+  let m;
+  // Next.js optional catch-all: [[...param]]
+  if ((m = s.match(/^\[\[\.\.\.([^\]]+)\]\]$/))) {
+    return { name: m[1].trim(), catchAll: true, optional: true, syntax: "nextjs_opt_catchall" };
+  }
+  // Next.js catch-all: [...param]
+  if ((m = s.match(/^\[\.\.\.([^\]]+)\]$/))) {
+    return { name: m[1].trim(), catchAll: true, optional: false, syntax: "nextjs_catchall" };
+  }
+  // Next.js / SvelteKit / Astro: [param]
+  if ((m = s.match(/^\[([^\]]+)\]$/))) {
+    return { name: m[1].trim(), catchAll: false, optional: false, syntax: "bracket" };
+  }
+  // Laravel / Go / OpenAPI / FastAPI: {param}, {param?}, {param:constraint}, {...param}
+  if ((m = s.match(/^\{(\.\.\.)?([^}:?]+)(?::[^}?]+)?(\?)?\}$/))) {
+    return { name: m[2].trim(), catchAll: Boolean(m[1]), optional: Boolean(m[3]), syntax: "brace" };
+  }
+  // Django / Flask: <param> or <type:param> (e.g. <int:id>, <path:rest>)
+  if ((m = s.match(/^<(?:([a-zA-Z_][a-zA-Z0-9_]*):)?([a-zA-Z_][a-zA-Z0-9_]*)>$/))) {
+    const typeName = (m[1] || "").toLowerCase();
+    return { name: m[2].trim(), catchAll: typeName === "path", optional: false, syntax: "angle" };
+  }
+  // Express / React Router / Phoenix / Rails: :param or :param?
+  if ((m = s.match(/^:([a-zA-Z_][a-zA-Z0-9_]*)(\?)?$/))) {
+    return { name: m[1].trim(), catchAll: false, optional: Boolean(m[2]), syntax: "colon" };
+  }
+  return null;
+}
+
+function hasDynamicRouteSegment(route) {
+  const raw = String(route || "").split("?")[0].split("#")[0];
+  return raw.split("/").filter(Boolean).some((seg) => Boolean(parseDynamicSegment(seg)));
+}
+
+function sampleApiParamValue(name) {
+  const low = String(name || "").toLowerCase();
+  if (low === "id" || low.endsWith("id") || low.endsWith("_id")) return "1";
+  if (low.includes("slug")) return "hsk-1";
+  if (low === "lang" || low === "locale") return "en";
+  if (low === "page") return "1";
+  return "sample";
+}
+
 function routesMatch(pattern, candidate) {
   const norm = (s) => (String(s || "/").split("?")[0].replace(/\/+$/, "") || "/");
   const pSegs = norm(pattern).split("/").filter(Boolean);
   const cSegs = norm(candidate).split("/").filter(Boolean);
-  let pi = 0;
-  let ci = 0;
-  while (pi < pSegs.length && ci < cSegs.length) {
+
+  const match = (pi, ci) => {
+    if (pi === pSegs.length && ci === cSegs.length) return true;
+    if (pi < pSegs.length) {
+      const pd = parseDynamicSegment(pSegs[pi]);
+      if (pd?.catchAll) {
+        const start = pd.optional ? ci : ci + 1;
+        for (let k = start; k <= cSegs.length; k++) {
+          if (match(pi + 1, k)) return true;
+        }
+        return false;
+      }
+      if (pd?.optional && match(pi + 1, ci)) {
+        return true;
+      }
+    }
+    if (ci < cSegs.length) {
+      const cd = parseDynamicSegment(cSegs[ci]);
+      if (cd?.catchAll) {
+        const start = cd.optional ? pi : pi + 1;
+        for (let k = start; k <= pSegs.length; k++) {
+          if (match(k, ci + 1)) return true;
+        }
+        return false;
+      }
+      if (cd?.optional && match(pi, ci + 1)) {
+        return true;
+      }
+    }
+    if (pi >= pSegs.length || ci >= cSegs.length) return false;
     const ps = pSegs[pi];
     const cs = cSegs[ci];
-    if (ps.startsWith("[...") || ps.startsWith("[[...")) return true;
-    if ((ps.startsWith("[") && ps.endsWith("]")) || (cs.startsWith("[") && cs.endsWith("]")) || ps === "*" || cs === "*") {
-      pi++;
-      ci++;
-      continue;
+    if (ps === "*" || cs === "*" || parseDynamicSegment(ps) || parseDynamicSegment(cs)) {
+      return match(pi + 1, ci + 1);
     }
     if (ps !== cs) return false;
-    pi++;
-    ci++;
-  }
-  return pi === pSegs.length && ci === cSegs.length;
+    return match(pi + 1, ci + 1);
+  };
+  return match(0, 0);
 }
 
 function materializeRoutePath(pattern) {
+  const raw = String(pattern || "/api");
+  const qIdx = raw.indexOf("?");
+  const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  const queryPart = qIdx >= 0 ? raw.slice(qIdx) : "";
   const params = {};
-  const concrete = String(pattern || "/api")
+  const concretePath = pathPart
     .split("/")
     .map((seg) => {
-      if (seg.startsWith("[[...") && seg.endsWith("]]")) {
-        const name = seg.slice(5, -2);
-        params[name] = ["session"];
+      const dyn = parseDynamicSegment(seg);
+      if (!dyn) return seg;
+      if (dyn.catchAll) {
+        params[dyn.name] = ["session"];
         return "session";
       }
-      if (seg.startsWith("[...") && seg.endsWith("]")) {
-        const name = seg.slice(4, -1);
-        params[name] = ["session"];
-        return "session";
-      }
-      if (seg.startsWith("[") && seg.endsWith("]")) {
-        const name = seg.slice(1, -1);
-        const val = /id$/i.test(name) ? "1" : /slug$/i.test(name) ? "hsk-1" : "sample";
-        params[name] = val;
-        return val;
-      }
-      return seg;
+      const val = sampleApiParamValue(dyn.name);
+      params[dyn.name] = val;
+      return val;
     })
     .join("/");
-  return { concrete: concrete.startsWith("/") ? concrete : `/${concrete}`, params };
+  const normalized = concretePath.startsWith("/") ? concretePath : `/${concretePath}`;
+  return { concrete: queryPart ? `${normalized}${queryPart}` : normalized, params };
+}
+
+function extractRouteParams(pattern, concretePath) {
+  const norm = (s) => (String(s || "/").split("?")[0].replace(/\/+$/, "") || "/");
+  const pSegs = norm(pattern).split("/").filter(Boolean);
+  const cSegs = norm(concretePath).split("/").filter(Boolean);
+  const params = {};
+  for (let pi = 0, ci = 0; pi < pSegs.length; pi++) {
+    const dyn = parseDynamicSegment(pSegs[pi]);
+    if (dyn) {
+      if (dyn.catchAll) {
+        const remaining = pSegs.length - pi - 1;
+        const end = Math.max(ci, cSegs.length - remaining);
+        params[dyn.name] = cSegs.slice(ci, end).map((s) => {
+          try { return decodeURIComponent(s); } catch { return s; }
+        });
+        ci = end;
+      } else if (ci < cSegs.length) {
+        const rawSeg = cSegs[ci++];
+        try { params[dyn.name] = decodeURIComponent(rawSeg); } catch { params[dyn.name] = rawSeg; }
+      }
+    } else {
+      ci++;
+    }
+  }
+  return params;
+}
+
+function findMatchingApiRoute(routes, spec) {
+  const list = Array.isArray(routes) ? routes : [];
+  if (spec?.file_path) {
+    const fpLow = String(spec.file_path).toLowerCase();
+    const byFile = list.find((r) => String(r.file_path || "").toLowerCase() === fpLow);
+    if (byFile) return byFile;
+  }
+  const candidates = [spec?.route_pattern, spec?.route, spec?.url]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean);
+  // 1. Prefer exact route string match
+  for (const cand of candidates) {
+    const cleanCand = cand.split("?")[0].replace(/\/+$/, "").toLowerCase() || "/";
+    const exact = list.find(
+      (r) => (String(r.route || "").split("?")[0].replace(/\/+$/, "").toLowerCase() || "/") === cleanCand
+    );
+    if (exact) return exact;
+  }
+  // 2. Match parameterized routes via routesMatch (prefer non-catch-all over catch-all)
+  let catchAllMatch = null;
+  for (const cand of candidates) {
+    for (const r of list) {
+      if (routesMatch(r.route, cand)) {
+        const isCatchAll = String(r.route || "")
+          .split("/")
+          .some((seg) => parseDynamicSegment(seg)?.catchAll);
+        if (!isCatchAll) return r;
+        if (!catchAllMatch) catchAllMatch = r;
+      }
+    }
+  }
+  return catchAllMatch;
+}
+
+function lookupJsonFieldPath(obj, fieldPath) {
+  if (obj === null || obj === undefined || typeof obj !== "object") return undefined;
+  const raw = String(fieldPath || "").trim();
+  if (!raw) return undefined;
+  const segs = raw.split(".");
+  let cur = obj;
+  for (const seg of segs) {
+    if (!seg || FORBIDDEN_JSON_KEYS.has(seg)) return undefined;
+    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    if (!Object.prototype.hasOwnProperty.call(cur, seg)) return undefined;
+    cur = cur[seg];
+  }
+  if (cur === null || cur === undefined) return undefined;
+  return cur;
+}
+
+function relaxJsObjectToJson(input) {
+  const raw = String(input ?? "");
+  try {
+    JSON.parse(raw);
+    return raw;
+  } catch {}
+
+  let out = "";
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '"') {
+      out += ch;
+      i++;
+      while (i < raw.length) {
+        const c = raw[i];
+        out += c;
+        if (c === "\\" && i + 1 < raw.length) {
+          out += raw[++i];
+        } else if (c === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      out += '"';
+      i++;
+      while (i < raw.length) {
+        const c = raw[i];
+        if (c === "\\" && i + 1 < raw.length) {
+          const next = raw[++i];
+          if (next === "'") out += "'";
+          else if (next === '"') out += '\\"';
+          else out += "\\" + next;
+          i++;
+          continue;
+        }
+        if (c === '"') {
+          out += '\\"';
+          i++;
+          continue;
+        }
+        if (c === "'") {
+          out += '"';
+          i++;
+          break;
+        }
+        out += c;
+        i++;
+      }
+      continue;
+    }
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < raw.length && /\s/.test(raw[j])) j++;
+      if (j < raw.length && (raw[j] === "}" || raw[j] === "]")) {
+        i++;
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      const start = i;
+      while (i < raw.length && /[A-Za-z0-9_$-]/.test(raw[i])) i++;
+      const ident = raw.slice(start, i);
+      let j = i;
+      while (j < raw.length && /\s/.test(raw[j])) j++;
+      if (j < raw.length && raw[j] === ":") {
+        out += `"${ident}"`;
+      } else {
+        out += ident;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+
+  try {
+    JSON.parse(out);
+    return out;
+  } catch {
+    return raw;
+  }
 }
 
 function createNextServerShim() {
@@ -558,7 +793,7 @@ async function bundleApiRoute(projectRoot, tsconfigPaths, relPath, cacheDir) {
 
   const trackedFiles = [];
   for (const inputRel of Object.keys(buildRes.metafile?.inputs || {})) {
-    if (inputRel.includes(":")) continue; // virtual namespace
+    if (VIRTUAL_NS_RE.test(inputRel)) continue; // virtual namespace (preserve Windows drive prefixes like C:/, F:/)
     const abs = path.resolve(process.cwd(), inputRel);
     if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       const st = fs.statSync(abs);
@@ -634,7 +869,7 @@ function buildRequestInitForHttpCase(method, hcCase) {
     hcCase.request_body
   ) {
     try {
-      const normalized = hcCase.request_body.replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/g, '$1"$2":');
+      const normalized = relaxJsObjectToJson(hcCase.request_body);
       const parsed = JSON.parse(normalized);
       const fd = new FormData();
       for (const [k, v] of Object.entries(parsed)) {
@@ -649,9 +884,14 @@ function buildRequestInitForHttpCase(method, hcCase) {
     }
   }
   if (hcCase.request_body) {
+    const contentType =
+      hcCase.request_content_type === "json"
+        ? "application/json"
+        : (hcCase.request_content_type || "application/json");
+    const isJson = contentType.toLowerCase().includes("json");
     return {
-      headers: { "content-type": hcCase.request_content_type === "json" ? "application/json" : (hcCase.request_content_type || "application/json") },
-      body: hcCase.request_body,
+      headers: { "content-type": contentType },
+      body: isJson ? relaxJsObjectToJson(hcCase.request_body) : hcCase.request_body,
     };
   }
   return { headers: { "content-type": "application/json" }, body: "{}" };
@@ -747,7 +987,7 @@ async function main() {
   // Interactive single-call mode for Workbench API Tester
   if (args.invokeJson) {
     const spec = JSON.parse(args.invokeJson);
-    const matchedRoute = (manifest.api_routes || []).find((r) => r.route === spec.route || r.route === spec.url);
+    const matchedRoute = findMatchingApiRoute(allApiRoutes, spec);
     const isJsHandler = !matchedRoute?.file_path || /\.(ts|tsx|js|jsx|mjs|cjs)$/i.test(matchedRoute.file_path);
     const configuredMode = spec.mode || httpEngine.mode || (isJsHandler ? "in_process" : "live_http");
     const mode = !isJsHandler || configuredMode === "live" || configuredMode === "live_http" ? "live" : "in_process";
@@ -756,7 +996,10 @@ async function main() {
     // Mode A: Real HTTP (curl/fetch) request against the user's running backend
     if (mode === "live") {
       const baseUrl = String(spec.base_url || httpEngine.base_url || "http://localhost:3000").replace(/\/+$/, "");
-      const rawUrl = String(spec.url || spec.route || "/").trim();
+      const rawInputUrl = String(spec.url || spec.route || spec.route_pattern || "/").trim();
+      const rawUrl = !rawInputUrl.startsWith("http") && hasDynamicRouteSegment(rawInputUrl)
+        ? materializeRoutePath(rawInputUrl).concrete
+        : rawInputUrl;
       const targetUrl = rawUrl.startsWith("http") ? rawUrl : `${baseUrl}${rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`}`;
       const method = String(spec.method || "GET").toUpperCase();
       const reqHeaders = { ...(spec.auth_headers || {}) };
@@ -766,7 +1009,7 @@ async function main() {
       if (spec.authorization && String(spec.authorization).trim()) {
         reqHeaders["authorization"] = String(spec.authorization).trim();
       }
-      const reqInit = { method, headers: reqHeaders };
+      const reqInit = { method, headers: reqHeaders, signal: AbortSignal.timeout(15000) };
       const contentType = spec.content_type || "application/json";
       if (method !== "GET" && method !== "HEAD" && spec.body !== undefined && spec.body !== null && String(spec.body).length > 0) {
         reqHeaders["content-type"] = contentType;
@@ -816,13 +1059,9 @@ async function main() {
     }
 
     // Mode B: In-Process route.ts handler (no running backend, no DB)
-    const matched = allApiRoutes.find(
-      (r) =>
-        (spec.file_path && r.file_path.toLowerCase() === String(spec.file_path).toLowerCase()) ||
-        (spec.route && r.route.toLowerCase() === String(spec.route).toLowerCase())
-    );
+    const matched = matchedRoute || findMatchingApiRoute(allApiRoutes, spec);
     if (!matched) {
-      console.log(JSON.stringify({ ok: false, mode: "in_process", error: `API route not found: ${spec.route || spec.file_path}` }));
+      console.log(JSON.stringify({ ok: false, mode: "in_process", error: `API route not found: ${spec.route || spec.route_pattern || spec.file_path}` }));
       return;
     }
     try {
@@ -830,13 +1069,23 @@ async function main() {
       delete require.cache[bundlePath];
       const mod = require(bundlePath);
       const method = String(spec.method || matched.methods?.[0] || "GET").toUpperCase();
-      const { concrete, params } = materializeRoutePath(matched.route);
-      const rawUrl = spec.url && String(spec.url).trim() ? String(spec.url).trim() : concrete;
+      const { concrete: fallbackConcrete, params: fallbackParams } = materializeRoutePath(matched.route);
+      const rawCandidate =
+        (spec.url && String(spec.url).trim()) ||
+        (spec.route && String(spec.route).trim()) ||
+        fallbackConcrete;
+      const rawUrl = !rawCandidate.startsWith("http") && hasDynamicRouteSegment(rawCandidate)
+        ? materializeRoutePath(rawCandidate).concrete
+        : rawCandidate;
+      const params =
+        rawUrl && !rawUrl.startsWith("http") && routesMatch(matched.route, rawUrl)
+          ? { ...fallbackParams, ...extractRouteParams(matched.route, rawUrl) }
+          : fallbackParams;
       const fullUrl = rawUrl.startsWith("http") ? rawUrl : `http://localhost:3000${rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`}`;
       const reqInit = {};
       if (method !== "GET" && method !== "HEAD" && spec.body !== undefined && spec.body !== null && String(spec.body).length > 0) {
         if (spec.content_type === "form") {
-          const parsed = JSON.parse(String(spec.body));
+          const parsed = JSON.parse(relaxJsObjectToJson(String(spec.body)));
           const fd = new FormData();
           for (const [k, v] of Object.entries(parsed)) fd.append(k, String(v ?? ""));
           reqInit.body = fd;
@@ -867,7 +1116,8 @@ async function main() {
     ? allApiRoutes.filter(
         (r) =>
           r.file_path.toLowerCase() === args.onlyRoute.toLowerCase() ||
-          r.route.toLowerCase() === args.onlyRoute.toLowerCase()
+          r.route.toLowerCase() === args.onlyRoute.toLowerCase() ||
+          routesMatch(r.route, args.onlyRoute)
       )
     : allApiRoutes;
   const httpContracts = args.onlyRoute
@@ -979,7 +1229,7 @@ async function main() {
       }
       const started = Date.now();
       try {
-        const res = await fetch(fullUrl, { method, ...reqInit, headers });
+        const res = await fetch(fullUrl, { method, ...reqInit, headers, signal: AbortSignal.timeout(15000) });
         const durationMs = Date.now() - started;
         const text = await res.text();
         let json = null;
@@ -1057,18 +1307,24 @@ function matchesRoutePattern(route, pattern) {
 
   const rSegs = r.split("/").filter(Boolean);
   const pSegs = p.split("/").filter(Boolean);
-  const isParam = (seg) =>
-    seg.startsWith(":") || (seg.startsWith("[") && seg.endsWith("]")) || (seg.startsWith("{") && seg.endsWith("}"));
+  const isParam = (seg) => Boolean(parseDynamicSegment(seg));
 
   const matchSegs = (ri, pi) => {
     if (pi >= pSegs.length) return ri >= rSegs.length;
     const head = pSegs[pi];
-    if (head === "**") {
-      if (pi === pSegs.length - 1) return true;
-      for (let skip = ri; skip <= rSegs.length; skip++) {
+    const headDyn = parseDynamicSegment(head);
+    if (head === "**" || headDyn?.catchAll) {
+      if (pi === pSegs.length - 1) {
+        return headDyn && !headDyn.optional ? ri < rSegs.length : true;
+      }
+      const startSkip = headDyn && !headDyn.optional ? ri + 1 : ri;
+      for (let skip = startSkip; skip <= rSegs.length; skip++) {
         if (matchSegs(skip, pi + 1)) return true;
       }
       return false;
+    }
+    if (headDyn?.optional && matchSegs(ri, pi + 1)) {
+      return true;
     }
     if (head === "*" && pi === pSegs.length - 1) {
       return ri < rSegs.length;
@@ -1193,7 +1449,7 @@ function accountAppliesToRoute(account, route) {
           }
 
           for (const field of c.expected_json_fields || []) {
-            const hasField = Boolean(resp.json && typeof resp.json === "object" && Object.prototype.hasOwnProperty.call(resp.json, field));
+            const hasField = lookupJsonFieldPath(resp.json, field) !== undefined;
             checks.push({
               label: `json.${field}`,
               passed: hasField,
@@ -1426,7 +1682,34 @@ function accountAppliesToRoute(account, route) {
   );
 }
 
-main().catch((err) => {
-  console.error(err?.stack || String(err));
-  process.exit(1);
-});
+export {
+  VIRTUAL_NS_RE,
+  extractRouteParams,
+  findMatchingApiRoute,
+  hasDynamicRouteSegment,
+  lookupJsonFieldPath,
+  materializeRoutePath,
+  parseDynamicSegment,
+  relaxJsObjectToJson,
+  routesMatch,
+};
+
+function isMainModule(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(path.resolve(process.argv[1]));
+    const b = fs.realpathSync(fileURLToPath(metaUrl));
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    const a = path.resolve(process.argv[1]);
+    const b = fileURLToPath(metaUrl);
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  }
+}
+
+if (isMainModule(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err?.stack || String(err));
+    process.exit(1);
+  });
+}

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 import { getAuthPlugin, resolveAccountEnvCredentials } from "../code-ui-driver/plugins/auth/registry.mjs";
 import { launchBrowserById, listBrowserAdapters, normalizeBrowserId } from "./browsers/registry.mjs";
@@ -85,35 +86,130 @@ function sampleParamValue(name) {
   if (low.includes("query")) return "ni";
   if (low === "level") return "1";
   if (low.includes("level") || low.includes("slug")) return "hsk-1";
-  if (low.endsWith("id") || low === "id") return "1";
+  if (low.endsWith("id") || low.endsWith("_id") || low === "id") return "1";
   return "sample";
 }
 
+function parseDynamicSegment(seg) {
+  const s = String(seg || "");
+  let m;
+  // Next.js optional catch-all: [[...param]]
+  if ((m = s.match(/^\[\[\.\.\.([^\]]+)\]\]$/))) {
+    return { name: m[1].trim(), catchAll: true, optional: true, syntax: "nextjs_opt_catchall" };
+  }
+  // Next.js catch-all: [...param]
+  if ((m = s.match(/^\[\.\.\.([^\]]+)\]$/))) {
+    return { name: m[1].trim(), catchAll: true, optional: false, syntax: "nextjs_catchall" };
+  }
+  // Next.js / SvelteKit / Astro: [param]
+  if ((m = s.match(/^\[([^\]]+)\]$/))) {
+    return { name: m[1].trim(), catchAll: false, optional: false, syntax: "bracket" };
+  }
+  // Laravel / Go / OpenAPI / FastAPI: {param}, {param?}, {param:regex}, {...param}
+  if ((m = s.match(/^\{(\.\.\.)?([^}:?]+)(?::[^}?]+)?(\?)?\}$/))) {
+    return { name: m[2].trim(), catchAll: Boolean(m[1]), optional: Boolean(m[3]), syntax: "brace" };
+  }
+  // Django / Flask: <param> or <type:param> (e.g. <int:id>, <path:rest>)
+  if ((m = s.match(/^<(?:([a-zA-Z_][a-zA-Z0-9_]*):)?([a-zA-Z_][a-zA-Z0-9_]*)>$/))) {
+    const typeName = (m[1] || "").toLowerCase();
+    return { name: m[2].trim(), catchAll: typeName === "path", optional: false, syntax: "angle" };
+  }
+  // Express / React Router / Phoenix / Rails: :param or :param?
+  if ((m = s.match(/^:([a-zA-Z_][a-zA-Z0-9_]*)(\?)?$/))) {
+    return { name: m[1].trim(), catchAll: false, optional: Boolean(m[2]), syntax: "colon" };
+  }
+  return null;
+}
+
+function extractDynamicParams(routePattern) {
+  const pathOnly = String(routePattern || "").split("?")[0].split("#")[0];
+  const out = [];
+  for (const seg of pathOnly.split("/").filter(Boolean)) {
+    const dyn = parseDynamicSegment(seg);
+    if (dyn) {
+      out.push(dyn);
+      continue;
+    }
+    // Also detect embedded bracket/brace/angle tokens inside a segment (e.g. "item-[id]")
+    for (const m of seg.matchAll(/\[\[\.\.\.([^\]]+)\]\]|\[\.\.\.([^\]]+)\]|\[([^\]]+)\]|\{(\.\.\.)?([^}:?]+)(?::[^}?]+)?(\?)?\}|<(?:([a-zA-Z_][a-zA-Z0-9_]*):)?([a-zA-Z_][a-zA-Z0-9_]*)>/g)) {
+      if (m[1]) out.push({ name: m[1].trim(), catchAll: true, optional: true, syntax: "nextjs_opt_catchall" });
+      else if (m[2]) out.push({ name: m[2].trim(), catchAll: true, optional: false, syntax: "nextjs_catchall" });
+      else if (m[3]) out.push({ name: m[3].trim(), catchAll: false, optional: false, syntax: "bracket" });
+      else if (m[5]) out.push({ name: m[5].trim(), catchAll: Boolean(m[4]), optional: Boolean(m[6]), syntax: "brace" });
+      else if (m[8]) out.push({ name: m[8].trim(), catchAll: (m[7] || "").toLowerCase() === "path", optional: false, syntax: "angle" });
+    }
+  }
+  return out;
+}
+
+function hasUnresolvedRoutePattern(route) {
+  const raw = String(route || "").trim();
+  if (!raw || /^https?:\/\//i.test(raw)) return false;
+  return extractDynamicParams(raw).length > 0;
+}
+
 function materializeBrowserRoute(routePattern, locale = "en") {
-  let out = String(routePattern || "/");
-  out = out.replace(/\[lang\]|\[locale\]|\{lang\}|\{locale\}|:lang\b|:locale\b/gi, locale);
-  out = out.replace(/\[\[\.\.\.[^\]]+\]\]/g, "");
-  out = out.replace(/\[\.\.\.[^\]]+\]/g, "sample");
-  out = out.replace(/\[([^\]]+)\]/g, (_m, name) => sampleParamValue(name));
-  out = out.replace(/\{([^}]+)\}/g, (_m, name) => sampleParamValue(name));
-  out = out.replace(/<([^>]+)>/g, (_m, name) => sampleParamValue(name.split(":").pop()));
-  out = out.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, (_m, name) => sampleParamValue(name));
-  return out.replace(/\/+/g, "/") || "/";
+  const raw = String(routePattern || "/");
+  if (/^https?:\/\//i.test(raw)) return raw;
+  const qIdx = raw.indexOf("?");
+  const pathPart = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  const queryPart = qIdx >= 0 ? raw.slice(qIdx) : "";
+  const outSegs = [];
+  for (const seg of pathPart.split("/")) {
+    if (!seg) continue;
+    const dyn = parseDynamicSegment(seg);
+    if (dyn) {
+      const low = dyn.name.toLowerCase();
+      if (low === "lang" || low === "locale") {
+        outSegs.push(locale);
+      } else if (dyn.optional && dyn.catchAll) {
+        continue;
+      } else if (dyn.catchAll) {
+        outSegs.push("sample");
+      } else {
+        outSegs.push(sampleParamValue(dyn.name));
+      }
+      continue;
+    }
+    // Fallback for embedded param tokens inside a segment
+    let replaced = seg;
+    replaced = replaced.replace(/\[\[\.\.\.[^\]]+\]\]/g, "");
+    replaced = replaced.replace(/\[\.\.\.[^\]]+\]/g, "sample");
+    replaced = replaced.replace(/\[([^\]]+)\]/g, (_m, name) => {
+      const low = String(name).trim().toLowerCase();
+      return low === "lang" || low === "locale" ? locale : sampleParamValue(name);
+    });
+    replaced = replaced.replace(/\{(\.\.\.)?([^}:?]+)(?::[^}?]+)?(\?)?\}/g, (_m, _dots, name) => {
+      const low = String(name).trim().toLowerCase();
+      return low === "lang" || low === "locale" ? locale : sampleParamValue(name);
+    });
+    replaced = replaced.replace(/<(?:[a-zA-Z_][a-zA-Z0-9_]*:)?([a-zA-Z_][a-zA-Z0-9_]*)>/g, (_m, name) => {
+      const low = String(name).trim().toLowerCase();
+      return low === "lang" || low === "locale" ? locale : sampleParamValue(name);
+    });
+    if (replaced) outSegs.push(replaced);
+  }
+  const materializedPath = `/${outSegs.join("/")}`.replace(/\/+/g, "/") || "/";
+  return queryPart ? `${materializedPath}${queryPart}` : materializedPath;
 }
 
 function hasDynamicEntityParam(routePattern) {
-  const matches = [...String(routePattern || "").matchAll(/\[([^\]]+)\]/g)].map((m) => m[1].toLowerCase());
-  return matches.some((p) => p !== "lang" && p !== "locale");
+  return extractDynamicParams(routePattern).some((d) => {
+    const low = d.name.toLowerCase();
+    return low !== "lang" && low !== "locale";
+  });
 }
 
 function isDbEntityParamRoute(routePattern) {
-  const matches = [...String(routePattern || "").matchAll(/\[([^\]]+)\]/g)].map((m) => m[1].toLowerCase());
-  return matches.some(
-    (p) =>
+  return extractDynamicParams(routePattern).some((d) => {
+    const p = d.name.toLowerCase();
+    return (
       p === "id" ||
       p.endsWith("id") ||
+      p.endsWith("_id") ||
       (p.includes("slug") && !p.includes("level") && !p.includes("pinyin"))
-  );
+    );
+  });
 }
 
 function matchHrefToRoutePattern(hrefPath, routePattern, staticConcreteSet) {
@@ -121,26 +217,123 @@ function matchHrefToRoutePattern(hrefPath, routePattern, staticConcreteSet) {
   const clean = hrefPath.split("?")[0].split("#")[0].replace(/\/+$/, "") || "/";
   if (staticConcreteSet && staticConcreteSet.has(clean)) return null;
   const hSegs = clean.split("/").filter(Boolean);
-  const pSegs = String(routePattern || "").split("/").filter(Boolean);
-  if (hSegs.length !== pSegs.length) return null;
+  const pSegs = String(routePattern || "").split("?")[0].split("/").filter(Boolean);
   const params = {};
-  for (let i = 0; i < pSegs.length; i++) {
-    const ps = pSegs[i];
-    const hs = hSegs[i];
-    if (ps.startsWith("[") && ps.endsWith("]")) {
-      const name = ps.slice(1, -1);
-      const low = name.toLowerCase();
+  let hi = 0;
+  for (let pi = 0; pi < pSegs.length; pi++) {
+    const ps = pSegs[pi];
+    const dyn = parseDynamicSegment(ps);
+    if (dyn) {
+      if (dyn.catchAll) {
+        const remaining = pSegs.length - pi - 1;
+        const end = hSegs.length - remaining;
+        if (!dyn.optional && end <= hi) return null;
+        if (end < hi) return null;
+        params[dyn.name] = hSegs.slice(hi, end).join("/");
+        hi = end;
+        continue;
+      }
+      if (hi >= hSegs.length) {
+        if (dyn.optional) continue;
+        return null;
+      }
+      const hs = hSegs[hi++];
+      const low = dyn.name.toLowerCase();
       if (low === "lang" || low === "locale") {
         if (hs !== "en") return null;
       } else {
         if (!hs || hs === "new" || hs === "create" || hs === "edit") return null;
       }
-      params[name] = hs;
-    } else if (ps !== hs) {
-      return null;
+      params[dyn.name] = hs;
+    } else {
+      if (hi >= hSegs.length || ps !== hSegs[hi]) return null;
+      hi++;
     }
   }
+  if (hi !== hSegs.length) return null;
   return { concrete: clean, params };
+}
+
+function apiPathMatches(actualPath, expectedPath) {
+  const actFull = String(actualPath || "");
+  const expFull = String(expectedPath || "");
+  if (!expFull) return false;
+  if (actFull === expFull) return true;
+  if (expFull.includes("?")) {
+    return actFull === expFull;
+  }
+  const stripTrailing = (p) => p.replace(/\/+$/, "") || "/";
+  const actQIdx = actFull.indexOf("?");
+  const actPathname = stripTrailing(actQIdx >= 0 ? actFull.slice(0, actQIdx) : actFull);
+  const expPathname = stripTrailing(expFull);
+  if (actPathname === expPathname) return true;
+  if (expPathname === "/") return actPathname.startsWith("/");
+  return actPathname.startsWith(`${expPathname}/`);
+}
+
+function resolveInitialStoryRoute({ initialRoute, story, routeParams = {}, discoveredRoutes = {} }) {
+  const rawCandidate = initialRoute ? String(initialRoute).trim() : "";
+  if (rawCandidate && !hasUnresolvedRoutePattern(rawCandidate)) {
+    return rawCandidate.startsWith("http") || rawCandidate.startsWith("/") ? rawCandidate : `/${rawCandidate}`;
+  }
+  const lookupKeys = [rawCandidate, story?.target].filter(Boolean);
+  for (const key of lookupKeys) {
+    if (routeParams?.[key]) {
+      return materializeBrowserRoute(routeParams[key]);
+    }
+  }
+  for (const key of lookupKeys) {
+    if (discoveredRoutes?.[key]) {
+      return materializeBrowserRoute(discoveredRoutes[key]);
+    }
+  }
+  if (rawCandidate) {
+    return materializeBrowserRoute(rawCandidate);
+  }
+  if (story?.target_kind === "page" && story?.target) {
+    return materializeBrowserRoute(story.target);
+  }
+  return "/";
+}
+
+function isGuestRoleName(role) {
+  const low = String(role || "").trim().toLowerCase();
+  return !low || low === "guest" || low === "anon" || low === "anonymous";
+}
+
+function findMatchingEntryByRole(entries, requestedRole) {
+  const raw = String(requestedRole || "").trim();
+  if (!raw) return null;
+  const exact = entries.find((v) => v.account?.id === raw || v.account?.role === raw);
+  if (exact) return exact;
+  const low = raw.toLowerCase();
+  return (
+    entries.find(
+      (v) =>
+        String(v.account?.id || "").trim().toLowerCase() === low ||
+        String(v.account?.role || "").trim().toLowerCase() === low
+    ) || null
+  );
+}
+
+function resolveStoryAuthForRole(requestedRole, authByAccount, failuresByAccount = null) {
+  const raw = String(requestedRole || "").trim();
+  if (!raw) return { ok: true, mode: "unspecified", session: null, error: null };
+  if (isGuestRoleName(raw)) return { ok: true, mode: "guest", session: null, error: null };
+
+  const activeEntries = authByAccount ? [...authByAccount.values()] : [];
+  const matched = findMatchingEntryByRole(activeEntries, raw);
+  if (matched) {
+    return { ok: true, mode: "authenticated", session: matched, error: null };
+  }
+
+  const failedEntries = failuresByAccount ? [...failuresByAccount.values()] : [];
+  const failedMatch = findMatchingEntryByRole(failedEntries, raw);
+  const available = activeEntries.map((v) => `${v.account.id} (role=${v.account.role})`).join(", ") || "none";
+  const error = failedMatch
+    ? `Story requires @as ${raw}, but authentication for account "${failedMatch.account.id}" (role=${failedMatch.account.role}) failed: ${failedMatch.reason}.`
+    : `Story requires @as ${raw}, but no authenticated session is available for role/account "${raw}" (active sessions: ${available}). Configure an account with matching id/role in yanluo.config.json and ensure its credentials/session are ready.`;
+  return { ok: false, mode: "missing_auth", session: null, error };
 }
 
 function loadDiscoveredRoutes(cacheDir) {
@@ -206,6 +399,7 @@ function createNetworkTracker(page, cleanBase, startedAt, onUpdate = null) {
   const entryByReq = new Map();
   const entries = [];
   const jsonBodies = new Map();
+  const jsonSettled = new Set();
   let baseOrigin = "";
   try {
     baseOrigin = new URL(cleanBase).origin;
@@ -259,7 +453,7 @@ function createNetworkTracker(page, cleanBase, startedAt, onUpdate = null) {
       const ct = String(hdrs["content-type"] || "").toLowerCase();
       if (
         rec.entry.same_origin &&
-        ct.includes("application/json") &&
+        (ct.includes("application/json") || ct.includes("+json")) &&
         (rec.entry.path.startsWith("/api/") || rec.entry.resource_type === "fetch" || rec.entry.resource_type === "xhr")
       ) {
         const parsedJson = await res.json().catch(() => null);
@@ -268,6 +462,9 @@ function createNetworkTracker(page, cleanBase, startedAt, onUpdate = null) {
         }
       }
     } catch {}
+    finally {
+      jsonSettled.add(rec.entry.id);
+    }
     if (onUpdate) onUpdate();
   });
 
@@ -292,6 +489,7 @@ function createNetworkTracker(page, cleanBase, startedAt, onUpdate = null) {
       rec.entry.state = "error";
       if (!rec.entry.status) rec.entry.status = 0;
       rec.entry.error = req.failure()?.errorText || "failed";
+      jsonSettled.add(rec.entry.id);
     }
     if (pendingRequests.delete(req)) {
       lastActivityAt = now;
@@ -303,6 +501,7 @@ function createNetworkTracker(page, cleanBase, startedAt, onUpdate = null) {
     pendingRequests,
     entries,
     getJsonBody: (id) => jsonBodies.get(id),
+    isJsonSettled: (id) => jsonSettled.has(id),
     getTotalTracked: () => totalTracked,
     getLastActivityAt: () => lastActivityAt,
     getPendingUrls: () =>
@@ -479,7 +678,7 @@ function slugFileName(prefix) {
   return `${clean || "shot"}_${hash}.png`;
 }
 
-async function createAuthContext(browser, { baseUrl, viewport, cookie, authHeaders }) {
+async function createAuthContext(browser, { baseUrl, viewport, cookie, authHeaders, storageState = null }) {
   const extraHTTPHeaders = {};
   let mergedCookie = cookie || "";
   if (authHeaders && typeof authHeaders === "object") {
@@ -491,9 +690,13 @@ async function createAuthContext(browser, { baseUrl, viewport, cookie, authHeade
       }
     }
   }
-  const context = await browser.newContext({
+  const contextOptions = {
     viewport: viewport || { width: 1280, height: 800 },
-  });
+  };
+  if (storageState) {
+    contextOptions.storageState = storageState;
+  }
+  const context = await browser.newContext(contextOptions);
   // Scope auth headers strictly to the target app's origin so third-party CDNs/analytics never receive tokens.
   if (Object.keys(extraHTTPHeaders).length > 0 && baseUrl) {
     await context.route("**/*", async (route) => {
@@ -1051,23 +1254,51 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
       const expMethod = String(a.method || "GET").toUpperCase();
       const expPath = String(a.path || "");
       const expStatus = Number(a.status || 200);
+      const needsSaveBody = Boolean(a.save_var && a.save_path);
       const res = await waitUntilCondition(async () => {
         const matching = tracker.entries.filter(
           (n) =>
             String(n.method || "").toUpperCase() === expMethod &&
-            (n.path === expPath || n.path.startsWith(`${expPath}?`) || n.path.startsWith(expPath))
+            apiPathMatches(n.path, expPath)
         );
-        const exact = matching.find((n) => Number(n.status) === expStatus);
-        return { ok: Boolean(exact), matching, exact };
+        const exactMatches = matching.filter((n) => Number(n.status) === expStatus);
+        if (needsSaveBody) {
+          let exact = null;
+          for (let idx = exactMatches.length - 1; idx >= 0; idx--) {
+            const cand = exactMatches[idx];
+            if (tracker.getJsonBody(cand.id) !== undefined) {
+              exact = cand;
+              break;
+            }
+          }
+          if (!exact && exactMatches.length > 0) {
+            exact = exactMatches[exactMatches.length - 1];
+          }
+          if (!exact) {
+            return { ok: false, matching, exact: null, body: undefined, bodyReady: false };
+          }
+          const body = tracker.getJsonBody(exact.id);
+          const settled = tracker.isJsonSettled ? tracker.isJsonSettled(exact.id) : body !== undefined;
+          if (body === undefined && !settled) {
+            return { ok: false, matching, exact, body: undefined, bodyReady: false };
+          }
+          return { ok: true, matching, exact, body, bodyReady: true };
+        }
+        const exact = exactMatches[exactMatches.length - 1] || null;
+        return { ok: Boolean(exact), matching, exact, body: undefined, bodyReady: true };
       }, 4500);
       if (!res.ok) {
         ok = false;
-        detail =
-          res.matching.length > 0
-            ? `API ${expMethod} ${expPath} returned HTTP ${res.matching.map((m) => m.status).join(", ")} instead of ${expStatus}`
-            : `No browser request ${expMethod} ${expPath} observed`;
-      } else if (a.save_var && a.save_path) {
-        const body = tracker.getJsonBody(res.exact.id);
+        if (res.exact && needsSaveBody && !res.bodyReady) {
+          detail = `API ${expMethod} ${res.exact.path} -> HTTP ${res.exact.status}, timed out waiting for JSON response body`;
+        } else {
+          detail =
+            res.matching.length > 0
+              ? `API ${expMethod} ${expPath} returned HTTP ${res.matching.map((m) => m.status).join(", ")} instead of ${expStatus}`
+              : `No browser request ${expMethod} ${expPath} observed`;
+        }
+      } else if (needsSaveBody) {
+        const body = res.body !== undefined ? res.body : tracker.getJsonBody(res.exact.id);
         const extracted = getJsonByDotPath(body, a.save_path);
         if (extracted === undefined || extracted === null || extracted === "") {
           ok = false;
@@ -1095,28 +1326,38 @@ async function runStoryInBrowser(browser, {
   baseUrl,
   story,
   initialRoute = null,
+  routeParams = {},
+  discoveredRoutes = {},
   accountId = "guest",
   cookie = "",
   authHeaders = null,
+  storageState = null,
   viewport = { width: 1280, height: 800 },
   screenshotsDir,
   browserLabel = "Chromium",
   liveStream = false,
   runId = "",
-  sharedContext = null,
   runtimeWarningRules = [],
   runtimeName = "",
 }) {
   const cleanBase = String(baseUrl || "http://localhost:3000").replace(/\/+$/, "");
-  const initialPath =
-    initialRoute ||
-    (story.target_kind === "page"
-      ? materializeBrowserRoute(story.target)
-      : "/en");
-  const fullUrl = `${cleanBase}${initialPath}`;
+  const initialPath = resolveInitialStoryRoute({
+    initialRoute,
+    story,
+    routeParams,
+    discoveredRoutes,
+  });
+  const fullUrl = initialPath.startsWith("http") ? initialPath : `${cleanBase}${initialPath}`;
   const started = Date.now();
-  const ownsContext = !sharedContext;
-  const context = sharedContext || (await createAuthContext(browser, { baseUrl: cleanBase, viewport, cookie, authHeaders }));
+  // Always use an isolated Playwright BrowserContext per story so concurrent stories
+  // never mutate or corrupt each other's cookies, localStorage, or session state.
+  const context = await createAuthContext(browser, {
+    baseUrl: cleanBase,
+    viewport,
+    cookie,
+    authHeaders,
+    storageState,
+  });
   const page = await context.newPage();
   await isolateDevHmrSockets(page);
 
@@ -1301,9 +1542,7 @@ async function runStoryInBrowser(browser, {
 
     await screencast.stop();
     await page.close().catch(() => {});
-    if (ownsContext) {
-      await context.close().catch(() => {});
-    }
+    await context.close().catch(() => {});
   }
 
   const navStatus = navState.status;
@@ -1390,18 +1629,24 @@ function matchesRoutePattern(route, pattern) {
 
   const rSegs = r.split("/").filter(Boolean);
   const pSegs = p.split("/").filter(Boolean);
-  const isParam = (seg) =>
-    seg.startsWith(":") || (seg.startsWith("[") && seg.endsWith("]")) || (seg.startsWith("{") && seg.endsWith("}"));
+  const isParam = (seg) => Boolean(parseDynamicSegment(seg));
 
   const matchSegs = (ri, pi) => {
     if (pi >= pSegs.length) return ri >= rSegs.length;
     const head = pSegs[pi];
-    if (head === "**") {
-      if (pi === pSegs.length - 1) return true;
-      for (let skip = ri; skip <= rSegs.length; skip++) {
+    const headDyn = parseDynamicSegment(head);
+    if (head === "**" || headDyn?.catchAll) {
+      if (pi === pSegs.length - 1) {
+        return headDyn && !headDyn.optional ? ri < rSegs.length : true;
+      }
+      const startSkip = headDyn && !headDyn.optional ? ri + 1 : ri;
+      for (let skip = startSkip; skip <= rSegs.length; skip++) {
         if (matchSegs(skip, pi + 1)) return true;
       }
       return false;
+    }
+    if (headDyn?.optional && matchSegs(ri, pi + 1)) {
+      return true;
     }
     if (head === "*" && pi === pSegs.length - 1) {
       return ri < rSegs.length;
@@ -1447,19 +1692,20 @@ function selectSuiteTargets(manifest, browserCfg, filterOpts = null) {
   // Prioritize key entry pages first so live progress shows core routes immediately
   const priorityOrder = (r) => {
     const p = r.route;
-    if (p === "/[lang]" || p === "/") return 0;
+    const dynParams = extractDynamicParams(p);
+    if (p === "/[lang]" || p === "/{lang}" || p === "/:lang" || p === "/") return 0;
     if (p.includes("/login")) return 1;
     if (p.includes("/dashboard") && !p.includes("/todos")) return 2;
     if (p.endsWith("/admin")) return 3;
     if (p.endsWith("/decks") || p.endsWith("/goals") || p.endsWith("/profile")) return 4;
     if (p.endsWith("/pricing") || p.endsWith("/blog") || p.endsWith("/dictionary") || p.endsWith("/resources")) return 5;
-    if (p.includes("/admin/") && !p.includes("[")) return 6;
-    if (!p.includes("[") || p.match(/\[/g)?.length === 1) return 7;
+    if (p.includes("/admin/") && dynParams.length === 0) return 6;
+    if (dynParams.length <= 1) return 7;
     return 10;
   };
 
   const sorted = [...routes]
-    .filter((r) => !r.route.includes("[..."))
+    .filter((r) => !extractDynamicParams(r.route).some((d) => d.catchAll))
     .sort((a, b) => priorityOrder(a) - priorityOrder(b) || a.route.localeCompare(b.route));
 
   for (const r of sorted) {
@@ -1488,9 +1734,9 @@ function selectSuiteTargets(manifest, browserCfg, filterOpts = null) {
         continue;
       }
       const concrete = materializeBrowserRoute(s.target);
-      const role = s.role ? String(s.role).toLowerCase() : null;
+      const role = s.role ? String(s.role).trim() : null;
       const isAuthed = role
-        ? role !== "guest" && role !== "anon"
+        ? !isGuestRoleName(role)
         : isAuthedPath(s.target_file) || isAuthedPath(concrete);
       picked.push({
         kind: "story",
@@ -1515,25 +1761,61 @@ async function resolveSuiteAuthHeaders(projectRoot, manifest, baseUrl, preSuppli
     sign_in_path: "/api/auth/sign-in/email",
     session_path: "/api/auth/get-session",
   };
-  const accounts = (cfg.accounts || []).filter((a) => a.enabled !== false && a.auth !== "none" && a.role !== "guest");
+  const accounts = (cfg.accounts || []).filter((a) => a.enabled !== false && a.auth !== "none" && !isGuestRoleName(a.role));
   const authPlugin = getAuthPlugin(authConfig.plugin);
   const byAccount = new Map();
+  const failuresByAccount = new Map();
 
   for (const acc of accounts) {
-    if (preSuppliedSessions?.[acc.id]?.headers) {
-      byAccount.set(acc.id, { account: acc, headers: preSuppliedSessions[acc.id].headers });
+    if (preSuppliedSessions?.[acc.id]?.headers || preSuppliedSessions?.[acc.id]?.storage_state) {
+      byAccount.set(acc.id, {
+        account: acc,
+        headers: preSuppliedSessions[acc.id].headers || null,
+        storageState: preSuppliedSessions[acc.id].storage_state || null,
+      });
       continue;
     }
     const envRes = resolveAccountEnvCredentials(projectRoot, acc);
-    if (envRes.configured && envRes.credentials && authPlugin) {
-      const loginRes = await authPlugin.login({ baseUrl, authConfig, credentials: envRes.credentials });
-      if (loginRes.ok) {
-        const headers = loginRes.headers || (loginRes.cookie ? { cookie: loginRes.cookie } : {});
-        byAccount.set(acc.id, { account: acc, headers });
+    if (!envRes.configured || !envRes.credentials) {
+      failuresByAccount.set(acc.id, {
+        account: acc,
+        reason: `missing .env variable(s): ${envRes.missingEnvs.join(", ")}`,
+      });
+      continue;
+    }
+    if (!authPlugin) {
+      failuresByAccount.set(acc.id, {
+        account: acc,
+        reason: `auth plugin "${authConfig.plugin}" not found`,
+      });
+      continue;
+    }
+    const loginRes = await authPlugin.login({ baseUrl, authConfig, credentials: envRes.credentials });
+    if (loginRes.ok) {
+      const headers = loginRes.headers || (loginRes.cookie ? { cookie: loginRes.cookie } : {});
+      byAccount.set(acc.id, { account: acc, headers, storageState: loginRes.storageState || null });
+    } else {
+      failuresByAccount.set(acc.id, {
+        account: acc,
+        reason: loginRes.error || "login failed",
+      });
+    }
+  }
+
+  for (const [id, sess] of Object.entries(preSuppliedSessions || {})) {
+    if ((sess?.headers || sess?.storage_state) && !byAccount.has(id)) {
+      const cfgAcc = (cfg.accounts || []).find((a) => a.id === id) || { id, role: sess.role || id, label: id };
+      if (!isGuestRoleName(cfgAcc.role) || !isGuestRoleName(id)) {
+        byAccount.set(id, {
+          account: cfgAcc,
+          headers: sess.headers || null,
+          storageState: sess.storage_state || null,
+        });
       }
     }
   }
-  return byAccount;
+
+  return { byAccount, failuresByAccount };
 }
 
 async function main() {
@@ -1579,30 +1861,112 @@ async function main() {
         const story = (manifest.stories || []).find((s) => s.id === req.story_id);
         if (!story) throw new Error(`User story "${req.story_id}" not found`);
         const cachedDiscovered = loadDiscoveredRoutes(args.cache);
-        const resolvedRoute =
-          req.route ||
-          browserCfg?.route_params?.[story.target] ||
-          cachedDiscovered[story.target] ||
-          null;
-        out = await runStoryInBrowser(browser, {
-          baseUrl,
-          story,
-          initialRoute: resolvedRoute,
-          accountId: req.account_id || "guest",
-          cookie: req.cookie || "",
-          authHeaders: req.auth_headers || null,
-          viewport,
-          screenshotsDir: args.screenshotsDir,
-          browserLabel: label,
-          liveStream: args.liveStream,
-          runId: args.runId || "",
-          runtimeWarningRules,
-          runtimeName,
-        });
+        const routeParams = browserCfg?.route_params || {};
+        const requestedRole = story.role ? String(story.role).trim() : null;
+        let selectedAccountId = req.account_id || "guest";
+        let selectedCookie = req.cookie || "";
+        let selectedAuthHeaders = req.auth_headers || null;
+        let selectedStorageState = req.storage_state || null;
+        let authFailureError = null;
+
+        if (requestedRole) {
+          if (isGuestRoleName(requestedRole)) {
+            selectedAccountId = "guest";
+            selectedCookie = "";
+            selectedAuthHeaders = null;
+            selectedStorageState = null;
+          } else {
+            const hasProvidedAuth = Boolean(
+              String(selectedCookie || "").trim() ||
+                (selectedAuthHeaders && Object.keys(selectedAuthHeaders).length > 0) ||
+                selectedStorageState
+            );
+            const reqAccIdLow = String(req.account_id || "").trim().toLowerCase();
+            const reqRoleLow = requestedRole.toLowerCase();
+            const cfgAcc = (manifest.config?.accounts || []).find(
+              (a) => String(a.id || "").trim().toLowerCase() === reqAccIdLow
+            );
+            const providedMatchesRole =
+              hasProvidedAuth &&
+              (reqAccIdLow === reqRoleLow ||
+                String(cfgAcc?.role || "").trim().toLowerCase() === reqRoleLow);
+
+            if (!providedMatchesRole) {
+              const preSupplied = req.live_sessions || (args.liveSessionsJson ? JSON.parse(args.liveSessionsJson) : {});
+              const { byAccount, failuresByAccount } = await resolveSuiteAuthHeaders(
+                projectRoot,
+                manifest,
+                baseUrl,
+                preSupplied
+              );
+              const authCheck = resolveStoryAuthForRole(requestedRole, byAccount, failuresByAccount);
+              if (!authCheck.ok) {
+                authFailureError = authCheck.error;
+              } else if (authCheck.session) {
+                selectedAccountId = authCheck.session.account.id;
+                selectedCookie = "";
+                selectedAuthHeaders = authCheck.session.headers || null;
+                selectedStorageState = authCheck.session.storageState || null;
+              }
+            }
+          }
+        }
+
+        if (authFailureError) {
+          const initialPath = resolveInitialStoryRoute({
+            initialRoute: req.route || null,
+            story,
+            routeParams,
+            discoveredRoutes: cachedDiscovered,
+          });
+          const fullUrl = initialPath.startsWith("http") ? initialPath : `${baseUrl}${initialPath}`;
+          out = {
+            ok: false,
+            passed: false,
+            warning: false,
+            warning_reasons: [],
+            runtime_warnings: [],
+            browser: label,
+            account_id: requestedRole || selectedAccountId,
+            url: fullUrl,
+            final_url: fullUrl,
+            route: initialPath,
+            status: 0,
+            title: story.title,
+            duration_ms: 0,
+            viewport,
+            checks: [{ label: `auth (@as ${requestedRole})`, passed: false, detail: authFailureError }],
+            console_logs: [],
+            page_errors: [],
+            network_requests: [],
+            screenshot_file: null,
+            screenshot_url: null,
+            error: authFailureError,
+          };
+        } else {
+          out = await runStoryInBrowser(browser, {
+            baseUrl,
+            story,
+            initialRoute: req.route || null,
+            routeParams,
+            discoveredRoutes: cachedDiscovered,
+            accountId: selectedAccountId,
+            cookie: selectedCookie,
+            authHeaders: selectedAuthHeaders,
+            storageState: selectedStorageState,
+            viewport,
+            screenshotsDir: args.screenshotsDir,
+            browserLabel: label,
+            liveStream: args.liveStream,
+            runId: args.runId || "",
+            runtimeWarningRules,
+            runtimeName,
+          });
+        }
       } else {
         out = await runPageCheckInBrowser(browser, {
           baseUrl,
-          route: req.route || "/en",
+          route: req.route || "/",
           accountId: req.account_id || "guest",
           cookie: req.cookie || "",
           authHeaders: req.auth_headers || null,
@@ -1630,8 +1994,13 @@ async function main() {
   };
   const targets = selectSuiteTargets(manifest, browserCfg, filterOpts);
   const preSupplied = args.liveSessionsJson ? JSON.parse(args.liveSessionsJson) : {};
-  const authByAccount = await resolveSuiteAuthHeaders(projectRoot, manifest, defaultBaseUrl, preSupplied);
-  const primaryAuth = [...authByAccount.values()].find((v) => v.account.role === "admin") || [...authByAccount.values()][0] || null;
+  const { byAccount: authByAccount, failuresByAccount } = await resolveSuiteAuthHeaders(
+    projectRoot,
+    manifest,
+    defaultBaseUrl,
+    preSupplied
+  );
+  const primaryAuth = [...authByAccount.values()].find((v) => String(v.account.role || "").toLowerCase() === "admin") || [...authByAccount.values()][0] || null;
 
   const allFinalResults = [];
   const totalSuiteWork = targets.length * configuredBrowsers.length;
@@ -1662,49 +2031,109 @@ async function main() {
           baseUrl: defaultBaseUrl,
           viewport: { width: 1280, height: 800 },
           authHeaders: primaryAuth.headers,
+          storageState: primaryAuth.storageState || null,
         })
       : null;
 
     const runTargetAtIndex = async (idx) => {
       const t = targets[idx];
-      const useAuth = Boolean(
-        t.isAuthed &&
-          primaryAuth &&
-          authContext &&
-          accountAppliesToRoute(primaryAuth.account, t.route)
-      );
-      const accountId = useAuth ? primaryAuth.account.id : "guest";
-      const authHeaders = useAuth ? primaryAuth.headers : null;
-      const sharedContext = useAuth ? authContext : guestContext;
+      let r;
 
-      const r =
-        t.kind === "story"
-          ? await runStoryInBrowser(browser, {
-              baseUrl: defaultBaseUrl,
-              story: t.story,
-              initialRoute: t.concrete,
-              accountId,
-              authHeaders,
-              viewport: { width: 1280, height: 800 },
-              screenshotsDir: args.screenshotsDir,
-              browserLabel,
-              sharedContext,
-              runtimeWarningRules,
-              runtimeName,
-            })
-          : await runPageCheckInBrowser(browser, {
-              baseUrl: defaultBaseUrl,
-              route: t.concrete,
-              accountId,
-              authHeaders,
-              viewport: { width: 1280, height: 800 },
-              screenshotsDir: args.screenshotsDir,
-              browserLabel,
-              sharedContext,
-              usedFallbackPlaceholder: Boolean(t.usedFallbackPlaceholder),
-              runtimeWarningRules,
-              runtimeName,
-            });
+      if (t.kind === "story") {
+        let storyAccountId = "guest";
+        let storyAuthHeaders = null;
+        let storyStorageState = null;
+        let authError = null;
+
+        if (t.requestedRole) {
+          const authCheck = resolveStoryAuthForRole(t.requestedRole, authByAccount, failuresByAccount);
+          if (!authCheck.ok) {
+            authError = authCheck.error;
+          } else if (authCheck.mode === "authenticated" && authCheck.session) {
+            storyAccountId = authCheck.session.account.id;
+            storyAuthHeaders = authCheck.session.headers || null;
+            storyStorageState = authCheck.session.storageState || null;
+          }
+        } else if (t.isAuthed && primaryAuth && accountAppliesToRoute(primaryAuth.account, t.route)) {
+          storyAccountId = primaryAuth.account.id;
+          storyAuthHeaders = primaryAuth.headers || null;
+          storyStorageState = primaryAuth.storageState || null;
+        }
+
+        if (authError) {
+          const resolvedInitial = resolveInitialStoryRoute({
+            initialRoute: t.concrete,
+            story: t.story,
+            routeParams: configRouteParams,
+            discoveredRoutes: discoveredRouteMap,
+          });
+          const fullUrl = resolvedInitial.startsWith("http") ? resolvedInitial : `${defaultBaseUrl}${resolvedInitial}`;
+          r = {
+            ok: false,
+            passed: false,
+            warning: false,
+            warning_reasons: [],
+            runtime_warnings: [],
+            browser: browserLabel,
+            account_id: t.requestedRole || storyAccountId,
+            url: fullUrl,
+            final_url: fullUrl,
+            route: resolvedInitial,
+            status: 0,
+            title: t.story.title,
+            duration_ms: 0,
+            viewport: { width: 1280, height: 800 },
+            checks: [{ label: `auth (@as ${t.requestedRole})`, passed: false, detail: authError }],
+            console_logs: [],
+            page_errors: [],
+            network_requests: [],
+            screenshot_file: null,
+            screenshot_url: null,
+            error: authError,
+          };
+        } else {
+          // Each story runs in its own isolated BrowserContext (never sharing guestContext/authContext)
+          r = await runStoryInBrowser(browser, {
+            baseUrl: defaultBaseUrl,
+            story: t.story,
+            initialRoute: t.concrete,
+            routeParams: configRouteParams,
+            discoveredRoutes: discoveredRouteMap,
+            accountId: storyAccountId,
+            authHeaders: storyAuthHeaders,
+            storageState: storyStorageState,
+            viewport: { width: 1280, height: 800 },
+            screenshotsDir: args.screenshotsDir,
+            browserLabel,
+            runtimeWarningRules,
+            runtimeName,
+          });
+        }
+      } else {
+        const useAuth = Boolean(
+          t.isAuthed &&
+            primaryAuth &&
+            authContext &&
+            accountAppliesToRoute(primaryAuth.account, t.route)
+        );
+        const accountId = useAuth ? primaryAuth.account.id : "guest";
+        const authHeaders = useAuth ? primaryAuth.headers : null;
+        const sharedContext = useAuth ? authContext : guestContext;
+
+        r = await runPageCheckInBrowser(browser, {
+          baseUrl: defaultBaseUrl,
+          route: t.concrete,
+          accountId,
+          authHeaders,
+          viewport: { width: 1280, height: 800 },
+          screenshotsDir: args.screenshotsDir,
+          browserLabel,
+          sharedContext,
+          usedFallbackPlaceholder: Boolean(t.usedFallbackPlaceholder),
+          runtimeWarningRules,
+          runtimeName,
+        });
+      }
 
       if (Array.isArray(r.discovered_links)) {
         for (const lnk of r.discovered_links) collectedLinks.add(lnk);
@@ -1839,7 +2268,7 @@ async function main() {
           t.usedFallbackPlaceholder = false;
           discoveredRouteMap[t.route] = matched.concrete;
           if (matched.params?.slug) {
-            for (const seg of t.route.split("/").filter((s) => s && !s.startsWith("["))) {
+            for (const seg of t.route.split("/").filter((s) => s && !parseDynamicSegment(s))) {
               if (!discoveredSlugByDomain.has(seg)) discoveredSlugByDomain.set(seg, matched.params.slug);
             }
           }
@@ -1849,11 +2278,15 @@ async function main() {
       for (const idx of phase2Indices) {
         const t = targets[idx];
         if (t.kind !== "page" || t.resolvedFromDiscovery) continue;
-        if (t.route.includes("[slug]")) {
-          for (const seg of t.route.split("/").filter((s) => s && !s.startsWith("["))) {
+        if (extractDynamicParams(t.route).some((d) => d.name.toLowerCase() === "slug")) {
+          for (const seg of t.route.split("/").filter((s) => s && !parseDynamicSegment(s))) {
             if (discoveredSlugByDomain.has(seg)) {
               const realSlug = discoveredSlugByDomain.get(seg);
-              t.concrete = materializeBrowserRoute(t.route.replace(/\[slug\]/g, realSlug));
+              const replacedRoute = t.route
+                .split("/")
+                .map((part) => (parseDynamicSegment(part)?.name.toLowerCase() === "slug" ? realSlug : part))
+                .join("/");
+              t.concrete = materializeBrowserRoute(replacedRoute);
               t.resolvedFromDiscovery = true;
               t.usedFallbackPlaceholder = false;
               discoveredRouteMap[t.route] = t.concrete;
@@ -1906,7 +2339,37 @@ async function main() {
   process.stdout.write(JSON.stringify(report));
 }
 
-main().catch((err) => {
-  process.stderr.write((err?.stack || String(err)) + "\n");
-  process.exit(1);
-});
+export {
+  apiPathMatches,
+  extractDynamicParams,
+  hasDynamicEntityParam,
+  hasUnresolvedRoutePattern,
+  isDbEntityParamRoute,
+  isGuestRoleName,
+  matchHrefToRoutePattern,
+  matchesRoutePattern,
+  materializeBrowserRoute,
+  parseDynamicSegment,
+  resolveInitialStoryRoute,
+  resolveStoryAuthForRole,
+};
+
+function isMainModule(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(path.resolve(process.argv[1]));
+    const b = fs.realpathSync(fileURLToPath(metaUrl));
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    const a = path.resolve(process.argv[1]);
+    const b = fileURLToPath(metaUrl);
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  }
+}
+
+if (isMainModule(import.meta.url)) {
+  main().catch((err) => {
+    process.stderr.write((err?.stack || String(err)) + "\n");
+    process.exit(1);
+  });
+}

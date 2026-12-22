@@ -14,6 +14,32 @@ function extractCookieHeader(headers) {
   return pairs.join("; ");
 }
 
+function extractErrorMessage(json, status, text) {
+  if (typeof json?.message === "string" && json.message.trim()) {
+    return json.message;
+  }
+  if (json?.error !== undefined && json?.error !== null) {
+    if (typeof json.error === "string" && json.error.trim()) {
+      return json.error;
+    }
+    if (typeof json.error?.message === "string" && json.error.message.trim()) {
+      return json.error.message;
+    }
+    if (typeof json.error === "object") {
+      try {
+        return JSON.stringify(json.error);
+      } catch {}
+    }
+    return String(json.error);
+  }
+  if (json?.message && typeof json.message === "object") {
+    try {
+      return JSON.stringify(json.message);
+    } catch {}
+  }
+  return `Session login failed (HTTP ${status}): ${String(text || "").slice(0, 140)}`;
+}
+
 export const cookieLoginPlugin = {
   id: "cookie-login",
   name: "Session Cookie Login",
@@ -35,6 +61,8 @@ export const cookieLoginPlugin = {
     try {
       const res = await fetch(loginUrl, {
         method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(15000),
         headers: {
           "content-type": "application/json",
           origin: cleanBase,
@@ -44,14 +72,15 @@ export const cookieLoginPlugin = {
       const text = await res.text();
       let json = null;
       try { json = JSON.parse(text); } catch {}
-      if (!res.ok) {
+      const cookie = extractCookieHeader(res.headers);
+      const isRedirectWithCookie = res.status >= 300 && res.status < 400 && Boolean(cookie);
+      if (!res.ok && !isRedirectWithCookie) {
         return {
           ok: false,
           status: res.status,
-          error: json?.message || json?.error || `Session login failed (HTTP ${res.status}): ${text.slice(0, 140)}`,
+          error: extractErrorMessage(json, res.status, text),
         };
       }
-      const cookie = extractCookieHeader(res.headers);
       if (!cookie) {
         return { ok: false, error: "Login response did not contain a Set-Cookie header." };
       }
@@ -63,7 +92,10 @@ export const cookieLoginPlugin = {
       };
       try {
         const sessUrl = `${cleanBase}${sessionPath.startsWith("/") ? sessionPath : `/${sessionPath}`}`;
-        const sessRes = await fetch(sessUrl, { headers: { cookie, origin: cleanBase } });
+        const sessRes = await fetch(sessUrl, {
+          headers: { cookie, origin: cleanBase },
+          signal: AbortSignal.timeout(15000),
+        });
         if (sessRes.ok) {
           const sessJson = await sessRes.json();
           if (sessJson?.user) {

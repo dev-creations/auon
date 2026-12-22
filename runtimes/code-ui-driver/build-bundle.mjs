@@ -111,11 +111,91 @@ function resolveTsAlias(specifier, projectRoot, tsconfigPaths) {
   return null;
 }
 
+const VIRTUAL_NS_RE = /^[a-zA-Z0-9_-]{2,}:/;
+const TW_IGNORE_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".next",
+  ".nuxt",
+  ".svelte-kit",
+  ".turbo",
+  "dist",
+  "build",
+  "out",
+  "target",
+  "coverage",
+  ".cache",
+  ".yanluo",
+]);
+const TW_SOURCE_EXT_RE = /\.(?:[cm]?[jt]sx?|html?|mdx|vue|svelte|astro|css)$/i;
+
+function collectTailwindSourceFingerprints(projectRoot, manifest) {
+  const absSet = new Set();
+  const addPath = (p) => {
+    if (!p || typeof p !== "string") return;
+    absSet.add(path.isAbsolute(p) ? p : path.resolve(projectRoot, p));
+  };
+
+  for (const cfg of [
+    "tailwind.config.js",
+    "tailwind.config.ts",
+    "tailwind.config.mjs",
+    "tailwind.config.cjs",
+    "postcss.config.js",
+    "postcss.config.mjs",
+    "postcss.config.cjs",
+    "package.json",
+    "components/header.tsx",
+    "components/footer.tsx",
+  ]) {
+    addPath(cfg);
+  }
+
+  if (manifest?.selected_page?.file_path) addPath(manifest.selected_page.file_path);
+  for (const c of manifest?.components || []) addPath(c?.file_path);
+  for (const r of manifest?.routes || []) addPath(r?.file_path);
+
+  const MAX_WALK_FILES = 4000;
+  let walked = 0;
+  const walk = (dir, depth = 0) => {
+    if (depth > 8 || walked >= MAX_WALK_FILES) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (walked >= MAX_WALK_FILES) break;
+      if (ent.isDirectory()) {
+        if (TW_IGNORE_DIRS.has(ent.name) || ent.name.startsWith(".")) continue;
+        walk(path.join(dir, ent.name), depth + 1);
+      } else if (ent.isFile() && TW_SOURCE_EXT_RE.test(ent.name)) {
+        absSet.add(path.join(dir, ent.name));
+        walked++;
+      }
+    }
+  };
+  walk(projectRoot, 0);
+
+  const sorted = [...absSet].sort((a, b) => normalizePosix(a).localeCompare(normalizePosix(b)));
+  const fingerprints = [];
+  for (const abs of sorted) {
+    try {
+      const st = fs.statSync(abs);
+      if (st.isFile()) {
+        fingerprints.push(`${normalizePosix(path.relative(projectRoot, abs))}:${st.mtimeMs}:${st.size}`);
+      }
+    } catch {}
+  }
+  return fingerprints;
+}
+
 /**
  * Compiles Tailwind CSS v4 stylesheets via the project's own `@tailwindcss/postcss` + `postcss`,
  * with content-hash caching in OS temp dir so subsequent component/page switches take ~0ms.
  */
-async function compileTailwindStylesheets(projectRoot, stylesheets) {
+async function compileTailwindStylesheets(projectRoot, stylesheets, manifest = null) {
   const twSheets = [];
   for (const rel of stylesheets || []) {
     const abs = path.join(projectRoot, rel);
@@ -140,12 +220,16 @@ async function compileTailwindStylesheets(projectRoot, stylesheets) {
     return null;
   }
 
-  // Content-hash cache keyed by project root + stylesheet content hashes
+  // Content-hash cache keyed by project root + stylesheet contents + relevant source file mtimes/sizes
   const h = crypto.createHash("sha256");
   h.update(normalizePosix(projectRoot));
   for (const s of twSheets) {
     h.update(s.rel);
     h.update(s.raw);
+  }
+  for (const fp of collectTailwindSourceFingerprints(projectRoot, manifest)) {
+    h.update("\n");
+    h.update(fp);
   }
   const userTag = String(
     typeof process.getuid === "function"
@@ -1141,7 +1225,7 @@ class DeterministicRuntime {
     this.preselected = {};
     this.oneShot = {};
     this.effectOverrides = {};
-    this.pendingIntercept = null;
+    this.pendingIntercepts = [];
     this.listeners = new Set();
     this.routeHistory = [parseHref(MANIFEST.default_route || "/")];
     this.resetEpoch = 0;
@@ -1343,9 +1427,13 @@ class DeterministicRuntime {
     this.emitTrace("sync", "locale", \`Locale switched to "\${clean}"\`, { lang: clean });
   }
 
+  get pendingIntercept() {
+    return this.pendingIntercepts[0] || null;
+  }
+
   reset(route = MANIFEST.default_route || "/") {
-    if (this.pendingIntercept) {
-      this.pendingIntercept = null;
+    if (this.pendingIntercepts.length > 0) {
+      this.pendingIntercepts = [];
     }
     this.oneShot = {};
     this.routeHistory = [parseHref(route)];
@@ -1446,30 +1534,37 @@ class DeterministicRuntime {
 
     return new Promise((resolve, reject) => {
       const id = \`call_\${Date.now()}_\${Math.random().toString(36).slice(2, 6)}\`;
-      this.pendingIntercept = {
+      const entry = {
         id,
         effectName,
         args: cloneSafeArgs,
         outcomes: fallbackOutcomes,
         resolve: (outcomeName, payload) => {
-          this.pendingIntercept = null;
+          const idx = this.pendingIntercepts.findIndex((item) => item.id === id);
+          if (idx !== -1) this.pendingIntercepts.splice(idx, 1);
           this.emitTrace("async", "branch", \`Branch selected: \${effectName} -> \${outcomeName}\`, payload);
           resolve(structuredClone(payload));
         },
         reject: (message) => {
-          this.pendingIntercept = null;
+          const idx = this.pendingIntercepts.findIndex((item) => item.id === id);
+          if (idx !== -1) this.pendingIntercepts.splice(idx, 1);
           this.emitTrace("async", "branch", \`Exception selected: throw Error("\${message}")\`, { error: message });
           reject(new Error(message));
         },
       };
-      this.emitTrace("sync", "intercept", \`Paused at effect boundary \${effectName} — waiting for branch selection\`);
-      this.notify();
+      this.pendingIntercepts.push(entry);
+      const queueNote = this.pendingIntercepts.length > 1 ? \` (queued #\${this.pendingIntercepts.length})\` : "";
+      this.emitTrace("sync", "intercept", \`Paused at effect boundary \${effectName}\${queueNote} — waiting for branch selection\`);
     });
   }
 
-  resolvePending(outcomeName, payload, throwError = null) {
-    if (!this.pendingIntercept) return false;
-    const p = this.pendingIntercept;
+  resolvePending(outcomeName, payload, throwError = null, interceptId = null) {
+    if (this.pendingIntercepts.length === 0) return false;
+    const idx = interceptId
+      ? this.pendingIntercepts.findIndex((item) => item.id === interceptId)
+      : 0;
+    if (idx === -1) return false;
+    const p = this.pendingIntercepts[idx];
     if (throwError) {
       p.reject(throwError);
     } else {
@@ -1532,14 +1627,20 @@ class DeterministicRuntime {
       uncaughtError: this.uncaughtError,
       dom,
       trace: [...this.trace],
-      pendingIntercept: this.pendingIntercept
+      pendingIntercept: this.pendingIntercepts[0]
         ? {
-            id: this.pendingIntercept.id,
-            effectName: this.pendingIntercept.effectName,
-            args: this.pendingIntercept.args,
-            outcomes: this.pendingIntercept.outcomes,
+            id: this.pendingIntercepts[0].id,
+            effectName: this.pendingIntercepts[0].effectName,
+            args: this.pendingIntercepts[0].args,
+            outcomes: this.pendingIntercepts[0].outcomes,
           }
         : null,
+      pendingInterceptQueue: this.pendingIntercepts.map((p) => ({
+        id: p.id,
+        effectName: p.effectName,
+        args: p.args,
+        outcomes: p.outcomes,
+      })),
     };
   }
 }
@@ -1608,15 +1709,35 @@ function DeterministicAppShell() {
 
   useEffect(() => {
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
-    const obs = new MutationObserver(() => {
+    let timerId = null;
+    let lastSentAt = 0;
+    const THROTTLE_MS = 60;
+    const broadcastState = () => {
+      timerId = null;
+      lastSentAt = Date.now();
       if (typeof window !== "undefined" && window.parent && window.parent !== window) {
         try {
           window.parent.postMessage({ source: "yanluo-sandbox", type: "state", snapshot: rt.getSnapshot() }, "*");
         } catch {}
       }
-    });
+    };
+    const scheduleBroadcast = () => {
+      const elapsed = Date.now() - lastSentAt;
+      if (elapsed >= THROTTLE_MS && timerId === null) {
+        timerId = setTimeout(broadcastState, 0);
+      } else if (timerId === null) {
+        timerId = setTimeout(broadcastState, Math.max(16, THROTTLE_MS - elapsed));
+      }
+    };
+    const obs = new MutationObserver(scheduleBroadcast);
     obs.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
-    return () => obs.disconnect();
+    return () => {
+      obs.disconnect();
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
   }, [rt]);
 
   const entry = ROUTE_ENTRIES[snap.route];
@@ -1929,7 +2050,7 @@ export function mountSandbox(container) {
       else if (msg.cmd === "set_oneshot") runtime.setOneShot(msg.effectName, msg.selection);
       else if (msg.cmd === "set_props") runtime.setComponentProps(msg.component, msg.props);
       else if (msg.cmd === "set_locale") runtime.setLocale(msg.locale);
-      else if (msg.cmd === "resolve_pending") runtime.resolvePending(msg.outcome, msg.payload, msg.throwError || null);
+      else if (msg.cmd === "resolve_pending") runtime.resolvePending(msg.outcome, msg.payload, msg.throwError || null, msg.id || null);
       else if (msg.cmd === "navigate") runtime.navigate(msg.route, "workbench");
       else if (msg.cmd === "reset") runtime.reset(msg.route || MANIFEST.default_route || "/");
       else if (msg.cmd === "run_story" && msg.story) {
@@ -2013,7 +2134,7 @@ function writeBundleMeta(outDir, sig, metafile, headlessOnly, browserOnly) {
   const metaFile = path.join(outDir, headlessOnly ? "headless.meta.json" : browserOnly ? "browser.meta.json" : "bundle.meta.json");
   const tracked = [];
   for (const inputKey of Object.keys(metafile?.inputs || {})) {
-    if (inputKey.includes(":") || inputKey.endsWith("_yanluo_entry.jsx")) continue;
+    if (VIRTUAL_NS_RE.test(inputKey) || inputKey.endsWith("_yanluo_entry.jsx")) continue;
     const abs = path.resolve(process.cwd(), inputKey);
     if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       const st = fs.statSync(abs);
@@ -2037,7 +2158,7 @@ export async function buildBundle({ manifest, outDir, headlessOnly = false, brow
   const i18nCatalogs = loadProjectI18nCatalogs(projectRoot);
   const compiledTailwindCss = headlessOnly
     ? null
-    : await compileTailwindStylesheets(projectRoot, manifest.stylesheets);
+    : await compileTailwindStylesheets(projectRoot, manifest.stylesheets, manifest);
   const hasCompiledTailwind = Boolean(compiledTailwindCss);
   const isPageMode = Boolean(manifest.selected_page && isBundleableJsFile(manifest.selected_page.file_path));
   const hasServerComponents =

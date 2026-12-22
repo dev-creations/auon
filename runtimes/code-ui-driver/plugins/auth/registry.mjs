@@ -23,27 +23,79 @@ export function listAuthPlugins() {
   }));
 }
 
+export function parseEnvValue(rawVal) {
+  const trimmed = String(rawVal ?? "").trim();
+  if (!trimmed) return "";
+
+  if (trimmed.startsWith('"')) {
+    let out = "";
+    for (let i = 1; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (ch === "\\" && i + 1 < trimmed.length) {
+        const next = trimmed[++i];
+        if (next === "n") out += "\n";
+        else if (next === "r") out += "\r";
+        else if (next === "t") out += "\t";
+        else if (next === '"' || next === "\\") out += next;
+        else out += "\\" + next;
+        continue;
+      }
+      if (ch === '"') {
+        return out;
+      }
+      out += ch;
+    }
+    return trimmed;
+  }
+
+  if (trimmed.startsWith("'")) {
+    const endIdx = trimmed.indexOf("'", 1);
+    if (endIdx !== -1) {
+      return trimmed.slice(1, endIdx);
+    }
+    return trimmed;
+  }
+
+  const hashIdx = trimmed.indexOf("#");
+  const withoutComment = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  return withoutComment.trim();
+}
+
+export function parseEnvContent(content) {
+  const out = {};
+  for (const rawLine of String(content || "").split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    line = line.replace(/^export\s+/, "");
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    if (!key) continue;
+    out[key] = parseEnvValue(line.slice(eq + 1));
+  }
+  return out;
+}
+
+export function mergeEnvWithProcess(fileEnv, procEnv = process.env) {
+  const merged = { ...fileEnv };
+  for (const [k, v] of Object.entries(procEnv || {})) {
+    if (v === undefined) continue;
+    if (v === "" && merged[k] !== undefined && merged[k] !== "") continue;
+    merged[k] = v;
+  }
+  return merged;
+}
+
 export function readProjectEnv(projectRoot) {
   const out = {};
   for (const name of [".env", ".env.local"]) {
     const p = path.join(projectRoot, name);
     if (!fs.existsSync(p)) continue;
     try {
-      for (const rawLine of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith("#")) continue;
-        const eq = line.indexOf("=");
-        if (eq <= 0) continue;
-        const key = line.slice(0, eq).trim();
-        let val = line.slice(eq + 1).trim();
-        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-          val = val.slice(1, -1);
-        }
-        out[key] = val;
-      }
+      Object.assign(out, parseEnvContent(fs.readFileSync(p, "utf8")));
     } catch {}
   }
-  return { ...out, ...process.env };
+  return mergeEnvWithProcess(out, process.env);
 }
 
 /**
