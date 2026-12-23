@@ -8,7 +8,79 @@ import {
   isParameterizedRoute,
   formatLogicExpected,
   extractLogicResultError,
+  extractTraceInfo,
 } from "./formatters.js";
+
+/**
+ * Renders a Playwright `.zip` trace download & `show-trace` command callout when available.
+ * @param {any} result
+ * @param {{ compact?: boolean }} [opts]
+ * @returns {string}
+ */
+export function renderTraceCallout(result, opts = {}) {
+  const { traceFile, traceUrl } = extractTraceInfo(result);
+  if (!traceUrl || !traceFile) return "";
+  const showCmd = `npx playwright show-trace ${traceFile}`;
+  const cls = opts.compact ? "trace-callout trace-callout-compact" : "trace-callout";
+  return `
+    <div class="${cls}">
+      <div class="trace-callout-copy">
+        <div class="trace-callout-title">
+          <span>Playwright Trace</span>
+          <span class="mono-sm muted">${esc(traceFile)}</span>
+        </div>
+        <code class="mono-sm trace-cmd">${esc(showCmd)}</code>
+      </div>
+      <div class="trace-callout-actions">
+        <button type="button" class="btn btn-sm btn-quiet" data-copy-trace="${esc(showCmd)}">Copy command</button>
+        <a class="btn btn-sm" href="${esc(traceUrl)}" download="${esc(traceFile)}">Download Playwright Trace (.zip)</a>
+      </div>
+    </div>`;
+}
+
+/**
+ * Attaches copy-to-clipboard listeners for `[data-copy-trace]` buttons inside `root`.
+ * @param {HTMLElement} root
+ */
+function wireTraceCopyButtons(root) {
+  root.querySelectorAll("[data-copy-trace]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cmd = btn.getAttribute("data-copy-trace") || "";
+      if (!cmd) return;
+      let copied = false;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(cmd);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+      if (!copied) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = cmd;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand("copy");
+          ta.remove();
+        } catch {
+          copied = false;
+        }
+      }
+      if (copied) {
+        const orig = btn.textContent || "Copy command";
+        btn.textContent = "Copied";
+        window.setTimeout(() => {
+          btn.textContent = orig;
+        }, 1800);
+      }
+    });
+  });
+}
 
 /**
  * Renders a persistent inline error callout box.
@@ -257,6 +329,10 @@ export function renderFlowDetail(root, ctx) {
       ? renderInlineErrorCallout("Flow check failed", String(result.error))
       : "";
 
+  const traceSource = extractTraceInfo(result).traceUrl ? result : liveJob;
+  const failedTraceHtml = !running && cls === "fail" ? renderTraceCallout(traceSource) : "";
+  const techTraceHtml = renderTraceCallout(traceSource, { compact: true });
+
   const routeOverrideHtml = isParamTarget
     ? `<div class="route-override-bar">
          <label for="flow-route-override">Route override</label>
@@ -277,6 +353,7 @@ export function renderFlowDetail(root, ctx) {
           <span>${esc(story.feature || "User Flow")}</span>
           <span>·</span>
           <span>Role: ${esc(story.role || "guest")}</span>
+          <span class="badge badge-spec">Spec-verified · @story</span>
           ${statusBadge}
         </div>
         <h1 class="page-title">${esc(story.title)}</h1>
@@ -290,6 +367,7 @@ export function renderFlowDetail(root, ctx) {
     </div>
 
     ${errorBannerHtml}
+    ${failedTraceHtml}
 
     <div class="card">
       <div class="card-head">
@@ -306,6 +384,7 @@ export function renderFlowDetail(root, ctx) {
     <details class="tech-details" data-details-key="flow-tech">
       <summary id="tech-details-summary">Technical Details (Checks, Network, Source)</summary>
       <div class="tech-details-body">
+        ${techTraceHtml}
         <div class="muted-sm" style="margin-bottom:10px">Source: <code class="mono-sm">${esc(story.location?.file || "—")}:${esc(story.location?.line || 1)}</code></div>
         ${
           resultChecks.length
@@ -349,6 +428,7 @@ export function renderFlowDetail(root, ctx) {
   root.querySelector("#detail-browser")?.addEventListener("change", (e) => {
     ctx.onBrowserChange(/** @type {HTMLSelectElement} */ (e.target).value);
   });
+  wireTraceCopyButtons(root);
 }
 
 /**
@@ -358,6 +438,8 @@ export function renderFlowDetail(root, ctx) {
  *   page: any,
  *   lastResult: any,
  *   liveJob: any,
+ *   matchedStories?: any[],
+ *   onOpenStory?: (storyId: string) => void,
  *   accounts: any[],
  *   selectedAccount: string,
  *   browsers: any[],
@@ -383,6 +465,27 @@ export function renderPageDetail(root, ctx) {
   const result = liveJob?.result || lastResult || null;
   const cls = jobError ? "fail" : result ? classifyBrowserItem(result) : "idle";
   const resolved = resolveRoutePath(page.route, ctx.routeParams);
+  const matchedStories = Array.isArray(ctx.matchedStories) ? ctx.matchedStories : [];
+
+  const depthBadge =
+    matchedStories.length > 0
+      ? `<span class="badge badge-spec">Spec-verified · ${matchedStories.length} @story</span>`
+      : `<span class="badge badge-smoke">Auto smoke</span>`;
+
+  const coverageBannerHtml =
+    matchedStories.length > 0
+      ? `<div class="linked-stories-row">
+           <span class="linked-stories-label">Covered by @story:</span>
+           ${matchedStories
+             .map(
+               (st) =>
+                 `<button type="button" class="linked-story-pill" data-open-story="${esc(st.id)}">${esc(st.title || st.id)} <span aria-hidden="true">→</span></button>`
+             )
+             .join("")}
+         </div>`
+      : `<div class="coverage-hint">
+           <span>Automatic smoke checks verify page load, console errors, 5xx responses, and auth gates. Add a <code>@story</code> comment to verify interactions and business behavior.</span>
+         </div>`;
 
   const statusBadge = running
     ? `<span class="badge badge-warn">Checking…</span>`
@@ -441,11 +544,16 @@ export function renderPageDetail(root, ctx) {
       ? renderInlineErrorCallout("Page check failed", String(result.error))
       : "";
 
+  const traceSource = extractTraceInfo(result).traceUrl ? result : liveJob;
+  const failedTraceHtml = !running && cls === "fail" ? renderTraceCallout(traceSource) : "";
+  const techTraceHtml = renderTraceCallout(traceSource, { compact: true });
+
   root.innerHTML = `
     <div class="view-header">
       <div>
         <div class="eyebrow">
           <span>Page Check</span>
+          ${depthBadge}
           ${statusBadge}
         </div>
         <h1 class="page-title page-title-mono">${esc(page.route)}</h1>
@@ -459,13 +567,16 @@ export function renderPageDetail(root, ctx) {
       </div>
     </div>
 
+    ${coverageBannerHtml}
     ${errorBannerHtml}
+    ${failedTraceHtml}
     ${checksHtml}
     ${renderPreviewStage(frameUrl, running && liveJob?.url ? String(liveJob.url) : `${ctx.baseUrl}${resolved}`, stageStatus, running)}
 
     <details class="tech-details" data-details-key="page-tech">
       <summary id="tech-details-summary">Technical Details (Source, Network${netLogs.length ? ` · ${netLogs.length}` : ""})</summary>
       <div class="tech-details-body">
+        ${techTraceHtml}
         <div class="muted-sm" style="margin-bottom:10px">File: <code class="mono-sm">${esc(page.file_path || "—")}</code></div>
         <pre id="tech-net-logs" class="code-block ${netLogs.length ? "" : "hidden"}">${esc(netLogs.slice(0, 50).map((r) => `${r.status || "…"} ${r.method || "GET"} ${r.url || ""}`).join("\n"))}</pre>
         <p id="tech-net-empty" class="muted-sm ${netLogs.length ? "hidden" : ""}">No network requests recorded yet.</p>
@@ -481,6 +592,13 @@ export function renderPageDetail(root, ctx) {
   root.querySelector("#detail-browser")?.addEventListener("change", (e) => {
     ctx.onBrowserChange(/** @type {HTMLSelectElement} */ (e.target).value);
   });
+  root.querySelectorAll("[data-open-story]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sid = btn.getAttribute("data-open-story") || "";
+      if (sid) ctx.onOpenStory?.(sid);
+    });
+  });
+  wireTraceCopyButtons(root);
 }
 
 /**
@@ -490,6 +608,7 @@ export function renderPageDetail(root, ctx) {
  *   apiRoute: any,
  *   lastVerifyResult: any,
  *   liveResponse: any,
+ *   matchedContracts?: any[],
  *   busy: boolean,
  *   accounts: any[],
  *   selectedAccount: string,
@@ -513,6 +632,79 @@ export function renderApiDetail(root, ctx) {
   const methods = Array.isArray(apiRoute.methods) && apiRoute.methods.length ? apiRoute.methods : ["GET"];
   const activeMethod = methods.includes(ctx.selectedMethod) ? ctx.selectedMethod : methods[0];
   const needsBody = ["POST", "PUT", "PATCH"].includes(activeMethod);
+  const matchedContracts = Array.isArray(ctx.matchedContracts) ? ctx.matchedContracts : [];
+  const totalCases = matchedContracts.reduce(
+    (sum, c) => sum + (Array.isArray(c?.cases) && c.cases.length ? c.cases.length : 1),
+    0
+  );
+
+  const depthBadge =
+    matchedContracts.length > 0
+      ? `<span class="badge badge-spec">Spec-verified · ${totalCases} @http</span>`
+      : `<span class="badge badge-smoke">Auto smoke</span>`;
+
+  /** @type {Array<{ method: string, caseName: string, expectedStatus: number | string, fields: string[], contains: string[], withinMs: number | null }>} */
+  const contractRows = [];
+  for (const contract of matchedContracts) {
+    const cases = Array.isArray(contract?.cases) && contract.cases.length ? contract.cases : [null];
+    for (const cs of cases) {
+      const fields = Array.isArray(cs?.expected_json_fields)
+        ? cs.expected_json_fields
+        : Array.isArray(cs?.fields)
+          ? cs.fields
+          : [];
+      const contains = Array.isArray(cs?.expected_body_contains) ? cs.expected_body_contains : [];
+      contractRows.push({
+        method: String(contract?.method || "GET").toUpperCase(),
+        caseName: String(cs?.name || contract?.name || "default"),
+        expectedStatus: cs?.expected_status != null ? cs.expected_status : "—",
+        fields,
+        contains,
+        withinMs: typeof contract?.within_ms === "number" ? contract.within_ms : null,
+      });
+    }
+  }
+
+  const contractsCardHtml =
+    matchedContracts.length > 0
+      ? `<div class="card">
+           <div class="card-head">
+             <h2 class="card-title">Declared @http Contracts (${totalCases} case${totalCases === 1 ? "" : "s"})</h2>
+             <span class="badge badge-spec">Spec-verified</span>
+           </div>
+           <div class="table-wrap">
+             <table class="data-table">
+               <thead>
+                 <tr><th>Method</th><th>Case</th><th>Expected Status</th><th>Assertions</th></tr>
+               </thead>
+               <tbody>
+                 ${contractRows
+                   .map((row) => {
+                     const assertions = [];
+                     if (row.fields.length) {
+                       assertions.push(`fields { ${row.fields.join(", ")} }`);
+                     }
+                     if (row.contains.length) {
+                       assertions.push(`contains ${row.contains.map((s) => `"${s}"`).join(", ")}`);
+                     }
+                     if (row.withinMs != null) {
+                       assertions.push(`within ${row.withinMs}ms`);
+                     }
+                     return `<tr>
+                       <td><span class="method-tag">${esc(row.method)}</span></td>
+                       <td>${esc(row.caseName)}</td>
+                       <td class="mono-sm">${row.expectedStatus !== "—" ? `HTTP ${esc(row.expectedStatus)}` : "—"}</td>
+                       <td class="mono-sm muted">${assertions.length ? esc(assertions.join(" · ")) : "Status check"}</td>
+                     </tr>`;
+                   })
+                   .join("")}
+               </tbody>
+             </table>
+           </div>
+         </div>`
+      : `<div class="coverage-hint">
+           <span>This endpoint only runs automatic reachability and auth-gate smoke checks. Add an <code>@http</code> contract comment to verify exact status codes and response fields.</span>
+         </div>`;
 
   const methodOptions = methods
     .map((m) => `<option value="${esc(m)}" ${m === activeMethod ? "selected" : ""}>${esc(m)}</option>`)
@@ -592,6 +784,7 @@ export function renderApiDetail(root, ctx) {
         <div class="eyebrow">
           ${methods.map((m) => `<span class="method-tag">${esc(m)}</span>`).join("")}
           <span>${apiRoute.requires_auth ? "Auth required" : "Public endpoint"}</span>
+          ${depthBadge}
           ${statusBadge}
         </div>
         <h1 class="page-title page-title-mono">${esc(apiRoute.route)}</h1>
@@ -604,6 +797,8 @@ export function renderApiDetail(root, ctx) {
         </button>
       </div>
     </div>
+
+    ${contractsCardHtml}
 
     ${
       needsBody

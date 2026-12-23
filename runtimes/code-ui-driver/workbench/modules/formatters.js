@@ -61,6 +61,24 @@ export function formatStepHuman(step) {
   if (kind === "uncheck") return `Uncheck "${step.target || "checkbox"}"`;
   if (kind === "submit") return "Submit form";
   if (kind === "wait_ms") return `Wait ${step.ms || 0}ms`;
+  if (kind === "mock_api") {
+    const method = step.method || "*";
+    const path = step.path || "/";
+    if (step.network_error) {
+      const errLabel = typeof step.network_error === "string" ? step.network_error : "network_error";
+      return `Mock API ${method} ${path} → ${errLabel}`;
+    }
+    let bodyPreview = "";
+    if (step.body_json !== undefined && step.body_json !== null && step.body_json !== "") {
+      const rawBody = typeof step.body_json === "string" ? step.body_json : JSON.stringify(step.body_json);
+      const compact = rawBody.replace(/\s+/g, " ").trim();
+      if (compact) {
+        const clipped = compact.length > 60 ? `${compact.slice(0, 57)}…` : compact;
+        bodyPreview = ` (${clipped})`;
+      }
+    }
+    return `Mock API ${method} ${path} → HTTP ${step.status || 200}${bodyPreview}`;
+  }
   if (kind === "api" || kind === "api_call") {
     const exp = step.expected_status ? ` → ${step.expected_status}` : "";
     return `Call ${step.method || "DELETE"} ${step.path || "/"}${exp}`;
@@ -131,6 +149,7 @@ function normalizeBrowserBranchResult(r) {
     meta.screenshot_url ||
     r?.screenshot_url ||
     (screenshotFile ? `/api/browser-screenshot/${encodeURIComponent(screenshotFile)}` : null);
+  const traceInfo = extractTraceInfo(r);
   const routePattern = meta.route_pattern || meta.resolved_url || r?.observed?.route || r?.component || "/";
   const concreteRoute = meta.resolved_url || meta.route_pattern || r?.component || "/";
 
@@ -149,6 +168,9 @@ function normalizeBrowserBranchResult(r) {
     error: r?.observed?.error_text || r?.observed?.uncaught_error || r?.error || null,
     screenshot: screenshotFile,
     screenshot_url: screenshotUrl,
+    trace_file: traceInfo.traceFile,
+    trace_url: traceInfo.traceUrl,
+    trace: Array.isArray(r?.trace) ? r.trace : [],
     console_logs: Array.isArray(meta.console_logs) ? meta.console_logs : [],
     network_requests: Array.isArray(meta.network_requests) ? meta.network_requests : [],
     browser: meta.browser || null,
@@ -506,4 +528,191 @@ export function extractLogicResultError(result) {
     result.error ||
     ""
   );
+}
+
+/**
+ * Returns all `@story` specs whose route `target` matches `page.route` (via `routesMatch`).
+ * When `spec.pages` contains sibling static/dynamic routes (e.g. `/login` vs `/[slug]`),
+ * prefers the best-matching route so static stories do not falsely match dynamic siblings.
+ * @param {any} page
+ * @param {any} spec
+ * @returns {any[]}
+ */
+export function getStoriesForPage(page, spec) {
+  if (!page?.route || !Array.isArray(spec?.stories)) return [];
+  const pageRoute = String(page.route).trim();
+  if (!pageRoute) return [];
+  const allPages = Array.isArray(spec?.pages) ? spec.pages : [];
+  const canDisambiguate = allPages.some((p) => p?.route === pageRoute);
+  return spec.stories.filter((s) => {
+    const target = typeof s?.target === "string" ? s.target.trim() : "";
+    if (!target || !target.startsWith("/")) return false;
+    if (!(routesMatch(pageRoute, target) || routesMatch(target, pageRoute))) return false;
+    if (canDisambiguate) {
+      const best = findMatchingPage(allPages, target);
+      if (best?.route && best.route !== pageRoute) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Returns all `@http` contracts whose `path` matches `apiRoute.route` (via `routesMatch`).
+ * Prefers the best-matching route when `spec.api_routes` includes sibling static/dynamic routes.
+ * @param {any} apiRoute
+ * @param {any} spec
+ * @returns {any[]}
+ */
+export function getHttpContractsForRoute(apiRoute, spec) {
+  if (!apiRoute?.route || !Array.isArray(spec?.http_contracts)) return [];
+  const route = String(apiRoute.route).trim();
+  if (!route) return [];
+  const allRoutes = Array.isArray(spec?.api_routes) ? spec.api_routes : [];
+  const canDisambiguate = allRoutes.some((a) => a?.route === route);
+  return spec.http_contracts.filter((c) => {
+    const contractPath = typeof c?.path === "string" ? c.path.trim() : "";
+    if (!contractPath || !contractPath.startsWith("/")) return false;
+    if (!(routesMatch(route, contractPath) || routesMatch(contractPath, route))) return false;
+    if (canDisambiguate) {
+      const best = findMatchingPage(allRoutes, contractPath);
+      if (best?.route && best.route !== route) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Computes verification depth across explicit specs (`@story`, `@http`, `@case`, `@ui.action`)
+ * vs. automatic discovery-only smoke checks (pages & APIs without explicit specs).
+ * @param {any} state
+ * @returns {{
+ *   flowsSpec: number,
+ *   pagesSpec: number,
+ *   pagesSmoke: number,
+ *   apisSpec: number,
+ *   apisSmoke: number,
+ *   logicSpec: number,
+ *   componentsSpec: number,
+ *   specTotal: number,
+ *   autoSmokeTotal: number,
+ *   coveredRoutes: number,
+ *   smokeOnlyRoutes: number,
+ * }}
+ */
+export function computeVerificationDepth(state) {
+  const spec = state?.spec || {};
+  const stories = Array.isArray(spec.stories) ? spec.stories : [];
+  const pages = Array.isArray(spec.pages) ? spec.pages : [];
+  const apis = Array.isArray(spec.api_routes) ? spec.api_routes : [];
+  const logic = Array.isArray(spec.logic_cases) ? spec.logic_cases : [];
+  const components = Array.isArray(spec.ui_components) ? spec.ui_components : [];
+
+  const flowsSpec = stories.length;
+  const pagesSpec = pages.filter((p) => getStoriesForPage(p, spec).length > 0).length;
+  const pagesSmoke = Math.max(0, pages.length - pagesSpec);
+  const apisSpec = apis.filter((a) => getHttpContractsForRoute(a, spec).length > 0).length;
+  const apisSmoke = Math.max(0, apis.length - apisSpec);
+  const logicSpec = logic.length;
+  const componentsSpec = components.filter((c) => Array.isArray(c?.actions) && c.actions.length > 0).length;
+
+  const coveredRoutes = pagesSpec + apisSpec;
+  const smokeOnlyRoutes = pagesSmoke + apisSmoke;
+  const autoSmokeTotal = pagesSmoke + apisSmoke;
+  const specTotal = flowsSpec + apisSpec + logicSpec + componentsSpec;
+
+  return {
+    flowsSpec,
+    pagesSpec,
+    pagesSmoke,
+    apisSpec,
+    apisSmoke,
+    logicSpec,
+    componentsSpec,
+    specTotal,
+    autoSmokeTotal,
+    coveredRoutes,
+    smokeOnlyRoutes,
+  };
+}
+
+/**
+ * Validates a single `.zip` trace filename with no path traversal.
+ * @param {any} raw
+ * @returns {string | null}
+ */
+function sanitizeTraceFile(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("..") || trimmed.includes("/") || trimmed.includes("\\")) {
+    return null;
+  }
+  return /^[A-Za-z0-9._-]+\.zip$/i.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Validates that a trace URL matches `/api/browser-trace/<safe-name>.zip`.
+ * @param {any} raw
+ * @returns {{ traceFile: string, traceUrl: string } | null}
+ */
+function sanitizeTraceUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const prefix = "/api/browser-trace/";
+  if (!trimmed.startsWith(prefix)) return null;
+  const rest = trimmed.slice(prefix.length);
+  let decoded = rest;
+  try {
+    decoded = decodeURIComponent(rest);
+  } catch {
+    return null;
+  }
+  const safeFile = sanitizeTraceFile(decoded);
+  if (!safeFile) return null;
+  return {
+    traceFile: safeFile,
+    traceUrl: `${prefix}${encodeURIComponent(safeFile)}`,
+  };
+}
+
+/**
+ * Extracts safe Playwright `.zip` trace download metadata from a browser check result.
+ * Inspects `result.trace_url`, `result.trace_file`, and `result.trace[].data`.
+ * @param {any} result
+ * @returns {{ traceFile: string | null, traceUrl: string | null }}
+ */
+export function extractTraceInfo(result) {
+  if (!result || typeof result !== "object") {
+    return { traceFile: null, traceUrl: null };
+  }
+
+  /** @type {any[]} */
+  const urlCandidates = [result.trace_url];
+  /** @type {any[]} */
+  const fileCandidates = [result.trace_file];
+
+  if (Array.isArray(result.trace)) {
+    for (const entry of result.trace) {
+      if (entry?.data?.trace_url) urlCandidates.push(entry.data.trace_url);
+      if (entry?.data?.trace_file) fileCandidates.push(entry.data.trace_file);
+    }
+  }
+
+  for (const candidateUrl of urlCandidates) {
+    const parsed = sanitizeTraceUrl(candidateUrl);
+    if (parsed) {
+      return parsed;
+    }
+  }
+
+  for (const candidateFile of fileCandidates) {
+    const safeFile = sanitizeTraceFile(candidateFile);
+    if (safeFile) {
+      return {
+        traceFile: safeFile,
+        traceUrl: `/api/browser-trace/${encodeURIComponent(safeFile)}`,
+      };
+    }
+  }
+
+  return { traceFile: null, traceUrl: null };
 }

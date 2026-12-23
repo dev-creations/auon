@@ -27,6 +27,8 @@ import {
   findMatchingPage,
   extractBrowserResults,
   extractApiResults,
+  getStoriesForPage,
+  getHttpContractsForRoute,
 } from "./modules/formatters.js";
 import { computeHealthSummary, renderOverview } from "./modules/overview.js";
 import {
@@ -531,12 +533,14 @@ function getItemsForActiveCategory() {
       const seg = p.route.split("/").filter(Boolean)[0] || "Root";
       const isDynFirst =
         seg.startsWith("[") || seg.startsWith("{") || seg.startsWith(":") || seg.startsWith("<");
+      const depth = getStoriesForPage(p, spec).length > 0 ? "spec" : "smoke";
       return {
         id: p.route,
         title: p.route,
         sub: p.file_path || "",
         group: isDynFirst ? (/lang|locale/i.test(seg) ? "Localized" : "Dynamic") : seg,
         status,
+        depth,
         raw: p,
       };
     });
@@ -553,12 +557,14 @@ function getItemsForActiveCategory() {
     return (spec.api_routes || []).map((a) => {
       const r = resMap.get(a.route);
       const status = !r ? "idle" : r.passed === false || r.ok === false ? "fail" : "pass";
+      const depth = getHttpContractsForRoute(a, spec).length > 0 ? "spec" : "smoke";
       return {
         id: a.route,
         title: a.route,
         sub: `${(a.methods || ["GET"]).join(", ")}${a.requires_auth ? " · auth" : ""}`,
         group: a.requires_auth ? "Protected" : "Public",
         status,
+        depth,
         raw: a,
       };
     });
@@ -584,7 +590,7 @@ function renderRailItems() {
   const items = getItemsForActiveCategory();
   const q = railSearch.trim().toLowerCase();
   const filtered = q
-    ? items.filter((it) => `${it.title} ${it.sub} ${it.group}`.toLowerCase().includes(q))
+    ? items.filter((it) => `${it.title} ${it.sub} ${it.group} ${it.depth || ""}`.toLowerCase().includes(q))
     : items;
 
   if (!activeItemId && filtered.length) {
@@ -609,13 +615,22 @@ function renderRailItems() {
     for (const it of groupItems) {
       const dot =
         it.status === "pass" ? "dot-pass" : it.status === "fail" ? "dot-fail" : it.status === "warn" ? "dot-warn" : "dot-idle";
+      const depthTag =
+        it.depth === "spec"
+          ? `<span class="rail-tag rail-tag-spec">Spec</span>`
+          : it.depth === "smoke"
+            ? `<span class="rail-tag rail-tag-smoke">Smoke</span>`
+            : "";
       html.push(`
         <button type="button" class="rail-item ${it.id === activeItemId ? "active" : ""}" data-rail-id="${esc(it.id)}">
           <div class="rail-item-copy">
             <span class="rail-item-title">${esc(it.title)}</span>
             <span class="rail-item-sub">${esc(it.sub)}</span>
           </div>
-          <span class="status-dot ${dot}" aria-hidden="true"></span>
+          <span class="rail-item-meta">
+            ${depthTag}
+            <span class="status-dot ${dot}" aria-hidden="true"></span>
+          </span>
         </button>`);
     }
   }
@@ -717,6 +732,8 @@ function renderMainView() {
       page,
       lastResult,
       liveJob,
+      matchedStories: page ? getStoriesForPage(page, state.spec) : [],
+      onOpenStory: (storyId) => navigateTo("flows", storyId),
       accounts: getAccounts(),
       selectedAccount,
       browsers,
@@ -753,6 +770,7 @@ function renderMainView() {
       apiRoute,
       lastVerifyResult,
       liveResponse: apiRoute ? liveApiResponses[apiRoute.route] || null : null,
+      matchedContracts: apiRoute ? getHttpContractsForRoute(apiRoute, state.spec) : [],
       busy: apiBusy,
       accounts: getAccounts(),
       selectedAccount,

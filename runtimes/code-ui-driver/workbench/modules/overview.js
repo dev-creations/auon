@@ -8,6 +8,7 @@ import {
   extractApiResults,
   extractUiResults,
   extractLogicResultError,
+  computeVerificationDepth,
 } from "./formatters.js";
 
 /**
@@ -184,6 +185,7 @@ function formatVerifyPhase(job) {
 export function renderOverview(root, ctx) {
   const { state, verifyJob, historyRuns, coverage, agentLogs } = ctx;
   const h = computeHealthSummary(state);
+  const depth = computeVerificationDepth(state);
   const running = Boolean(verifyJob?.running);
   const verifyError = !running && verifyJob?.error ? String(verifyJob.error) : null;
   const latestRun = historyRuns?.[0] || null;
@@ -253,15 +255,117 @@ export function renderOverview(root, ctx) {
        </div>`
     : "";
 
+  // Verification Depth card (Spec-verified vs Auto smoke only)
+  const depthTotal = depth.specTotal + depth.autoSmokeTotal;
+  const pctSpec = depthTotal > 0 ? (depth.specTotal / depthTotal) * 100 : 0;
+  const pctSmoke = depthTotal > 0 ? (depth.autoSmokeTotal / depthTotal) * 100 : 0;
+  const specPctRounded = depthTotal > 0 ? Math.round(pctSpec) : 0;
+
+  /** @type {string[]} */
+  const depthChips = [];
+  if (depth.flowsSpec > 0) {
+    depthChips.push(`<span class="depth-chip"><strong>Flows:</strong> ${depth.flowsSpec} spec</span>`);
+  }
+  if (h.pages.total > 0) {
+    depthChips.push(
+      `<span class="depth-chip"><strong>Pages:</strong> ${depth.pagesSpec} spec / ${depth.pagesSmoke} smoke</span>`
+    );
+  }
+  if (h.apis.total > 0) {
+    depthChips.push(
+      `<span class="depth-chip"><strong>APIs:</strong> ${depth.apisSpec} spec / ${depth.apisSmoke} smoke</span>`
+    );
+  }
+  if (depth.logicSpec > 0) {
+    depthChips.push(`<span class="depth-chip"><strong>Logic:</strong> ${depth.logicSpec} spec</span>`);
+  }
+  if (depth.componentsSpec > 0) {
+    depthChips.push(`<span class="depth-chip"><strong>Components:</strong> ${depth.componentsSpec} @ui.action</span>`);
+  }
+
+  const depthCardHtml = depthTotal > 0
+    ? `<section class="depth-card" aria-label="Verification depth">
+         <div class="depth-card-head">
+           <div class="depth-card-title-row">
+             <h2 class="depth-card-title">Verification Depth</h2>
+             <span class="badge badge-spec">${depth.specTotal} Spec-verified</span>
+             <span class="badge badge-smoke">${depth.autoSmokeTotal} Auto smoke only</span>
+           </div>
+           <span class="mono-sm muted">${specPctRounded}% explicit specs</span>
+         </div>
+         <div class="depth-bar" role="img" aria-label="${depth.specTotal} spec-verified checks and ${depth.autoSmokeTotal} auto smoke only checks">
+           ${pctSpec > 0 ? `<div class="depth-seg-spec" style="width:${pctSpec.toFixed(1)}%"></div>` : ""}
+           ${pctSmoke > 0 ? `<div class="depth-seg-smoke" style="width:${pctSmoke.toFixed(1)}%"></div>` : ""}
+         </div>
+         ${depthChips.length ? `<div class="depth-meta">${depthChips.join("")}</div>` : ""}
+         <p class="depth-note">Auto smoke checks verify load, console errors, 5xx responses, and auth gates. Add <code>@story</code> or <code>@http</code> comments to verify business behavior.</p>
+       </section>`
+    : "";
+
   // Dynamic surface cards (only show what exists in this project!)
-  /** @type {Array<{ view: string, label: string, count: number, checked: number, pass: number, fail: number, warn: number }>} */
+  /** @type {Array<{ view: string, label: string, count: number, checked: number, pass: number, fail: number, warn: number, depthLabel?: string, depthTone?: "spec"|"smoke" }>} */
   const surfaces = [];
-  if (h.flows.total > 0) surfaces.push({ view: "flows", label: "User Flows", count: h.flows.total, ...h.flows });
-  if (h.pages.total > 0) surfaces.push({ view: "pages", label: "Pages", count: h.pages.total, ...h.pages });
-  if (h.apis.total > 0) surfaces.push({ view: "apis", label: "APIs", count: h.apis.total, ...h.apis });
-  if (h.logic.total > 0) surfaces.push({ view: "logic", label: "Logic", count: h.logic.total, ...h.logic });
+  if (h.flows.total > 0) {
+    surfaces.push({
+      view: "flows",
+      label: "User Flows",
+      count: h.flows.total,
+      ...h.flows,
+      depthLabel: "Spec-verified · @story",
+      depthTone: "spec",
+    });
+  }
+  if (h.pages.total > 0) {
+    const pagesDepthLabel =
+      depth.pagesSpec === 0
+        ? "All auto smoke"
+        : depth.pagesSmoke === 0
+          ? "All spec-verified"
+          : `${depth.pagesSpec} spec · ${depth.pagesSmoke} smoke`;
+    surfaces.push({
+      view: "pages",
+      label: "Pages",
+      count: h.pages.total,
+      ...h.pages,
+      depthLabel: pagesDepthLabel,
+      depthTone: depth.pagesSpec > 0 ? "spec" : "smoke",
+    });
+  }
+  if (h.apis.total > 0) {
+    const apisDepthLabel =
+      depth.apisSpec === 0
+        ? "All auto smoke"
+        : depth.apisSmoke === 0
+          ? "All spec-verified"
+          : `${depth.apisSpec} spec · ${depth.apisSmoke} smoke`;
+    surfaces.push({
+      view: "apis",
+      label: "APIs",
+      count: h.apis.total,
+      ...h.apis,
+      depthLabel: apisDepthLabel,
+      depthTone: depth.apisSpec > 0 ? "spec" : "smoke",
+    });
+  }
+  if (h.logic.total > 0) {
+    surfaces.push({
+      view: "logic",
+      label: "Logic",
+      count: h.logic.total,
+      ...h.logic,
+      depthLabel: "Spec-verified · @case",
+      depthTone: "spec",
+    });
+  }
   if (h.components.total > 0) {
-    surfaces.push({ view: "components", label: "Components", count: h.components.total, ...h.components });
+    surfaces.push({
+      view: "components",
+      label: "Components",
+      count: h.components.total,
+      ...h.components,
+      depthLabel: depth.componentsSpec > 0 ? `${depth.componentsSpec} @ui.action` : "Discovered",
+      depthTone: depth.componentsSpec > 0 ? "spec" : "smoke",
+    });
   }
 
   const surfaceCardsHtml = surfaces
@@ -279,6 +383,9 @@ export function renderOverview(root, ctx) {
               : s.checked > 0
                 ? "All passing"
                 : `${s.count} discovered`;
+      const depthSubHtml = s.depthLabel
+        ? `<div class="surface-card-depth ${s.depthTone === "spec" ? "is-spec" : "is-smoke"}">${esc(s.depthLabel)}</div>`
+        : "";
       return `
         <button type="button" class="surface-card" data-nav-view="${esc(s.view)}">
           <div class="surface-card-head">
@@ -287,6 +394,7 @@ export function renderOverview(root, ctx) {
           </div>
           <div class="surface-card-value">${esc(valText)}</div>
           <div class="surface-card-sub">${esc(subText)}</div>
+          ${depthSubHtml}
         </button>`;
     })
     .join("");
@@ -435,6 +543,7 @@ export function renderOverview(root, ctx) {
       </div>
     </section>
 
+    ${depthCardHtml}
     ${surfaces.length ? `<div class="surface-grid">${surfaceCardsHtml}</div>` : ""}
     ${attentionHtml}
     ${aiLogHtml}

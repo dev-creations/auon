@@ -80,9 +80,18 @@ export interface AccountConfig {
   exclude_routes?: string[];
 }
 
+export interface HooksConfig {
+  before_suite?: string | null;
+  after_suite?: string | null;
+  before_story?: string | null;
+  after_story?: string | null;
+  timeout_ms?: number | null;
+}
+
 export interface YanluoProjectConfig {
   schema_version: number;
   storage: StorageConfig;
+  hooks?: HooksConfig | null;
   plugins: {
     runtime: {
       adapter: string;
@@ -128,6 +137,13 @@ export interface StoryStep {
   locale?: string;
   route?: string;
   ms?: number;
+  method?: string;
+  path?: string;
+  status?: number;
+  body_json?: string | null;
+  network_error?: string | boolean | null;
+  raw?: string;
+  step?: StoryStep;
   assertion?: StoryAssertion;
 }
 
@@ -169,6 +185,8 @@ export interface BranchExecutionResult {
   passed: boolean;
   blame?: string | null;
   duration_ms: number;
+  trace_file?: string | null;
+  trace_url?: string | null;
   observed?: {
     route?: string;
     error_text?: string | null;
@@ -227,6 +245,8 @@ export interface BrowserLiveJob {
   total_requests: number;
   network_requests: Array<Record<string, any>>;
   console_logs: Array<Record<string, any>>;
+  trace_file?: string | null;
+  trace_url?: string | null;
   result?: Record<string, any> | null;
   error?: string | null;
 }
@@ -279,12 +299,52 @@ export interface ApiRouteSpec {
   }>;
 }
 
+export interface HttpCaseSpec {
+  name: string;
+  expected_status: number;
+  request_body?: string | null;
+  request_content_type?: string | null;
+  expected_body_contains?: string[];
+  expected_json_fields?: string[];
+  fields?: string[];
+}
+
+export interface HttpContract {
+  name: string;
+  method: string;
+  path: string;
+  doc?: string | null;
+  within_ms?: number | null;
+  cases: HttpCaseSpec[];
+  location?: { file: string; line: number; col?: number };
+}
+
+export interface VerificationDepthSummary {
+  flowsSpec: number;
+  pagesSpec: number;
+  pagesSmoke: number;
+  apisSpec: number;
+  apisSmoke: number;
+  logicSpec: number;
+  componentsSpec: number;
+  specTotal: number;
+  autoSmokeTotal: number;
+  coveredRoutes: number;
+  smokeOnlyRoutes: number;
+}
+
+export interface TraceInfo {
+  traceFile: string | null;
+  traceUrl: string | null;
+}
+
 export interface FullCheckResult {
   spec: {
     project_name: string;
     runtime?: RuntimeInfo | null;
     stories: UserStorySpec[];
     api_routes: ApiRouteSpec[];
+    http_contracts?: HttpContract[];
     logic_cases: LogicCaseSpec[];
     ui_components: Array<{ name: string; actions?: unknown[] }>;
     pages: Array<{ route: string; file_path: string }>;

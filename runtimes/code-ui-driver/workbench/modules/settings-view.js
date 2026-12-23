@@ -76,6 +76,62 @@ export function flushSettingsTabToDraft(root, draft) {
     draft.storage = draft.storage || { dir: ".yanluo", auto_gitignore: true, logs_enabled: true, logs_dir: null };
     draft.storage.logs_enabled = logsEnabledEl.checked;
   }
+
+  const hookBeforeSuiteEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-hook-before-suite"));
+  const hookAfterSuiteEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-hook-after-suite"));
+  const hookBeforeStoryEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-hook-before-story"));
+  const hookAfterStoryEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-hook-after-story"));
+  const hookTimeoutEl = /** @type {HTMLInputElement | null} */ (root.querySelector("#cfg-hook-timeout-ms"));
+  if (hookBeforeSuiteEl || hookAfterSuiteEl || hookBeforeStoryEl || hookAfterStoryEl || hookTimeoutEl) {
+    /** @type {Record<string, any>} */
+    const nextHooks = {};
+    const bs = hookBeforeSuiteEl?.value.trim() || "";
+    const as = hookAfterSuiteEl?.value.trim() || "";
+    const bst = hookBeforeStoryEl?.value.trim() || "";
+    const ast = hookAfterStoryEl?.value.trim() || "";
+    if (bs) nextHooks.before_suite = bs;
+    if (as) nextHooks.after_suite = as;
+    if (bst) nextHooks.before_story = bst;
+    if (ast) nextHooks.after_story = ast;
+    const rawTimeout = hookTimeoutEl?.value.trim() || "";
+    if (rawTimeout) {
+      const parsed = Number(rawTimeout);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        nextHooks.timeout_ms = Math.round(parsed);
+      }
+    }
+    if (Object.keys(nextHooks).length > 0) {
+      draft.hooks = nextHooks;
+    } else {
+      delete draft.hooks;
+    }
+  }
+}
+
+/**
+ * Strips empty string hook entries before persisting `yanluo.config.json`.
+ * @param {any} cfg
+ */
+function sanitizeHooksForSave(cfg) {
+  if (!cfg || typeof cfg !== "object" || !cfg.hooks || typeof cfg.hooks !== "object") return;
+  /** @type {Record<string, any>} */
+  const cleaned = {};
+  for (const key of ["before_suite", "after_suite", "before_story", "after_story"]) {
+    const val = typeof cfg.hooks[key] === "string" ? cfg.hooks[key].trim() : "";
+    if (val) cleaned[key] = val;
+  }
+  const t = cfg.hooks.timeout_ms;
+  if (t !== undefined && t !== null && t !== "") {
+    const parsed = Number(t);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      cleaned.timeout_ms = Math.round(parsed);
+    }
+  }
+  if (Object.keys(cleaned).length > 0) {
+    cfg.hooks = cleaned;
+  } else {
+    delete cfg.hooks;
+  }
 }
 
 /**
@@ -144,6 +200,8 @@ export function renderSettingsView(root, ctx) {
       ...(ctx.availableRuntimes || []),
     ];
     const currentAdapter = cfg?.plugins?.runtime?.adapter || "auto";
+    const hooks = cfg?.hooks || {};
+    const hookTimeoutVal = hooks.timeout_ms != null && hooks.timeout_ms !== "" ? String(hooks.timeout_ms) : "";
     panelHtml = `
       <div class="card">
         <div class="card-head">
@@ -170,6 +228,43 @@ export function renderSettingsView(root, ctx) {
               ? `<div class="muted-sm">Detected signals: ${esc(runtime.signals.join(" · "))}</div>`
               : ""
           }
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Lifecycle Hooks (Seeding &amp; Cleanup)</h2>
+          <span class="badge">Optional</span>
+        </div>
+        <div class="card-body">
+          <p class="muted-sm" style="margin-bottom:14px">Optional shell commands executed automatically around verification runs to seed or reset test state.</p>
+          <div class="form-grid">
+            <div class="field">
+              <label for="cfg-hook-before-suite">Before Suite</label>
+              <input id="cfg-hook-before-suite" class="text-input mono-sm" type="text" value="${esc(hooks.before_suite || "")}" placeholder="e.g. npm run db:seed" />
+              <span class="field-hint">Runs once before a verification suite begins.</span>
+            </div>
+            <div class="field">
+              <label for="cfg-hook-after-suite">After Suite</label>
+              <input id="cfg-hook-after-suite" class="text-input mono-sm" type="text" value="${esc(hooks.after_suite || "")}" placeholder="e.g. npm run db:reset" />
+              <span class="field-hint">Runs once after the verification suite completes.</span>
+            </div>
+            <div class="field">
+              <label for="cfg-hook-before-story">Before Story</label>
+              <input id="cfg-hook-before-story" class="text-input mono-sm" type="text" value="${esc(hooks.before_story || "")}" placeholder="e.g. node scripts/seed-story.mjs" />
+              <span class="field-hint">Runs before each <code>@story</code> user flow.</span>
+            </div>
+            <div class="field">
+              <label for="cfg-hook-after-story">After Story</label>
+              <input id="cfg-hook-after-story" class="text-input mono-sm" type="text" value="${esc(hooks.after_story || "")}" placeholder="e.g. node scripts/cleanup-story.mjs" />
+              <span class="field-hint">Runs after each <code>@story</code> user flow finishes.</span>
+            </div>
+            <div class="field">
+              <label for="cfg-hook-timeout-ms">Hook Timeout (ms)</label>
+              <input id="cfg-hook-timeout-ms" class="text-input mono-sm" type="number" min="1000" max="600000" step="1000" value="${esc(hookTimeoutVal)}" placeholder="30000" />
+              <span class="field-hint">Maximum execution time per hook command (defaults to 30000ms).</span>
+            </div>
+          </div>
         </div>
       </div>`;
   } else if (activeTab === "engines") {
@@ -398,6 +493,8 @@ export function renderSettingsView(root, ctx) {
 
   root.querySelector("#btn-save-settings")?.addEventListener("click", () => {
     flushSettingsTabToDraft(root, cfg);
-    ctx.onSaveConfig(structuredClone(cfg));
+    const nextCfg = structuredClone(cfg);
+    sanitizeHooksForSave(nextCfg);
+    ctx.onSaveConfig(nextCfg);
   });
 }
