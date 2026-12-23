@@ -12,8 +12,10 @@ pub mod workbench;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use yanluo_analyzer::AnalyzeError;
@@ -293,7 +295,42 @@ pub fn verify_project_with_progress(
         return Ok(result);
     }
 
-    registry.run_selected_parallel(project_root, runtime_dir, opts, on_progress, &mut result)?;
+    let hook_timeout_ms = result.config.hooks.timeout_ms;
+    if let Some(cmd) = result
+        .config
+        .hooks
+        .before_suite
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        run_lifecycle_hook(project_root, "before_suite", cmd, hook_timeout_ms)?;
+    }
+
+    let after_suite_cmd = result
+        .config
+        .hooks
+        .after_suite
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut after_guard = AfterSuiteGuard {
+        project_root,
+        cmd: after_suite_cmd,
+        timeout_ms: hook_timeout_ms,
+    };
+
+    let run_res = registry.run_selected_parallel(
+        project_root,
+        runtime_dir,
+        opts,
+        on_progress,
+        &mut result,
+    );
+    let after_res = after_guard.run_now();
+    run_res?;
+    after_res?;
 
     result.primary_blame = compute_primary_blame(
         &result.model_report,
@@ -327,6 +364,147 @@ pub fn verify_runtime_trace_file(
     let spec = yanluo_analyzer::analyze_project_with_overlays(project_root, overlays)?;
     yanluo_driver_runtime::verify_trace_file(&spec, trace_file)
         .map_err(|e| EngineError::Driver(e.to_string()))
+}
+
+struct AfterSuiteGuard<'a> {
+    project_root: &'a Path,
+    cmd: Option<String>,
+    timeout_ms: u64,
+}
+
+impl AfterSuiteGuard<'_> {
+    fn run_now(&mut self) -> Result<(), EngineError> {
+        if let Some(cmd) = self.cmd.take() {
+            run_lifecycle_hook(self.project_root, "after_suite", &cmd, self.timeout_ms)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for AfterSuiteGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(cmd) = self.cmd.take() {
+            let _ = run_lifecycle_hook(self.project_root, "after_suite", &cmd, self.timeout_ms);
+        }
+    }
+}
+
+/// Runs a configured shell lifecycle hook (`before_suite`, `after_suite`, etc.) in `project_root`
+/// with strict timeout enforcement and exit/output diagnostics on failure.
+pub fn run_lifecycle_hook(
+    project_root: &Path,
+    hook_name: &str,
+    command: &str,
+    timeout_ms: u64,
+) -> Result<(), EngineError> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let effective_timeout_ms = if timeout_ms == 0 { 30_000 } else { timeout_ms };
+
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", trimmed]);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = Command::new("sh");
+        c.args(["-c", trimmed]);
+        c
+    };
+
+    cmd.current_dir(project_root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|e| {
+        EngineError::Driver(format!(
+            "Failed to start lifecycle hook `{hook_name}` (`{trimmed}`): {e}"
+        ))
+    })?;
+
+    let stdout_handle = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+
+    let deadline = Instant::now() + Duration::from_millis(effective_timeout_ms);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(EngineError::Driver(format!(
+                        "Lifecycle hook `{hook_name}` timed out after {effective_timeout_ms}ms (`{trimmed}`)"
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(EngineError::Driver(format!(
+                    "Failed waiting for lifecycle hook `{hook_name}`: {e}"
+                )));
+            }
+        }
+    };
+
+    if status.success() {
+        if let Some(h) = stdout_handle {
+            let _ = h.join();
+        }
+        if let Some(h) = stderr_handle {
+            let _ = h.join();
+        }
+        return Ok(());
+    }
+
+    let stdout_str = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr_str = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let code = status
+        .code()
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "signal".to_string());
+    let snippet = |raw: &str| -> String {
+        let t = raw.trim();
+        if t.chars().count() <= 400 {
+            t.to_string()
+        } else {
+            format!("{}…", t.chars().take(400).collect::<String>())
+        }
+    };
+    let err_snip = snippet(&stderr_str);
+    let out_snip = snippet(&stdout_str);
+    let mut detail = format!(
+        "Lifecycle hook `{hook_name}` failed with exit code {code} (`{trimmed}`)"
+    );
+    if !err_snip.is_empty() {
+        detail.push_str(&format!("\nstderr: {err_snip}"));
+    }
+    if !out_snip.is_empty() {
+        detail.push_str(&format!("\nstdout: {out_snip}"));
+    }
+    Err(EngineError::Driver(detail))
 }
 
 pub(crate) fn split_command_line(cmd: &str) -> Vec<String> {
@@ -449,4 +627,74 @@ pub(crate) fn compute_primary_blame(
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn run_lifecycle_hook_succeeds_and_propagates_failure() {
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("yanluo_hook_test_{ts}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let ok_cmd = "echo hook-ok > marker.txt";
+        run_lifecycle_hook(&dir, "before_suite", ok_cmd, 5_000)
+            .expect("valid hook should succeed");
+        let marker = std::fs::read_to_string(dir.join("marker.txt")).unwrap();
+        assert!(marker.contains("hook-ok"));
+
+        let fail_cmd = "echo seed-failed 1>&2 && exit 3";
+        let err = run_lifecycle_hook(&dir, "before_suite", fail_cmd, 5_000)
+            .expect_err("failing hook must return Err");
+        let msg = err.to_string();
+        assert!(msg.contains("before_suite"), "error should name hook: {msg}");
+        assert!(msg.contains("3"), "error should include exit code: {msg}");
+        assert!(
+            msg.contains("seed-failed"),
+            "error should include stderr snippet: {msg}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_project_runs_suite_hooks_and_aborts_on_before_suite_failure() {
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("yanluo_suite_hooks_{ts}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 1. Failing before_suite must abort immediately and NOT run after_suite
+        let mut cfg = yanluo_ir::YanluoProjectConfig::default();
+        for eng in &mut cfg.plugins.engines {
+            eng.enabled = false;
+        }
+        cfg.hooks.before_suite = Some("echo abort-seed 1>&2 && exit 2".into());
+        cfg.hooks.after_suite = Some("echo ran-after > after_should_not_exist.txt".into());
+        cfg.hooks.timeout_ms = 5_000;
+        config_store::save_config(&dir, &cfg).unwrap();
+
+        let err = verify_project_with_progress(&dir, &dir, &RunOptions::default(), None)
+            .expect_err("failing before_suite must abort verification");
+        assert!(err.to_string().contains("before_suite"));
+        assert!(
+            !dir.join("after_should_not_exist.txt").exists(),
+            "after_suite must not run when before_suite fails"
+        );
+
+        // 2. Passing before_suite runs after_suite cleanly
+        cfg.hooks.before_suite = Some("echo before-ok > before_ran.txt".into());
+        cfg.hooks.after_suite = Some("echo after-ok > after_ran.txt".into());
+        config_store::save_config(&dir, &cfg).unwrap();
+
+        let res = verify_project_with_progress(&dir, &dir, &RunOptions::default(), None)
+            .expect("verification with passing hooks should succeed");
+        assert!(res.overall_passed);
+        assert!(dir.join("before_ran.txt").exists());
+        assert!(dir.join("after_ran.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

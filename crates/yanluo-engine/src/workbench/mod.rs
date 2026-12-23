@@ -1034,6 +1034,21 @@ fn handle_request(request: tiny_http::Request, shared: &Arc<WorkbenchShared>) {
             let ct = if is_jpg { "image/jpeg" } else { "image/png" };
             serve_file(request, &full, ct);
         }
+        (Method::Get, p) if p.starts_with("/api/browser-trace/") => {
+            let file_name = p.trim_start_matches("/api/browser-trace/");
+            if file_name.is_empty()
+                || file_name.contains("..")
+                || file_name.contains('/')
+                || file_name.contains('\\')
+                || file_name.contains('\0')
+                || !file_name.ends_with(".zip")
+            {
+                respond_text(request, 400, "Invalid trace file name");
+                return;
+            }
+            let full = driver_runner::browser_traces_dir(&shared.project_root).join(file_name);
+            serve_file(request, &full, "application/zip");
+        }
         (Method::Get, "/api/coverage") => {
             let st = read_or_recover(&shared.state);
             let cov = st.coverage.clone().unwrap_or_else(|| {

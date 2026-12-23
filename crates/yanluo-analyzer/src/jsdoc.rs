@@ -683,8 +683,12 @@ fn parse_http_case_line(line: &str) -> Option<HttpCaseSpec> {
                 expected_body_contains.push(unquoted);
             }
         } else if let Some(s) = c.strip_prefix("fields ") {
-            let trimmed = s.trim().trim_start_matches('{').trim_end_matches('}');
-            for f in trimmed.split(',') {
+            let raw_fields = s.trim();
+            let inner = raw_fields
+                .strip_prefix('{')
+                .and_then(|x| x.strip_suffix('}'))
+                .unwrap_or(raw_fields);
+            for f in split_top_level_commas(inner) {
                 let f = f.trim();
                 if !f.is_empty() {
                     expected_json_fields.push(f.to_string());
@@ -704,6 +708,10 @@ fn parse_http_case_line(line: &str) -> Option<HttpCaseSpec> {
 }
 
 fn split_top_level_clauses(input: &str) -> Vec<String> {
+    split_top_level_commas(input)
+}
+
+fn split_top_level_commas(input: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
     let mut in_quote: Option<char> = None;
@@ -988,10 +996,66 @@ fn parse_story_step(raw: &str) -> Option<StoryStep> {
         let ms = rest.trim().trim_end_matches("ms").trim().parse::<u64>().unwrap_or(100);
         return Some(StoryStep::WaitMs { ms });
     }
+    if let Some(rest) = s.strip_prefix("mock api ") {
+        return parse_mock_api_step(rest);
+    }
     if let Some(rest) = s.strip_prefix("expect ") {
         let a = parse_story_assertion(rest.trim())?;
         return Some(StoryStep::Expect { assertion: a });
     }
+    None
+}
+
+fn parse_mock_api_step(raw: &str) -> Option<StoryStep> {
+    let (left, right) = raw.split_once("->")?;
+    let mut parts = left.split_whitespace();
+    let first = parts.next()?;
+    let (method, path) = if let Some(second) = parts.next() {
+        (first.to_uppercase(), unquote_str(second))
+    } else {
+        ("*".to_string(), unquote_str(first))
+    };
+    if path.is_empty() {
+        return None;
+    }
+
+    let rhs = right.trim();
+    if rhs.is_empty() {
+        return None;
+    }
+    let (first_tok, tail) = match rhs.find(char::is_whitespace) {
+        Some(idx) => (&rhs[..idx], rhs[idx..].trim()),
+        None => (rhs, ""),
+    };
+
+    if let Ok(status) = first_tok.parse::<u16>() {
+        let body_json = if tail.is_empty() {
+            None
+        } else {
+            Some(tail.to_string())
+        };
+        return Some(StoryStep::MockApi {
+            method,
+            path,
+            status,
+            body_json,
+            network_error: None,
+        });
+    }
+
+    if first_tok
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Some(StoryStep::MockApi {
+            method,
+            path,
+            status: 0,
+            body_json: None,
+            network_error: Some(first_tok.to_ascii_lowercase()),
+        });
+    }
+
     None
 }
 
@@ -1412,5 +1476,94 @@ mod tests {
         assert_eq!(effects[0].trim(), r#"show text("Don't stop, \"now\" & go")"#);
         assert_eq!(effects[1].trim(), r#"route "/done""#);
         assert_eq!(effects[2].trim(), "!submitOrder");
+    }
+
+    #[test]
+    fn parses_story_mock_api_steps() {
+        let raw = r#"/**
+ * @story Checkout failure modes
+ * @target page /checkout
+ * @step mock api POST /api/checkout -> 500 { error: "card_declined" }
+ * @step mock api GET /api/items -> 200 { items: [] }
+ * @step mock api POST /api/pay -> timeout
+ * @step mock api POST /api/pay -> abort
+ * @step mock api /api/items -> 503
+ */"#;
+        let parsed = parse_jsdoc(raw, "app/checkout/page.tsx", 1);
+        let st = parsed.stories.into_iter().next().expect("story parsed");
+        assert_eq!(st.steps.len(), 5);
+        assert_eq!(
+            st.steps[0],
+            StoryStep::MockApi {
+                method: "POST".into(),
+                path: "/api/checkout".into(),
+                status: 500,
+                body_json: Some(r#"{ error: "card_declined" }"#.into()),
+                network_error: None,
+            }
+        );
+        assert_eq!(
+            st.steps[1],
+            StoryStep::MockApi {
+                method: "GET".into(),
+                path: "/api/items".into(),
+                status: 200,
+                body_json: Some("{ items: [] }".into()),
+                network_error: None,
+            }
+        );
+        assert_eq!(
+            st.steps[2],
+            StoryStep::MockApi {
+                method: "POST".into(),
+                path: "/api/pay".into(),
+                status: 0,
+                body_json: None,
+                network_error: Some("timeout".into()),
+            }
+        );
+        assert_eq!(
+            st.steps[3],
+            StoryStep::MockApi {
+                method: "POST".into(),
+                path: "/api/pay".into(),
+                status: 0,
+                body_json: None,
+                network_error: Some("abort".into()),
+            }
+        );
+        assert_eq!(
+            st.steps[4],
+            StoryStep::MockApi {
+                method: "*".into(),
+                path: "/api/items".into(),
+                status: 503,
+                body_json: None,
+                network_error: None,
+            }
+        );
+    }
+
+    #[test]
+    fn parses_http_fields_with_typed_value_and_negative_assertions() {
+        let raw = r#"/**
+ * @http GET /api/orders
+ *   ok: status 200, fields { id: string, count: number, items: array[>0], status = "ok", msg = "a, b", !secret }
+ */"#;
+        let parsed = parse_jsdoc(raw, "src/orders.ts", 1);
+        assert_eq!(parsed.http_contracts.len(), 1);
+        let case = &parsed.http_contracts[0].cases[0];
+        assert_eq!(case.expected_status, 200);
+        assert_eq!(
+            case.expected_json_fields,
+            vec![
+                "id: string",
+                "count: number",
+                "items: array[>0]",
+                r#"status = "ok""#,
+                r#"msg = "a, b""#,
+                "!secret",
+            ]
+        );
     }
 }

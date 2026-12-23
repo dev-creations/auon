@@ -4,8 +4,8 @@ pub mod snapshot;
 pub mod types;
 
 pub use config::{
-    AccountConfig, YanluoProjectConfig, AuthPluginConfig, EnginePluginConfig, PluginsConfig,
-    RuntimePluginConfig, StorageConfig,
+    AccountConfig, AuthPluginConfig, EnginePluginConfig, HooksConfig, PluginsConfig,
+    RuntimePluginConfig, StorageConfig, YanluoProjectConfig,
 };
 pub use diagnostics::{BlameLayer, Diagnostic, Severity, SourceLocation};
 pub use snapshot::{ContractSnapshot, SnapshotChange, SnapshotDiff};

@@ -219,6 +219,16 @@ pub enum StoryStep {
     SetLocale { locale: String },
     Navigate { route: String },
     WaitMs { ms: u64 },
+    /// Intercepts matching API calls in the browser without writing JS (`@step mock api POST /api/checkout -> 500 { error: "declined" }` or `-> timeout`)
+    MockApi {
+        method: String,
+        path: String,
+        status: u16,
+        #[serde(default)]
+        body_json: Option<String>,
+        #[serde(default)]
+        network_error: Option<String>,
+    },
     Expect { assertion: StoryAssertion },
 }
 

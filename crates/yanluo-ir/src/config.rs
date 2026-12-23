@@ -15,6 +15,8 @@ pub struct YanluoProjectConfig {
     pub plugins: PluginsConfig,
     #[serde(default = "default_accounts")]
     pub accounts: Vec<AccountConfig>,
+    #[serde(default, skip_serializing_if = "HooksConfig::is_empty")]
+    pub hooks: HooksConfig,
 }
 
 fn default_schema_version() -> u32 {
@@ -28,7 +30,51 @@ impl Default for YanluoProjectConfig {
             storage: StorageConfig::default(),
             plugins: PluginsConfig::default(),
             accounts: default_accounts(),
+            hooks: HooksConfig::default(),
         }
+    }
+}
+
+fn default_hook_timeout_ms() -> u64 {
+    30_000
+}
+
+/// Optional deterministic shell lifecycle hooks (e.g. database seeding/reset around suites or stories).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HooksConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_suite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_suite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_story: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_story: Option<String>,
+    #[serde(default = "default_hook_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+impl Default for HooksConfig {
+    fn default() -> Self {
+        Self {
+            before_suite: None,
+            after_suite: None,
+            before_story: None,
+            after_story: None,
+            timeout_ms: default_hook_timeout_ms(),
+        }
+    }
+}
+
+impl HooksConfig {
+    pub fn is_empty(&self) -> bool {
+        let blank = |opt: &Option<String>| {
+            opt.as_deref().map(str::trim).unwrap_or("").is_empty()
+        };
+        blank(&self.before_suite)
+            && blank(&self.after_suite)
+            && blank(&self.before_story)
+            && blank(&self.after_story)
     }
 }
 
@@ -606,5 +652,48 @@ mod tests {
         assert!(acc.applies_to_route("/api/v1/monitors/[id]"));
         assert!(!acc.applies_to_route("/api/v1/openapi.json"));
         assert!(!acc.applies_to_route("/api/internal/crawler/jobs"));
+    }
+
+    #[test]
+    fn hooks_config_default_empty_skip_and_roundtrip() {
+        let default_cfg = YanluoProjectConfig::default();
+        assert!(default_cfg.hooks.is_empty());
+        assert_eq!(default_cfg.hooks.timeout_ms, 30_000);
+
+        let serialized_default = serde_json::to_string(&default_cfg).unwrap();
+        assert!(
+            !serialized_default.contains("\"hooks\""),
+            "empty hooks should be omitted when serializing default config"
+        );
+
+        let blank_hooks = HooksConfig {
+            before_suite: Some("   ".into()),
+            after_suite: Some(String::new()),
+            before_story: None,
+            after_story: None,
+            timeout_ms: 5_000,
+        };
+        assert!(blank_hooks.is_empty());
+
+        let raw_json = r#"{
+            "schema_version": 2,
+            "hooks": {
+                "before_suite": "npm run db:seed",
+                "after_suite": "npm run db:reset",
+                "before_story": "echo start"
+            }
+        }"#;
+        let parsed: YanluoProjectConfig = serde_json::from_str(raw_json).unwrap();
+        assert!(!parsed.hooks.is_empty());
+        assert_eq!(parsed.hooks.before_suite.as_deref(), Some("npm run db:seed"));
+        assert_eq!(parsed.hooks.after_suite.as_deref(), Some("npm run db:reset"));
+        assert_eq!(parsed.hooks.before_story.as_deref(), Some("echo start"));
+        assert_eq!(parsed.hooks.after_story, None);
+        assert_eq!(parsed.hooks.timeout_ms, 30_000);
+
+        let roundtrip_json = serde_json::to_string(&parsed).unwrap();
+        assert!(roundtrip_json.contains("\"hooks\""));
+        let roundtripped: YanluoProjectConfig = serde_json::from_str(&roundtrip_json).unwrap();
+        assert_eq!(roundtripped.hooks, parsed.hooks);
     }
 }

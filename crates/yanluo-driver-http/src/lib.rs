@@ -175,19 +175,13 @@ fn run_http_case(
             if !case.expected_json_fields.is_empty() {
                 match serde_json::from_str::<Value>(&resp.body) {
                     Ok(json_val) => {
-                        for field_path in &case.expected_json_fields {
-                            let found = lookup_json_path(&json_val, field_path).is_some();
+                        for field_spec in &case.expected_json_fields {
+                            let (label, passed, detail) =
+                                evaluate_json_field_spec(&json_val, field_spec);
                             checks.push(OracleCheck {
-                                label: format!("json field `{field_path}`"),
-                                passed: found,
-                                detail: if found {
-                                    format!("JSON field `{field_path}` present")
-                                } else {
-                                    format!(
-                                        "JSON field `{field_path}` missing in response ({})",
-                                        truncate(&resp.body, 160)
-                                    )
-                                },
+                                label,
+                                passed,
+                                detail,
                             });
                         }
                     }
@@ -341,15 +335,287 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-fn lookup_json_path<'a>(val: &'a Value, path: &str) -> Option<&'a Value> {
+fn lookup_json_path_raw<'a>(val: &'a Value, path: &str) -> Option<&'a Value> {
     let mut cur = val;
     for seg in path.split('.') {
+        let seg = seg.trim();
+        if seg.is_empty() {
+            return None;
+        }
         cur = cur.get(seg)?;
     }
-    if cur.is_null() {
-        None
-    } else {
-        Some(cur)
+    Some(cur)
+}
+
+fn split_first_field_op(spec: &str) -> Option<(&str, char, &str)> {
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    let mut depth = 0usize;
+
+    for (idx, ch) in spec.char_indices() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => in_quote = Some(ch),
+            '[' | '{' | '(' => depth += 1,
+            ']' | '}' | ')' => depth = depth.saturating_sub(1),
+            '=' | ':' if depth == 0 => {
+                let left = spec[..idx].trim();
+                let right = spec[idx + ch.len_utf8()..].trim();
+                if !left.is_empty() && !right.is_empty() {
+                    return Some((left, ch, right));
+                }
+                return None;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_expected_json_literal(raw: &str) -> Value {
+    let t = raw.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(t) {
+        return v;
+    }
+    if t.starts_with('\'') || t.starts_with('{') || t.starts_with('[') {
+        let relaxed = relax_js_object_to_json(t);
+        if let Ok(v) = serde_json::from_str::<Value>(&relaxed) {
+            return v;
+        }
+    }
+    Value::String(t.to_string())
+}
+
+fn json_values_equal(actual: &Value, expected: &Value) -> bool {
+    if actual == expected {
+        return true;
+    }
+    if let (Value::Number(a), Value::Number(b)) = (actual, expected) {
+        if let (Some(fa), Some(fb)) = (a.as_f64(), b.as_f64()) {
+            return fa == fb;
+        }
+    }
+    false
+}
+
+fn is_json_integer(v: &Value) -> bool {
+    let Some(n) = v.as_number() else {
+        return false;
+    };
+    if n.is_i64() || n.is_u64() {
+        return true;
+    }
+    n.as_f64()
+        .map(|f| f.is_finite() && f.fract() == 0.0)
+        .unwrap_or(false)
+}
+
+fn json_type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// Evaluates a JSON field assertion against a parsed JSON payload.
+///
+/// Supports:
+/// - `!path` — negative assertion (field must be absent or `null`)
+/// - `path = <literal>` — exact equality against JSON literal (or bare string fallback)
+/// - `path: <type>` — type check (`string`, `number`, `integer`, `boolean`/`bool`, `array`,
+///   `array[>N]`, `array[>=N]`, `array[N]`, `object`, `null`, `non_empty`)
+/// - `path` — backward-compatible presence check (exists and is not `null`)
+pub fn evaluate_json_field_spec(json_val: &Value, spec: &str) -> (String, bool, String) {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return (
+            "json field ``".to_string(),
+            false,
+            "Empty JSON field assertion".to_string(),
+        );
+    }
+
+    // 1. Negative assertion: `!path`
+    if let Some(rest) = trimmed.strip_prefix('!') {
+        let path = rest.trim();
+        let label = format!("json field `!{path}`");
+        return match lookup_json_path_raw(json_val, path) {
+            None => (
+                label,
+                true,
+                format!("JSON field `{path}` absent as expected"),
+            ),
+            Some(Value::Null) => (
+                label,
+                true,
+                format!("JSON field `{path}` is null as expected"),
+            ),
+            Some(other) => (
+                label,
+                false,
+                format!(
+                    "JSON field `{path}` must be absent or null, found {}",
+                    truncate(&other.to_string(), 120)
+                ),
+            ),
+        };
+    }
+
+    // 2. Equality (`path = <literal>`) or type (`path: <type>`) assertion
+    if let Some((path, op, rhs)) = split_first_field_op(trimmed) {
+        if op == '=' {
+            let label = format!("json field `{path} = {rhs}`");
+            let expected = parse_expected_json_literal(rhs);
+            return match lookup_json_path_raw(json_val, path) {
+                None => (
+                    label,
+                    false,
+                    format!("JSON field `{path}` missing (expected `{expected}`)"),
+                ),
+                Some(actual) => {
+                    if json_values_equal(actual, &expected) {
+                        (
+                            label,
+                            true,
+                            format!("JSON field `{path}` equals `{actual}`"),
+                        )
+                    } else {
+                        (
+                            label,
+                            false,
+                            format!(
+                                "JSON field `{path}` expected `{expected}`, got `{}`",
+                                truncate(&actual.to_string(), 120)
+                            ),
+                        )
+                    }
+                }
+            };
+        }
+
+        // `path: <type>`
+        let label = format!("json field `{path}: {rhs}`");
+        let Some(actual) = lookup_json_path_raw(json_val, path) else {
+            return (
+                label,
+                false,
+                format!("JSON field `{path}` missing (expected `{rhs}`)"),
+            );
+        };
+
+        let ty_lower = rhs.to_ascii_lowercase();
+        if let Some(bound) = ty_lower
+            .strip_prefix("array[")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            let Some(arr) = actual.as_array() else {
+                return (
+                    label,
+                    false,
+                    format!(
+                        "JSON field `{path}` expected `{rhs}`, got {} ({})",
+                        json_type_name(actual),
+                        truncate(&actual.to_string(), 120)
+                    ),
+                );
+            };
+            let b = bound.trim();
+            let check_res = if let Some(n_str) = b.strip_prefix(">=") {
+                n_str.trim().parse::<usize>().ok().map(|n| arr.len() >= n)
+            } else if let Some(n_str) = b.strip_prefix("<=") {
+                n_str.trim().parse::<usize>().ok().map(|n| arr.len() <= n)
+            } else if let Some(n_str) = b.strip_prefix('>') {
+                n_str.trim().parse::<usize>().ok().map(|n| arr.len() > n)
+            } else if let Some(n_str) = b.strip_prefix('<') {
+                n_str.trim().parse::<usize>().ok().map(|n| arr.len() < n)
+            } else {
+                b.parse::<usize>().ok().map(|n| arr.len() == n)
+            };
+            return match check_res {
+                Some(true) => (
+                    label,
+                    true,
+                    format!("JSON field `{path}` matches `{rhs}` (len={})", arr.len()),
+                ),
+                Some(false) => (
+                    label,
+                    false,
+                    format!(
+                        "JSON field `{path}` expected `{rhs}`, got array of length {}",
+                        arr.len()
+                    ),
+                ),
+                None => (
+                    label,
+                    false,
+                    format!("Invalid array length constraint `{rhs}` for field `{path}`"),
+                ),
+            };
+        }
+
+        let matched = match ty_lower.as_str() {
+            "string" => Some(actual.is_string()),
+            "number" => Some(actual.is_number()),
+            "integer" | "int" => Some(is_json_integer(actual)),
+            "boolean" | "bool" => Some(actual.is_boolean()),
+            "array" => Some(actual.is_array()),
+            "object" => Some(actual.is_object()),
+            "null" => Some(actual.is_null()),
+            "non_empty" => Some(match actual {
+                Value::String(s) => !s.is_empty(),
+                Value::Array(a) => !a.is_empty(),
+                Value::Object(m) => !m.is_empty(),
+                _ => false,
+            }),
+            _ => None,
+        };
+
+        return match matched {
+            Some(true) => (
+                label,
+                true,
+                format!("JSON field `{path}` matches `{rhs}`"),
+            ),
+            Some(false) => (
+                label,
+                false,
+                format!(
+                    "JSON field `{path}` expected `{rhs}`, got {} ({})",
+                    json_type_name(actual),
+                    truncate(&actual.to_string(), 120)
+                ),
+            ),
+            None => (
+                label,
+                false,
+                format!("Unknown JSON field type `{rhs}` for field `{path}`"),
+            ),
+        };
+    }
+
+    // 3. Plain presence check (`path`): exists and is not null
+    let label = format!("json field `{trimmed}`");
+    match lookup_json_path_raw(json_val, trimmed) {
+        Some(v) if !v.is_null() => (label, true, format!("JSON field `{trimmed}` present")),
+        Some(_) => (label, false, format!("JSON field `{trimmed}` is null")),
+        None => (
+            label,
+            false,
+            format!("JSON field `{trimmed}` missing in response"),
+        ),
     }
 }
 
@@ -951,5 +1217,84 @@ mod tests {
             HttpDriverError::Connection { .. } => {}
             other => panic!("expected Connection error from curl, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn evaluate_json_field_spec_supports_presence_negative_equality_and_types() {
+        let payload = serde_json::json!({
+            "id": "ord_123",
+            "status": "ok",
+            "count": 42,
+            "price": 19.95,
+            "wholeFloat": 7.0,
+            "active": true,
+            "items": [1, 2, 3],
+            "emptyItems": [],
+            "meta": { "source": "web" },
+            "emptyObj": {},
+            "emptyStr": "",
+            "deletedAt": null,
+            "error": { "code": "E_AUTH" },
+            "msg": "a, b",
+            "url": "http://localhost:3000",
+            "leakedSecret": "s3cr3t"
+        });
+
+        // Plain presence
+        assert!(evaluate_json_field_spec(&payload, "id").1);
+        assert!(evaluate_json_field_spec(&payload, "error.code").1);
+        assert!(!evaluate_json_field_spec(&payload, "deletedAt").1);
+        assert!(!evaluate_json_field_spec(&payload, "missing.path").1);
+
+        // Negative assertions (`!path`)
+        assert!(evaluate_json_field_spec(&payload, "!passwordHash").1);
+        assert!(evaluate_json_field_spec(&payload, "!deletedAt").1);
+        assert!(!evaluate_json_field_spec(&payload, "!leakedSecret").1);
+
+        // Exact equality (`path = <literal>`)
+        assert!(evaluate_json_field_spec(&payload, r#"status = "ok""#).1);
+        assert!(evaluate_json_field_spec(&payload, "status = 'ok'").1);
+        assert!(evaluate_json_field_spec(&payload, "status = ok").1);
+        assert!(evaluate_json_field_spec(&payload, "count = 42").1);
+        assert!(evaluate_json_field_spec(&payload, "active = true").1);
+        assert!(evaluate_json_field_spec(&payload, "deletedAt = null").1);
+        assert!(evaluate_json_field_spec(&payload, r#"error.code = "E_AUTH""#).1);
+        assert!(evaluate_json_field_spec(&payload, r#"msg = "a, b""#).1);
+        assert!(evaluate_json_field_spec(&payload, r#"url = "http://localhost:3000""#).1);
+        assert!(!evaluate_json_field_spec(&payload, r#"status = "failed""#).1);
+        assert!(!evaluate_json_field_spec(&payload, "count = 99").1);
+        assert!(!evaluate_json_field_spec(&payload, "active = false").1);
+        assert!(!evaluate_json_field_spec(&payload, "missing = null").1);
+
+        // Typed assertions (`path: <type>`)
+        assert!(evaluate_json_field_spec(&payload, "id: string").1);
+        assert!(!evaluate_json_field_spec(&payload, "count: string").1);
+        assert!(evaluate_json_field_spec(&payload, "count: integer").1);
+        assert!(evaluate_json_field_spec(&payload, "wholeFloat: integer").1);
+        assert!(!evaluate_json_field_spec(&payload, "price: integer").1);
+        assert!(evaluate_json_field_spec(&payload, "price: number").1);
+        assert!(evaluate_json_field_spec(&payload, "count: number").1);
+        assert!(!evaluate_json_field_spec(&payload, "id: number").1);
+        assert!(evaluate_json_field_spec(&payload, "active: boolean").1);
+        assert!(evaluate_json_field_spec(&payload, "active: bool").1);
+        assert!(!evaluate_json_field_spec(&payload, "count: boolean").1);
+        assert!(evaluate_json_field_spec(&payload, "items: array").1);
+        assert!(evaluate_json_field_spec(&payload, "items: array[>0]").1);
+        assert!(evaluate_json_field_spec(&payload, "items: array[>=3]").1);
+        assert!(evaluate_json_field_spec(&payload, "items: array[3]").1);
+        assert!(evaluate_json_field_spec(&payload, "emptyItems: array[0]").1);
+        assert!(!evaluate_json_field_spec(&payload, "emptyItems: array[>0]").1);
+        assert!(!evaluate_json_field_spec(&payload, "items: array[>=4]").1);
+        assert!(!evaluate_json_field_spec(&payload, "id: array[>0]").1);
+        assert!(evaluate_json_field_spec(&payload, "meta: object").1);
+        assert!(evaluate_json_field_spec(&payload, "deletedAt: null").1);
+        assert!(!evaluate_json_field_spec(&payload, "id: null").1);
+        assert!(evaluate_json_field_spec(&payload, "id: non_empty").1);
+        assert!(evaluate_json_field_spec(&payload, "items: non_empty").1);
+        assert!(evaluate_json_field_spec(&payload, "meta: non_empty").1);
+        assert!(!evaluate_json_field_spec(&payload, "emptyStr: non_empty").1);
+        assert!(!evaluate_json_field_spec(&payload, "emptyItems: non_empty").1);
+        assert!(!evaluate_json_field_spec(&payload, "emptyObj: non_empty").1);
+        assert!(!evaluate_json_field_spec(&payload, "count: non_empty").1);
     }
 }

@@ -88,6 +88,10 @@ pub fn browser_screenshots_dir(project_root: &Path) -> PathBuf {
     isolated_cache_dir(project_root).join("browser_screenshots")
 }
 
+pub fn browser_traces_dir(project_root: &Path) -> PathBuf {
+    isolated_cache_dir(project_root).join("browser_traces")
+}
+
 fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -718,8 +722,10 @@ pub fn run_browser_suite_filtered_with_progress(
 ) -> Result<DriverVerificationReport, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("browser_run");
     let screenshots_dir = browser_screenshots_dir(project_root);
+    let traces_dir = browser_traces_dir(project_root);
     std::fs::create_dir_all(&cache_dir)?;
     std::fs::create_dir_all(&screenshots_dir)?;
+    std::fs::create_dir_all(&traces_dir)?;
     let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
     let manifest_path = manifest_guard.path();
 
@@ -734,6 +740,8 @@ pub fn run_browser_suite_filtered_with_progress(
     let mut extra = vec![
         "--screenshots-dir".to_string(),
         screenshots_dir.to_string_lossy().to_string(),
+        "--traces-dir".to_string(),
+        traces_dir.to_string_lossy().to_string(),
     ];
     if live_sessions_json.is_some() {
         extra.push("--live-sessions-stdin".to_string());
@@ -786,8 +794,10 @@ pub fn run_single_browser_check_streaming(
 ) -> Result<serde_json::Value, EngineError> {
     let cache_dir = isolated_cache_dir(project_root).join("browser_run");
     let screenshots_dir = browser_screenshots_dir(project_root);
+    let traces_dir = browser_traces_dir(project_root);
     std::fs::create_dir_all(&cache_dir)?;
     std::fs::create_dir_all(&screenshots_dir)?;
+    std::fs::create_dir_all(&traces_dir)?;
     let manifest_guard = TempManifestGuard::write_unique(&cache_dir, manifest)?;
     let manifest_path = manifest_guard.path();
 
@@ -807,6 +817,8 @@ pub fn run_single_browser_check_streaming(
         .arg(&cache_dir)
         .arg("--screenshots-dir")
         .arg(&screenshots_dir)
+        .arg("--traces-dir")
+        .arg(&traces_dir)
         .arg("--single-stdin");
     if on_live.is_some() {
         cmd.arg("--live-stream");

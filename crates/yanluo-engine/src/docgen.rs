@@ -209,6 +209,21 @@ fn format_story_step(step: &StoryStep) -> String {
         StoryStep::SetLocale { locale } => format!("Set locale: `{locale}`"),
         StoryStep::Navigate { route } => format!("Navigate to `{route}`"),
         StoryStep::WaitMs { ms } => format!("Wait `{ms}ms`"),
+        StoryStep::MockApi {
+            method,
+            path,
+            status,
+            body_json,
+            network_error,
+        } => {
+            if let Some(err) = network_error {
+                format!("Mock API `{method} {path}` → `{err}`")
+            } else if let Some(body) = body_json {
+                format!("Mock API `{method} {path}` → HTTP `{status}` (`{body}`)")
+            } else {
+                format!("Mock API `{method} {path}` → HTTP `{status}`")
+            }
+        }
         StoryStep::Expect { assertion } => match assertion {
             StoryAssertion::Text { text, negated } => {
                 if *negated {

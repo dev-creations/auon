@@ -349,6 +349,8 @@ pub(super) fn single_browser_result_to_branch(
         "layout": val.get("layout").cloned().unwrap_or(serde_json::Value::Null),
         "screenshot_file": val.get("screenshot_file").cloned().unwrap_or(serde_json::Value::Null),
         "screenshot_url": val.get("screenshot_url").cloned().unwrap_or(serde_json::Value::Null),
+        "trace_file": val.get("trace_file").cloned().unwrap_or(serde_json::Value::Null),
+        "trace_url": val.get("trace_url").cloned().unwrap_or(serde_json::Value::Null),
         "console_logs": val.get("console_logs").cloned().unwrap_or_else(|| serde_json::json!([])),
         "network_requests": val.get("network_requests").cloned().unwrap_or_else(|| serde_json::json!([])),
     });
@@ -897,6 +899,8 @@ mod tests {
             "url": "http://localhost:8080/",
             "final_url": "http://localhost:8080/",
             "screenshot_url": "/api/browser-screenshot/story_guest_auth.png",
+            "trace_file": "story_guest_auth_trace.zip",
+            "trace_url": "/api/browser-trace/story_guest_auth_trace.zip",
             "checks": [
                 { "label": "1. assert", "passed": true, "detail": "visible" }
             ],
@@ -926,6 +930,8 @@ mod tests {
         let data = br.results[0].trace[0].data.as_ref().expect("trace data");
         assert_eq!(data["kind"], "story");
         assert_eq!(data["story_id"], "story_guest_auth");
+        assert_eq!(data["trace_file"], "story_guest_auth_trace.zip");
+        assert_eq!(data["trace_url"], "/api/browser-trace/story_guest_auth_trace.zip");
         assert_eq!(br.results[0].checks[0].label, "1. assert");
 
         // Re-running the same story replaces instead of duplicating

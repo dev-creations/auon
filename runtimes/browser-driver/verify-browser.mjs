@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { getAuthPlugin, resolveAccountEnvCredentials } from "../code-ui-driver/plugins/auth/registry.mjs";
@@ -19,6 +20,7 @@ function parseArgs(argv) {
     if (argv[i] === "--manifest") args.manifest = argv[++i];
     else if (argv[i] === "--cache") args.cache = argv[++i];
     else if (argv[i] === "--screenshots-dir") args.screenshotsDir = argv[++i];
+    else if (argv[i] === "--traces-dir") args.tracesDir = argv[++i];
     else if (argv[i] === "--live-sessions") args.liveSessionsJson = argv[++i];
     else if (argv[i] === "--live-sessions-stdin") args.liveSessionsStdin = true;
     else if (argv[i] === "--only-routes") args.onlyRoutesJson = argv[++i];
@@ -29,6 +31,9 @@ function parseArgs(argv) {
     else if (argv[i] === "--stream-progress") args.streamProgress = true;
     else if (argv[i] === "--live-stream") args.liveStream = true;
     else if (argv[i] === "--run-id") args.runId = argv[++i];
+  }
+  if (!args.tracesDir && args.screenshotsDir) {
+    args.tracesDir = path.join(args.screenshotsDir, "..", "browser_traces");
   }
   return args;
 }
@@ -669,13 +674,145 @@ async function waitForPageFullyLoaded(page, tracker, { quietMs = 550, stallMs = 
   };
 }
 
-function slugFileName(prefix) {
+function slugFileName(prefix, ext = ".png") {
   const clean = String(prefix || "page")
     .replace(/[^a-zA-Z0-9_-]+/g, "_")
     .replace(/^_+|_+$/g, "")
     .slice(0, 48);
   const hash = crypto.createHash("sha1").update(`${prefix}_${Date.now()}_${Math.random()}`).digest("hex").slice(0, 8);
-  return `${clean || "shot"}_${hash}.png`;
+  return `${clean || "shot"}_${hash}${ext}`;
+}
+
+function relaxJsObjectToJson(input) {
+  const raw = String(input ?? "");
+  try {
+    JSON.parse(raw);
+    return raw;
+  } catch {}
+
+  let out = "";
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '"') {
+      out += ch;
+      i++;
+      while (i < raw.length) {
+        const c = raw[i];
+        out += c;
+        if (c === "\\" && i + 1 < raw.length) {
+          out += raw[++i];
+        } else if (c === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      out += '"';
+      i++;
+      while (i < raw.length) {
+        const c = raw[i];
+        if (c === "\\" && i + 1 < raw.length) {
+          const next = raw[++i];
+          if (next === "'") out += "'";
+          else if (next === '"') out += '\\"';
+          else out += "\\" + next;
+          i++;
+          continue;
+        }
+        if (c === '"') {
+          out += '\\"';
+          i++;
+          continue;
+        }
+        if (c === "'") {
+          out += '"';
+          i++;
+          break;
+        }
+        out += c;
+        i++;
+      }
+      continue;
+    }
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < raw.length && /\s/.test(raw[j])) j++;
+      if (j < raw.length && (raw[j] === "}" || raw[j] === "]")) {
+        i++;
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      const start = i;
+      while (i < raw.length && /[A-Za-z0-9_$-]/.test(raw[i])) i++;
+      const ident = raw.slice(start, i);
+      let j = i;
+      while (j < raw.length && /\s/.test(raw[j])) j++;
+      if (j < raw.length && raw[j] === ":") {
+        out += `"${ident}"`;
+      } else {
+        out += ident;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+
+  try {
+    JSON.parse(out);
+    return out;
+  } catch {
+    return raw;
+  }
+}
+
+function runStoryHook(projectRoot, hookName, cmdStr, timeoutMs = 30000, envExtra = {}) {
+  const cmd = String(cmdStr || "").trim();
+  if (!cmd) return { ok: true, skipped: true, durationMs: 0, detail: "" };
+  const effectiveTimeout = Number(timeoutMs) > 0 ? Number(timeoutMs) : 30000;
+  const started = Date.now();
+  const res = spawnSync(cmd, {
+    shell: true,
+    cwd: projectRoot || process.cwd(),
+    timeout: effectiveTimeout,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ...envExtra },
+  });
+  const durationMs = Date.now() - started;
+  if (res.error) {
+    const timedOut = res.error.code === "ETIMEDOUT";
+    return {
+      ok: false,
+      durationMs,
+      detail: timedOut
+        ? `${hookName} timed out after ${effectiveTimeout}ms (${cmd})`
+        : `${hookName} failed to execute: ${res.error.message || String(res.error)}`,
+    };
+  }
+  if (res.status !== 0) {
+    const stderr = String(res.stderr || "").trim();
+    const stdout = String(res.stdout || "").trim();
+    const snippet = (stderr || stdout).replace(/\s+/g, " ").slice(0, 240);
+    return {
+      ok: false,
+      durationMs,
+      detail: `${hookName} exited with code ${res.status} (${durationMs}ms)${snippet ? `: ${snippet}` : ""}`,
+    };
+  }
+  return {
+    ok: true,
+    durationMs,
+    detail: `${hookName} succeeded (${durationMs}ms)`,
+  };
 }
 
 async function createAuthContext(browser, { baseUrl, viewport, cookie, authHeaders, storageState = null }) {
@@ -782,10 +919,12 @@ async function runPageCheckInBrowser(browser, {
   authHeaders = null,
   viewport = { width: 1280, height: 800 },
   screenshotsDir,
+  tracesDir = null,
   browserLabel = "Chromium",
   liveStream = false,
   runId = "",
   sharedContext = null,
+  chunkTracing = false,
   usedFallbackPlaceholder = false,
   runtimeWarningRules = [],
   runtimeName = "",
@@ -797,6 +936,19 @@ async function runPageCheckInBrowser(browser, {
   const started = Date.now();
   const ownsContext = !sharedContext;
   const context = sharedContext || (await createAuthContext(browser, { baseUrl: cleanBase, viewport, cookie, authHeaders }));
+  let tracingActive = false;
+  let chunkActive = false;
+  if (ownsContext) {
+    try {
+      await context.tracing.start({ screenshots: true, snapshots: true, sources: false, title: concretePath });
+      tracingActive = true;
+    } catch {}
+  } else if (chunkTracing) {
+    try {
+      await context.tracing.startChunk({ title: concretePath });
+      chunkActive = true;
+    } catch {}
+  }
   const page = await context.newPage();
   await isolateDevHmrSockets(page);
 
@@ -859,6 +1011,16 @@ async function runPageCheckInBrowser(browser, {
   let discoveredLinks = [];
   let loadState = { settled: false, waitMs: 0, pendingCount: 0, pendingUrls: [], totalTrackedRequests: 0, activeLoadingIndicators: 0 };
   let screenshotFile = null;
+  let traceFile = null;
+  let durationMs = 0;
+  let networkRequests = [];
+  let hardPageErrors = [];
+  let failedApiCalls = [];
+  let runtimeWarningMap = new Map();
+  let checks = [];
+  let hasWarning = false;
+  let warningReasons = [];
+  let passed = false;
 
   try {
     pushLiveSnapshot(true);
@@ -936,123 +1098,153 @@ async function runPageCheckInBrowser(browser, {
     navError = String(err?.message || err).replace(/\x1b\[[0-9;]*m/g, "");
   } finally {
     await screencast.stop();
+
+    networkRequests = tracker.entries;
+    const sameOriginAppReqs = networkRequests.filter(
+      (n) => n.same_origin && (n.resource_type === "document" || n.resource_type === "fetch" || n.resource_type === "xhr" || (n.status || 0) >= 400)
+    );
+    durationMs = Date.now() - started;
+    const consoleErrorsRaw = consoleLogs.filter((c) => c.type === "error");
+    runtimeWarningMap = new Map();
+    hardPageErrors = partitionRuntimeWarnings("pageerror", pageErrors, (e) => e, runtimeWarningRules, runtimeWarningMap);
+    const hardConsoleErrors = partitionRuntimeWarnings("console_error", consoleErrorsRaw, (e) => e.text, runtimeWarningRules, runtimeWarningMap);
+    const runtimeWarningChecks = buildRuntimeWarningChecks(runtimeWarningMap, runtimeName);
+    const serverErrors = sameOriginAppReqs.filter((n) => (n.status || 0) >= 500);
+    failedApiCalls = sameOriginAppReqs.filter((n) => n.path.startsWith("/api/") && (n.status || 0) >= 500);
+
+    checks = [];
+    if (navError) {
+      const unreachable = /ERR_CONNECTION_REFUSED|ECONNREFUSED|net::ERR_NAME_NOT_RESOLVED/i.test(navError);
+      checks.push({
+        label: "navigation",
+        passed: false,
+        detail: unreachable
+          ? `App at ${cleanBase} is unreachable (${navError}). Start your dev server or check the base URL.`
+          : `Navigation failed: ${navError}`,
+      });
+    } else {
+      const isEmptyListFallback404 = Boolean(
+        usedFallbackPlaceholder && (layout.isSoft404 || navStatus === 404)
+      );
+      const statusOk =
+        isEmptyListFallback404 || (navStatus > 0 && navStatus < 400 && !layout.isSoft404);
+      const effectiveConsoleErrors = isEmptyListFallback404
+        ? hardConsoleErrors.filter(
+            (e) => !/failed to load resource.*status of 404/i.test(String(e?.text || ""))
+          )
+        : hardConsoleErrors;
+      checks.push({
+        label: isEmptyListFallback404
+          ? `No test entity (parent list empty)`
+          : layout.isSoft404
+            ? `Soft 404 (HTTP ${navStatus})`
+            : `HTTP ${navStatus}`,
+        passed: statusOk,
+        warning: isEmptyListFallback404,
+        warning_kind: isEmptyListFallback404 ? "empty_list" : undefined,
+        detail: isEmptyListFallback404
+          ? `Parent list currently has no entries — fallback "${concretePath}" returned HTTP ${navStatus} as expected ("${layout.heading || "Not Found"}"). Optionally configure a fixed ID via route_params or exclude via exclude_routes in yanluo.config.json.`
+          : statusOk
+            ? `${browserLabel} loaded ${finalUrl} with HTTP ${navStatus} (${durationMs}ms)`
+            : layout.isSoft404
+              ? `404 page rendered for ${finalUrl} ("${layout.heading || "Not Found"}")`
+              : `Unexpected HTTP status ${navStatus} for ${fullUrl}`,
+      });
+      const networkFullySettled = loadState.pendingCount === 0 && loadState.activeLoadingIndicators === 0;
+      checks.push({
+        label: "Fully loaded (network & skeletons)",
+        passed: networkFullySettled,
+        detail: networkFullySettled
+          ? `All ${loadState.totalTrackedRequests} network requests completed, 0 pending requests, 0 active loading skeletons`
+          : [
+              loadState.pendingCount > 0 ? `${loadState.pendingCount} pending requests (${loadState.pendingUrls.join(", ")})` : null,
+              loadState.activeLoadingIndicators > 0
+                ? loadState.stalled
+                  ? `${loadState.activeLoadingIndicators} loading skeletons/spinners stalled (network & DOM unchanged for 2.4s)`
+                  : `${loadState.activeLoadingIndicators} loading skeletons/spinners still active after ${loadState.waitMs}ms`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+      });
+      checks.push({
+        label: "No uncaught JS errors",
+        passed: hardPageErrors.length === 0,
+        detail: hardPageErrors.length === 0 ? "0 uncaught exceptions in browser" : hardPageErrors.join(" | "),
+      });
+      checks.push({
+        label: "No console errors",
+        passed: effectiveConsoleErrors.length === 0,
+        detail:
+          effectiveConsoleErrors.length === 0
+            ? "0 console.error messages"
+            : `${effectiveConsoleErrors.length} errors: ${effectiveConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ")}`,
+      });
+      for (const rw of runtimeWarningChecks) {
+        checks.push(rw);
+      }
+      checks.push({
+        label: "No 5xx server responses",
+        passed: serverErrors.length === 0,
+        detail:
+          serverErrors.length === 0
+            ? `${networkRequests.length} requests checked, 0 server errors`
+            : `${serverErrors.length}x 5xx: ${serverErrors.map((s) => `${s.method} ${s.path} (${s.status})`).join(", ")}`,
+      });
+      checks.push({
+        label: "DOM & layout check",
+        passed: layout.bodyTextLen > 0 && !layout.hasHorizontalOverflow,
+        detail:
+          layout.bodyTextLen === 0
+            ? "Empty page content rendered"
+            : layout.hasHorizontalOverflow
+              ? `Horizontal overflow detected (${layout.scrollWidth}px > ${layout.clientWidth}px)`
+              : `${viewport.width}×${viewport.height} · no overflow · ${layout.bodyTextLen} chars${layout.heading ? ` · "${layout.heading}"` : ""}`,
+      });
+    }
+
+    hasWarning = checks.some((c) => c.warning);
+    warningReasons = [
+      checks.some((c) => c.warning_kind === "empty_list") ? "List empty" : null,
+      runtimeWarningChecks.length > 0 ? `${runtimeName || "Runtime"} warning` : null,
+    ].filter(Boolean);
+    passed = checks.length > 0 && checks.every((c) => c.passed);
+
+    // Save Playwright trace.zip automatically on failure; discard cleanly on pass
+    if (ownsContext && tracingActive) {
+      if (tracesDir && !passed) {
+        try {
+          fs.mkdirSync(tracesDir, { recursive: true });
+          traceFile = slugFileName(`trace_${accountId}_${concretePath}`, ".zip");
+          await context.tracing.stop({ path: path.join(tracesDir, traceFile) });
+        } catch {
+          traceFile = null;
+        }
+      } else {
+        await context.tracing.stop().catch(() => {});
+      }
+    } else if (!ownsContext && chunkActive) {
+      if (tracesDir && !passed) {
+        try {
+          fs.mkdirSync(tracesDir, { recursive: true });
+          traceFile = slugFileName(`trace_${accountId}_${concretePath}`, ".zip");
+          await context.tracing.stopChunk({ path: path.join(tracesDir, traceFile) });
+        } catch {
+          traceFile = null;
+        }
+      } else {
+        await context.tracing.stopChunk().catch(() => {});
+      }
+    }
+
     await page.close().catch(() => {});
     if (ownsContext) {
       await context.close().catch(() => {});
     }
   }
 
-  const networkRequests = tracker.entries;
-  const sameOriginAppReqs = networkRequests.filter(
-    (n) => n.same_origin && (n.resource_type === "document" || n.resource_type === "fetch" || n.resource_type === "xhr" || (n.status || 0) >= 400)
-  );
-  const durationMs = Date.now() - started;
-  const consoleErrorsRaw = consoleLogs.filter((c) => c.type === "error");
-  const runtimeWarningMap = new Map();
-  const hardPageErrors = partitionRuntimeWarnings("pageerror", pageErrors, (e) => e, runtimeWarningRules, runtimeWarningMap);
-  const hardConsoleErrors = partitionRuntimeWarnings("console_error", consoleErrorsRaw, (e) => e.text, runtimeWarningRules, runtimeWarningMap);
-  const runtimeWarningChecks = buildRuntimeWarningChecks(runtimeWarningMap, runtimeName);
-  const serverErrors = sameOriginAppReqs.filter((n) => (n.status || 0) >= 500);
-  const failedApiCalls = sameOriginAppReqs.filter((n) => n.path.startsWith("/api/") && (n.status || 0) >= 500);
-
-  const checks = [];
-  if (navError) {
-    const unreachable = /ERR_CONNECTION_REFUSED|ECONNREFUSED|net::ERR_NAME_NOT_RESOLVED/i.test(navError);
-    checks.push({
-      label: "navigation",
-      passed: false,
-      detail: unreachable
-        ? `App at ${cleanBase} is unreachable (${navError}). Start your dev server or check the base URL.`
-        : `Navigation failed: ${navError}`,
-    });
-  } else {
-    const isEmptyListFallback404 = Boolean(
-      usedFallbackPlaceholder && (layout.isSoft404 || navStatus === 404)
-    );
-    const statusOk =
-      isEmptyListFallback404 || (navStatus > 0 && navStatus < 400 && !layout.isSoft404);
-    const effectiveConsoleErrors = isEmptyListFallback404
-      ? hardConsoleErrors.filter(
-          (e) => !/failed to load resource.*status of 404/i.test(String(e?.text || ""))
-        )
-      : hardConsoleErrors;
-    checks.push({
-      label: isEmptyListFallback404
-        ? `No test entity (parent list empty)`
-        : layout.isSoft404
-          ? `Soft 404 (HTTP ${navStatus})`
-          : `HTTP ${navStatus}`,
-      passed: statusOk,
-      warning: isEmptyListFallback404,
-      warning_kind: isEmptyListFallback404 ? "empty_list" : undefined,
-      detail: isEmptyListFallback404
-        ? `Parent list currently has no entries — fallback "${concretePath}" returned HTTP ${navStatus} as expected ("${layout.heading || "Not Found"}"). Optionally configure a fixed ID via route_params or exclude via exclude_routes in yanluo.config.json.`
-        : statusOk
-          ? `${browserLabel} loaded ${finalUrl} with HTTP ${navStatus} (${durationMs}ms)`
-          : layout.isSoft404
-            ? `404 page rendered for ${finalUrl} ("${layout.heading || "Not Found"}")`
-            : `Unexpected HTTP status ${navStatus} for ${fullUrl}`,
-    });
-    const networkFullySettled = loadState.pendingCount === 0 && loadState.activeLoadingIndicators === 0;
-    checks.push({
-      label: "Fully loaded (network & skeletons)",
-      passed: networkFullySettled,
-      detail: networkFullySettled
-        ? `All ${loadState.totalTrackedRequests} network requests completed, 0 pending requests, 0 active loading skeletons`
-        : [
-            loadState.pendingCount > 0 ? `${loadState.pendingCount} pending requests (${loadState.pendingUrls.join(", ")})` : null,
-            loadState.activeLoadingIndicators > 0
-              ? loadState.stalled
-                ? `${loadState.activeLoadingIndicators} loading skeletons/spinners stalled (network & DOM unchanged for 2.4s)`
-                : `${loadState.activeLoadingIndicators} loading skeletons/spinners still active after ${loadState.waitMs}ms`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" · "),
-    });
-    checks.push({
-      label: "No uncaught JS errors",
-      passed: hardPageErrors.length === 0,
-      detail: hardPageErrors.length === 0 ? "0 uncaught exceptions in browser" : hardPageErrors.join(" | "),
-    });
-    checks.push({
-      label: "No console errors",
-      passed: effectiveConsoleErrors.length === 0,
-      detail:
-        effectiveConsoleErrors.length === 0
-          ? "0 console.error messages"
-          : `${effectiveConsoleErrors.length} errors: ${effectiveConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ")}`,
-    });
-    for (const rw of runtimeWarningChecks) {
-      checks.push(rw);
-    }
-    checks.push({
-      label: "No 5xx server responses",
-      passed: serverErrors.length === 0,
-      detail:
-        serverErrors.length === 0
-          ? `${networkRequests.length} requests checked, 0 server errors`
-          : `${serverErrors.length}x 5xx: ${serverErrors.map((s) => `${s.method} ${s.path} (${s.status})`).join(", ")}`,
-    });
-    checks.push({
-      label: "DOM & layout check",
-      passed: layout.bodyTextLen > 0 && !layout.hasHorizontalOverflow,
-      detail:
-        layout.bodyTextLen === 0
-          ? "Empty page content rendered"
-          : layout.hasHorizontalOverflow
-            ? `Horizontal overflow detected (${layout.scrollWidth}px > ${layout.clientWidth}px)`
-            : `${viewport.width}×${viewport.height} · no overflow · ${layout.bodyTextLen} chars${layout.heading ? ` · "${layout.heading}"` : ""}`,
-    });
-  }
-
-  const hasWarning = checks.some((c) => c.warning);
-  const warningReasons = [
-    checks.some((c) => c.warning_kind === "empty_list") ? "List empty" : null,
-    runtimeWarningChecks.length > 0 ? `${runtimeName || "Runtime"} warning` : null,
-  ].filter(Boolean);
-  const passed = checks.length > 0 && checks.every((c) => c.passed);
   const screenshotUrl = screenshotFile ? `/api/browser-screenshot/${screenshotFile}` : null;
+  const traceUrl = traceFile ? `/api/browser-trace/${traceFile}` : null;
 
   return {
     ok: !navError,
@@ -1084,21 +1276,46 @@ async function runPageCheckInBrowser(browser, {
     failed_api_calls: failedApiCalls,
     screenshot_file: screenshotFile,
     screenshot_url: screenshotUrl,
+    trace_file: traceFile,
+    trace_url: traceUrl,
     discovered_links: discoveredLinks,
     error: navError,
   };
 }
 
-async function resolvePlaywrightLocator(page, target) {
+async function resolvePlaywrightLocator(page, target, { strict = false } = {}) {
   const raw = String(target || "").trim();
   if (!raw) return page.locator("body").first();
 
+  // Honor explicit Playwright disambiguators directly
+  if (/>>\s*nth=|:nth-|:first-of-type|:last-of-type|>>\s*first\b|>>\s*last\b/i.test(raw)) {
+    return page.locator(raw);
+  }
+
+  async function checkCandidate(loc, stageName) {
+    const cnt = await loc.count().catch(() => 0);
+    if (cnt === 1) return loc.first();
+    if (cnt > 1) {
+      if (strict) {
+        throw new Error(
+          `Ambiguous target "${raw}" matched ${cnt} elements (${stageName}) — use a unique data-testid, #id, or more specific label/selector (or append " >> nth=0")`
+        );
+      }
+      return loc.first();
+    }
+    return null;
+  }
+
   // 1. data-testid / id / data-slot match (common in @story specs like "dashboard-onboarded")
-  const byTestId = page.getByTestId(raw).first();
-  if ((await byTestId.count().catch(() => 0)) > 0) return byTestId;
+  let hit = await checkCandidate(page.getByTestId(raw), "data-testid");
+  if (hit) return hit;
+
   if (/^[a-zA-Z0-9_-]+$/.test(raw)) {
-    const byId = page.locator(`#${raw}, [data-slot="${raw}"], [data-yanluo-slot="${raw}"]`).first();
-    if ((await byId.count().catch(() => 0)) > 0) return byId;
+    hit = await checkCandidate(
+      page.locator(`#${raw}, [data-slot="${raw}"], [data-yanluo-slot="${raw}"]`),
+      "id/data-slot"
+    );
+    if (hit) return hit;
   }
 
   // 2. Direct CSS selector (e.g. "input[name='quiz-answer']", "main", "button", "#id", ".cls")
@@ -1110,22 +1327,30 @@ async function resolvePlaywrightLocator(page, target) {
     raw.includes(">") ||
     raw.includes(":");
   if (looksLikeCss) {
+    let byCss = null;
     try {
-      const byCss = page.locator(raw).first();
-      if ((await byCss.count().catch(() => 0)) > 0) return byCss;
+      byCss = page.locator(raw);
     } catch {}
+    if (byCss) {
+      hit = await checkCandidate(byCss, "CSS selector");
+      if (hit) return hit;
+    }
   }
 
   // 3. Semantic ARIA / text fallback
-  const byRoleBtn = page.getByRole("button", { name: raw }).first();
-  if ((await byRoleBtn.count().catch(() => 0)) > 0) return byRoleBtn;
-  const byRoleLink = page.getByRole("link", { name: raw }).first();
-  if ((await byRoleLink.count().catch(() => 0)) > 0) return byRoleLink;
-  const byLabel = page.getByLabel(raw).first();
-  if ((await byLabel.count().catch(() => 0)) > 0) return byLabel;
-  const byPlaceholder = page.getByPlaceholder(raw).first();
-  if ((await byPlaceholder.count().catch(() => 0)) > 0) return byPlaceholder;
-  return page.getByText(raw).first();
+  hit = await checkCandidate(page.getByRole("button", { name: raw }), 'role="button"');
+  if (hit) return hit;
+  hit = await checkCandidate(page.getByRole("link", { name: raw }), 'role="link"');
+  if (hit) return hit;
+  hit = await checkCandidate(page.getByLabel(raw), "label");
+  if (hit) return hit;
+  hit = await checkCandidate(page.getByPlaceholder(raw), "placeholder");
+  if (hit) return hit;
+
+  const byText = page.getByText(raw);
+  hit = await checkCandidate(byText, "text");
+  if (hit) return hit;
+  return byText.first();
 }
 
 async function waitUntilCondition(checkFn, timeoutMs = 4000, intervalMs = 150) {
@@ -1155,22 +1380,26 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
     await waitForPageFullyLoaded(page, tracker, { quietMs: 500, maxWaitMs: 8000 });
     detail = `Locale -> ${step.locale}`;
   } else if (step.kind === "fill") {
-    const loc = await resolvePlaywrightLocator(page, step.target);
+    const loc = await resolvePlaywrightLocator(page, step.target, { strict: true });
     await loc.fill(String(step.value), { timeout: 6000 });
     detail = `fill ${step.target} = "${step.value}"`;
   } else if (step.kind === "select") {
-    const loc = await resolvePlaywrightLocator(page, step.target);
+    const loc = await resolvePlaywrightLocator(page, step.target, { strict: true });
     await loc.selectOption(String(step.value), { timeout: 6000 });
     detail = `select ${step.target} = ${step.value}`;
   } else if (step.kind === "check") {
-    const loc = await resolvePlaywrightLocator(page, step.target);
+    const loc = await resolvePlaywrightLocator(page, step.target, { strict: true });
     if (step.checked) await loc.check({ timeout: 6000 });
     else await loc.uncheck({ timeout: 6000 });
     detail = `${step.checked ? "check" : "uncheck"} ${step.target}`;
+  } else if (step.kind === "uncheck") {
+    const loc = await resolvePlaywrightLocator(page, step.target, { strict: true });
+    await loc.uncheck({ timeout: 6000 });
+    detail = `uncheck ${step.target}`;
   } else if (step.kind === "click") {
     const prevUrl = page.url();
     const beforeReqs = tracker.getTotalTracked();
-    const loc = await resolvePlaywrightLocator(page, step.target);
+    const loc = await resolvePlaywrightLocator(page, step.target, { strict: true });
     await loc.click({ timeout: 6000 });
     await page.waitForTimeout(350);
     if (page.url() !== prevUrl || tracker.getTotalTracked() > beforeReqs) {
@@ -1186,6 +1415,59 @@ async function executeSingleStoryStep(page, tracker, cleanBase, rawStep, vars, n
   } else if (step.kind === "wait_ms") {
     await page.waitForTimeout(Math.min(step.ms || 200, 3000));
     detail = `wait ${step.ms}ms`;
+  } else if (step.kind === "mock_api") {
+    const expectedMethod = step.method ? String(step.method).trim().toUpperCase() : "*";
+    const expectedPath = String(step.path || "").trim();
+    const mockStatus = Number(step.status || 200);
+    const networkError = step.network_error ? String(step.network_error).trim() : null;
+    let bodyStr = mockStatus === 204 ? "" : "{}";
+    if (step.body_json !== undefined && step.body_json !== null && String(step.body_json).trim() !== "") {
+      bodyStr =
+        typeof step.body_json === "string"
+          ? relaxJsObjectToJson(step.body_json)
+          : JSON.stringify(step.body_json);
+    }
+
+    await page.route("**/*", async (route) => {
+      const req = route.request();
+      const methodMatches =
+        !expectedMethod || expectedMethod === "*" || req.method().toUpperCase() === expectedMethod;
+      let reqPath = req.url();
+      try {
+        const u = new URL(req.url());
+        reqPath = u.pathname + u.search;
+      } catch {}
+      const pathMatches = /^https?:\/\//i.test(expectedPath)
+        ? req.url() === expectedPath || req.url().startsWith(expectedPath)
+        : apiPathMatches(reqPath, expectedPath);
+      if (!methodMatches || !pathMatches) {
+        await route.fallback();
+        return;
+      }
+      if (networkError === "timeout") {
+        await route.abort("timedout");
+      } else if (networkError) {
+        await route.abort("failed");
+      } else {
+        await route.fulfill({
+          status: mockStatus,
+          contentType: "application/json",
+          body: bodyStr,
+        });
+      }
+    });
+
+    if (networkError === "timeout") {
+      navState.mockedNetErrors?.add("ERR_TIMED_OUT");
+    } else if (networkError) {
+      navState.mockedNetErrors?.add("ERR_FAILED");
+    } else if (mockStatus >= 400) {
+      navState.mockedErrorStatuses?.add(mockStatus);
+    }
+
+    detail = networkError
+      ? `Mocked ${expectedMethod} ${expectedPath} -> ${networkError}`
+      : `Mocked ${expectedMethod} ${expectedPath} -> HTTP ${mockStatus}`;
   } else if (step.kind === "expect") {
     const a = step.assertion;
     if (a.check === "text") {
@@ -1334,6 +1616,9 @@ async function runStoryInBrowser(browser, {
   storageState = null,
   viewport = { width: 1280, height: 800 },
   screenshotsDir,
+  tracesDir = null,
+  hooks = null,
+  projectRoot = null,
   browserLabel = "Chromium",
   liveStream = false,
   runId = "",
@@ -1358,6 +1643,11 @@ async function runStoryInBrowser(browser, {
     authHeaders,
     storageState,
   });
+  let tracingActive = false;
+  try {
+    await context.tracing.start({ screenshots: true, snapshots: true, sources: false, title: story.title || story.id });
+    tracingActive = true;
+  } catch {}
   const page = await context.newPage();
   await isolateDevHmrSockets(page);
 
@@ -1418,156 +1708,259 @@ async function runStoryInBrowser(browser, {
     pushLiveSnapshot(true);
   });
 
-  const navState = { status: 0 };
+  const navState = {
+    status: 0,
+    mockedNetErrors: new Set(),
+    mockedErrorStatuses: new Set(),
+  };
   let navError = null;
+  let beforeHookFailure = null;
   let finalUrl = fullUrl;
   let screenshotFile = null;
+  let traceFile = null;
+  let durationMs = 0;
+  let runtimeWarningMap = new Map();
+  let hardPageErrors = [];
+  let checks = [];
+  let hasWarning = false;
+  let warningReasons = [];
+  let passed = false;
+
+  const hookTimeoutMs = Number(hooks?.timeout_ms) > 0 ? Number(hooks.timeout_ms) : 30000;
+  const hookEnv = {
+    YANLUO_STORY_ID: String(story?.id || ""),
+    YANLUO_STORY_TITLE: String(story?.title || ""),
+    YANLUO_BASE_URL: cleanBase,
+  };
 
   try {
     pushLiveSnapshot(true);
-    const startsWithNavigate = story.steps?.[0]?.kind === "navigate";
-    if (!startsWithNavigate) {
-      const resp = await page.goto(fullUrl, { waitUntil: "load", timeout: 30000 });
-      navState.status = resp ? resp.status() : 200;
-      await waitForPageFullyLoaded(page, tracker, { quietMs: 600, maxWaitMs: 12000 });
-      await screencast.captureNow?.();
-    }
 
-    for (let i = 0; i < (story.steps || []).length; i++) {
-      const step = story.steps[i];
-      currentPhase = `Step ${i + 1}/${story.steps.length}: ${step.kind}`;
+    if (hooks?.before_story && String(hooks.before_story).trim()) {
+      currentPhase = "Hook: before_story";
       pushLiveSnapshot(true);
-      let ok = true;
-      let detail = "";
-      try {
-        const res = await executeSingleStoryStep(page, tracker, cleanBase, step, storyVars, navState);
-        ok = res.ok;
-        detail = res.detail;
-      } catch (e) {
-        ok = false;
-        detail = String(e?.message || e).replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0];
+      const hookRes = runStoryHook(projectRoot, "before_story", hooks.before_story, hookTimeoutMs, hookEnv);
+      if (!hookRes.ok) {
+        beforeHookFailure = {
+          label: "before_story hook",
+          passed: false,
+          detail: hookRes.detail,
+        };
       }
-      stepResults.push({ label: `${i + 1}. ${step.kind}`, passed: ok, detail });
-      await screencast.captureNow?.();
     }
 
-    finalUrl = page.url();
-    if (screenshotsDir) {
-      fs.mkdirSync(screenshotsDir, { recursive: true });
-      screenshotFile = slugFileName(`story_${story.id}`);
-      await page.screenshot({ path: path.join(screenshotsDir, screenshotFile), fullPage: false, timeout: 6000 }).catch(() => {
-        screenshotFile = null;
-      });
+    if (!beforeHookFailure) {
+      const steps = Array.isArray(story.steps) ? story.steps : [];
+      let stepIndex = 0;
+
+      // Register leading mock_api steps BEFORE initial navigation so load-time API calls are intercepted
+      while (stepIndex < steps.length && steps[stepIndex]?.kind === "mock_api") {
+        const step = steps[stepIndex];
+        currentPhase = `Step ${stepIndex + 1}/${steps.length}: ${step.kind}`;
+        pushLiveSnapshot(true);
+        let ok = true;
+        let detail = "";
+        try {
+          const res = await executeSingleStoryStep(page, tracker, cleanBase, step, storyVars, navState);
+          ok = res.ok;
+          detail = res.detail;
+        } catch (e) {
+          ok = false;
+          detail = String(e?.message || e).replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0];
+        }
+        stepResults.push({ label: `${stepIndex + 1}. ${step.kind}`, passed: ok, detail });
+        stepIndex++;
+      }
+
+      const startsWithNavigate = steps[stepIndex]?.kind === "navigate";
+      if (!startsWithNavigate) {
+        const resp = await page.goto(fullUrl, { waitUntil: "load", timeout: 30000 });
+        navState.status = resp ? resp.status() : 200;
+        await waitForPageFullyLoaded(page, tracker, { quietMs: 600, maxWaitMs: 12000 });
+        await screencast.captureNow?.();
+      }
+
+      for (let i = stepIndex; i < steps.length; i++) {
+        const step = steps[i];
+        currentPhase = `Step ${i + 1}/${steps.length}: ${step.kind}`;
+        pushLiveSnapshot(true);
+        let ok = true;
+        let detail = "";
+        try {
+          const res = await executeSingleStoryStep(page, tracker, cleanBase, step, storyVars, navState);
+          ok = res.ok;
+          detail = res.detail;
+        } catch (e) {
+          ok = false;
+          detail = String(e?.message || e).replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0];
+        }
+        stepResults.push({ label: `${i + 1}. ${step.kind}`, passed: ok, detail });
+        await screencast.captureNow?.();
+      }
+
+      finalUrl = page.url();
+      if (screenshotsDir) {
+        fs.mkdirSync(screenshotsDir, { recursive: true });
+        screenshotFile = slugFileName(`story_${story.id}`);
+        await page.screenshot({ path: path.join(screenshotsDir, screenshotFile), fullPage: false, timeout: 6000 }).catch(() => {
+          screenshotFile = null;
+        });
+      }
     }
   } catch (err) {
     navError = String(err?.message || err).replace(/\x1b\[[0-9;]*m/g, "");
   } finally {
     // Guaranteed @cleanup in finally block (also runs when steps fail!)
-    const cleanupList = Array.isArray(story.cleanup) ? story.cleanup : [];
-    for (let ci = 0; ci < cleanupList.length; ci++) {
-      const cl = cleanupList[ci];
-      currentPhase = `Cleanup ${ci + 1}/${cleanupList.length}`;
-      pushLiveSnapshot(true);
-      if (cl.kind === "api") {
-        const resolvedPath = interpolateStoryTemplate(cl.path || "", storyVars);
-        const resolvedBody = cl.body_json ? interpolateStoryTemplate(cl.body_json, storyVars) : null;
-        const unresolved = [
-          ...findUnresolvedTemplates(resolvedPath),
-          ...(resolvedBody ? findUnresolvedTemplates(resolvedBody) : []),
-        ];
-        if (unresolved.length > 0) {
-          cleanupResults.push({
-            label: `Cleanup ${ci + 1} (API)`,
-            passed: true,
-            detail: `Skipped — variable(s) ${unresolved.join(", ")} were not produced during the story run`,
-          });
-          continue;
-        }
-        const t0 = Date.now();
-        try {
-          const targetUrl = resolvedPath.startsWith("http")
-            ? resolvedPath
-            : `${cleanBase}${resolvedPath.startsWith("/") ? "" : "/"}${resolvedPath}`;
-          const method = String(cl.method || "DELETE").toUpperCase();
-          const hdrs = sameOrigin(targetUrl, cleanBase) ? { ...(authHeaders || {}) } : {};
-          const fetchOpts = { method, headers: hdrs };
-          if (resolvedBody) {
-            hdrs["content-type"] = hdrs["content-type"] || "application/json";
-            fetchOpts.data = resolvedBody;
+    if (!beforeHookFailure) {
+      const cleanupList = Array.isArray(story.cleanup) ? story.cleanup : [];
+      for (let ci = 0; ci < cleanupList.length; ci++) {
+        const cl = cleanupList[ci];
+        currentPhase = `Cleanup ${ci + 1}/${cleanupList.length}`;
+        pushLiveSnapshot(true);
+        if (cl.kind === "api") {
+          const resolvedPath = interpolateStoryTemplate(cl.path || "", storyVars);
+          const resolvedBody = cl.body_json ? interpolateStoryTemplate(cl.body_json, storyVars) : null;
+          const unresolved = [
+            ...findUnresolvedTemplates(resolvedPath),
+            ...(resolvedBody ? findUnresolvedTemplates(resolvedBody) : []),
+          ];
+          if (unresolved.length > 0) {
+            cleanupResults.push({
+              label: `Cleanup ${ci + 1} (API)`,
+              passed: true,
+              detail: `Skipped — variable(s) ${unresolved.join(", ")} were not produced during the story run`,
+            });
+            continue;
           }
-          const resp = await context.request.fetch(targetUrl, fetchOpts);
-          const st = resp.status();
-          const expStatus = cl.expected_status ? Number(cl.expected_status) : null;
-          const ok = expStatus ? st === expStatus : st >= 200 && st < 300;
-          cleanupResults.push({
-            label: `Cleanup ${ci + 1} (API)`,
-            passed: ok,
-            detail: `${method} ${resolvedPath} -> HTTP ${st} (${Date.now() - t0}ms)${!ok && expStatus ? ` · expected ${expStatus}` : ""}`,
-          });
-        } catch (e) {
-          cleanupResults.push({
-            label: `Cleanup ${ci + 1} (API)`,
-            passed: false,
-            detail: `Cleanup failed: ${String(e?.message || e).split("\n")[0]}`,
-          });
+          const t0 = Date.now();
+          try {
+            const targetUrl = resolvedPath.startsWith("http")
+              ? resolvedPath
+              : `${cleanBase}${resolvedPath.startsWith("/") ? "" : "/"}${resolvedPath}`;
+            const method = String(cl.method || "DELETE").toUpperCase();
+            const hdrs = sameOrigin(targetUrl, cleanBase) ? { ...(authHeaders || {}) } : {};
+            const fetchOpts = { method, headers: hdrs };
+            if (resolvedBody) {
+              hdrs["content-type"] = hdrs["content-type"] || "application/json";
+              fetchOpts.data = resolvedBody;
+            }
+            const resp = await context.request.fetch(targetUrl, fetchOpts);
+            const st = resp.status();
+            const expStatus = cl.expected_status ? Number(cl.expected_status) : null;
+            const ok = expStatus ? st === expStatus : st >= 200 && st < 300;
+            cleanupResults.push({
+              label: `Cleanup ${ci + 1} (API)`,
+              passed: ok,
+              detail: `${method} ${resolvedPath} -> HTTP ${st} (${Date.now() - t0}ms)${!ok && expStatus ? ` · expected ${expStatus}` : ""}`,
+            });
+          } catch (e) {
+            cleanupResults.push({
+              label: `Cleanup ${ci + 1} (API)`,
+              passed: false,
+              detail: `Cleanup failed: ${String(e?.message || e).split("\n")[0]}`,
+            });
+          }
+        } else if (cl.kind === "ui" && cl.step) {
+          const interpolated = interpolateStepObject(cl.step, storyVars);
+          const unresolved = findUnresolvedTemplates(interpolated);
+          if (unresolved.length > 0) {
+            cleanupResults.push({
+              label: `Cleanup ${ci + 1} (${cl.step.kind})`,
+              passed: true,
+              detail: `Skipped — variable(s) ${unresolved.join(", ")} not available`,
+            });
+            continue;
+          }
+          try {
+            const res = await executeSingleStoryStep(page, tracker, cleanBase, interpolated, storyVars, navState);
+            cleanupResults.push({
+              label: `Cleanup ${ci + 1} (${cl.step.kind})`,
+              passed: res.ok,
+              detail: res.detail,
+            });
+          } catch (e) {
+            cleanupResults.push({
+              label: `Cleanup ${ci + 1} (${cl.step.kind})`,
+              passed: false,
+              detail: String(e?.message || e).replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0],
+            });
+          }
+          await screencast.captureNow?.();
         }
-      } else if (cl.kind === "ui" && cl.step) {
-        const interpolated = interpolateStepObject(cl.step, storyVars);
-        const unresolved = findUnresolvedTemplates(interpolated);
-        if (unresolved.length > 0) {
-          cleanupResults.push({
-            label: `Cleanup ${ci + 1} (${cl.step.kind})`,
-            passed: true,
-            detail: `Skipped — variable(s) ${unresolved.join(", ")} not available`,
-          });
-          continue;
-        }
-        try {
-          const res = await executeSingleStoryStep(page, tracker, cleanBase, interpolated, storyVars, navState);
-          cleanupResults.push({
-            label: `Cleanup ${ci + 1} (${cl.step.kind})`,
-            passed: res.ok,
-            detail: res.detail,
-          });
-        } catch (e) {
-          cleanupResults.push({
-            label: `Cleanup ${ci + 1} (${cl.step.kind})`,
-            passed: false,
-            detail: String(e?.message || e).replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0],
-          });
-        }
-        await screencast.captureNow?.();
+      }
+    }
+
+    // Always run after_story teardown hook in finally after @cleanup
+    if (hooks?.after_story && String(hooks.after_story).trim()) {
+      currentPhase = "Hook: after_story";
+      pushLiveSnapshot(true);
+      const afterRes = runStoryHook(projectRoot, "after_story", hooks.after_story, hookTimeoutMs, hookEnv);
+      if (!afterRes.ok) {
+        cleanupResults.push({
+          label: "after_story hook",
+          passed: false,
+          detail: afterRes.detail,
+        });
       }
     }
 
     await screencast.stop();
+
+    const navStatus = navState.status;
+    durationMs = Date.now() - started;
+    const consoleErrorsRaw = consoleLogs.filter((c) => c.type === "error");
+    runtimeWarningMap = new Map();
+    hardPageErrors = partitionRuntimeWarnings("pageerror", pageErrors, (e) => e, runtimeWarningRules, runtimeWarningMap);
+    const hardConsoleErrorsRaw = partitionRuntimeWarnings("console_error", consoleErrorsRaw, (e) => e.text, runtimeWarningRules, runtimeWarningMap);
+    const hardConsoleErrors = hardConsoleErrorsRaw.filter((e) => {
+      const txt = String(e?.text || "");
+      if (!/^Failed to load resource:/i.test(txt)) return true;
+      for (const netCode of navState.mockedNetErrors) {
+        if (txt.includes(`net::${netCode}`)) return false;
+      }
+      for (const st of navState.mockedErrorStatuses) {
+        if (new RegExp(`status of ${st}\\b`, "i").test(txt)) return false;
+      }
+      return true;
+    });
+    const runtimeWarningChecks = buildRuntimeWarningChecks(runtimeWarningMap, runtimeName);
+    checks = beforeHookFailure
+      ? [beforeHookFailure, ...cleanupResults]
+      : navError
+        ? [{ label: "navigation", passed: false, detail: navError }, ...cleanupResults]
+        : [
+            { label: `HTTP ${navStatus}`, passed: navStatus > 0 && navStatus < 400, detail: `Status ${navStatus} (${durationMs}ms)` },
+            ...stepResults,
+            ...cleanupResults,
+            { label: "No uncaught JS errors", passed: hardPageErrors.length === 0, detail: hardPageErrors.length === 0 ? "0 errors" : hardPageErrors.join(" | ") },
+            { label: "No console errors", passed: hardConsoleErrors.length === 0, detail: hardConsoleErrors.length === 0 ? "0 console.error" : hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ") },
+            ...runtimeWarningChecks,
+          ];
+    hasWarning = checks.some((c) => c.warning);
+    warningReasons = runtimeWarningChecks.length > 0 ? [`${runtimeName || "Runtime"} warning`] : [];
+    passed = checks.length > 0 && checks.every((c) => c.passed);
+
+    // Save Playwright trace.zip automatically on failure; zero disk clutter on passing runs
+    if (tracingActive) {
+      if (tracesDir && !passed) {
+        try {
+          fs.mkdirSync(tracesDir, { recursive: true });
+          traceFile = slugFileName(`trace_story_${story.id}`, ".zip");
+          await context.tracing.stop({ path: path.join(tracesDir, traceFile) });
+        } catch {
+          traceFile = null;
+        }
+      } else {
+        await context.tracing.stop().catch(() => {});
+      }
+    }
+
     await page.close().catch(() => {});
     await context.close().catch(() => {});
   }
 
-  const navStatus = navState.status;
-  const durationMs = Date.now() - started;
-  const consoleErrorsRaw = consoleLogs.filter((c) => c.type === "error");
-  const runtimeWarningMap = new Map();
-  const hardPageErrors = partitionRuntimeWarnings("pageerror", pageErrors, (e) => e, runtimeWarningRules, runtimeWarningMap);
-  const hardConsoleErrors = partitionRuntimeWarnings("console_error", consoleErrorsRaw, (e) => e.text, runtimeWarningRules, runtimeWarningMap);
-  const runtimeWarningChecks = buildRuntimeWarningChecks(runtimeWarningMap, runtimeName);
-  const checks = navError
-    ? [{ label: "navigation", passed: false, detail: navError }, ...cleanupResults]
-    : [
-        { label: `HTTP ${navStatus}`, passed: navStatus > 0 && navStatus < 400, detail: `Status ${navStatus} (${durationMs}ms)` },
-        ...stepResults,
-        ...cleanupResults,
-        { label: "No uncaught JS errors", passed: hardPageErrors.length === 0, detail: hardPageErrors.length === 0 ? "0 errors" : hardPageErrors.join(" | ") },
-        { label: "No console errors", passed: hardConsoleErrors.length === 0, detail: hardConsoleErrors.length === 0 ? "0 console.error" : hardConsoleErrors.slice(0, 2).map((e) => e.text).join(" | ") },
-        ...runtimeWarningChecks,
-      ];
-  const hasWarning = checks.some((c) => c.warning);
-  const warningReasons = runtimeWarningChecks.length > 0 ? [`${runtimeName || "Runtime"} warning`] : [];
-  const passed = checks.length > 0 && checks.every((c) => c.passed);
-
   return {
-    ok: !navError,
+    ok: !navError && !beforeHookFailure,
     passed,
     warning: hasWarning,
     warning_reasons: warningReasons,
@@ -1584,7 +1977,7 @@ async function runStoryInBrowser(browser, {
     url: fullUrl,
     final_url: finalUrl,
     route: initialPath,
-    status: navStatus,
+    status: navState.status,
     title: story.title,
     duration_ms: durationMs,
     viewport,
@@ -1594,7 +1987,9 @@ async function runStoryInBrowser(browser, {
     network_requests: tracker.entries.slice(0, 120),
     screenshot_file: screenshotFile,
     screenshot_url: screenshotFile ? `/api/browser-screenshot/${screenshotFile}` : null,
-    error: navError,
+    trace_file: traceFile,
+    trace_url: traceFile ? `/api/browser-trace/${traceFile}` : null,
+    error: navError || beforeHookFailure?.detail || null,
   };
 }
 
@@ -1845,6 +2240,8 @@ async function main() {
       : ["chromium"];
   const runtimeWarningRules = (manifest.runtime?.warning_rules || []).filter((r) => r && r.enabled !== false);
   const runtimeName = manifest.runtime?.name || "";
+  const hooks = manifest?.config?.hooks || {};
+  const tracesDir = args.tracesDir || null;
 
   // Mode 1: Single interactive Browser run from Workbench (supports Chromium, Firefox & WebKit/Safari!)
   if (args.singleJson) {
@@ -1941,6 +2338,8 @@ async function main() {
             network_requests: [],
             screenshot_file: null,
             screenshot_url: null,
+            trace_file: null,
+            trace_url: null,
             error: authFailureError,
           };
         } else {
@@ -1956,6 +2355,9 @@ async function main() {
             storageState: selectedStorageState,
             viewport,
             screenshotsDir: args.screenshotsDir,
+            tracesDir,
+            hooks,
+            projectRoot,
             browserLabel: label,
             liveStream: args.liveStream,
             runId: args.runId || "",
@@ -1972,6 +2374,7 @@ async function main() {
           authHeaders: req.auth_headers || null,
           viewport,
           screenshotsDir: args.screenshotsDir,
+          tracesDir,
           browserLabel: label,
           liveStream: args.liveStream,
           runId: args.runId || "",
@@ -2022,20 +2425,54 @@ async function main() {
     const perBrowserResults = new Array(targets.length);
     const idSuffix = configuredBrowsers.length > 1 && browserId !== "chromium" ? `::${browserId}` : "";
 
-    const guestContext = await createAuthContext(browser, {
-      baseUrl: defaultBaseUrl,
-      viewport: { width: 1280, height: 800 },
-    });
-    const authContext = primaryAuth
-      ? await createAuthContext(browser, {
-          baseUrl: defaultBaseUrl,
-          viewport: { width: 1280, height: 800 },
-          authHeaders: primaryAuth.headers,
-          storageState: primaryAuth.storageState || null,
-        })
-      : null;
+    const cfgConc = Number(browserCfg?.concurrency || 4);
+    const concurrency = Math.min(Math.max(1, Math.min(6, cfgConc)), Math.max(1, targets.length));
 
-    const runTargetAtIndex = async (idx) => {
+    // Dedicated BrowserContext pool per parallel worker so Playwright tracing chunks never collide!
+    const createdWorkerContexts = [];
+    const makeWorkerSlot = () => {
+      let guestHolder = null;
+      let authHolder = null;
+      return {
+        async getContext(useAuth) {
+          if (useAuth && primaryAuth) {
+            if (!authHolder) {
+              const ctx = await createAuthContext(browser, {
+                baseUrl: defaultBaseUrl,
+                viewport: { width: 1280, height: 800 },
+                authHeaders: primaryAuth.headers,
+                storageState: primaryAuth.storageState || null,
+              });
+              let tracingStarted = false;
+              try {
+                await ctx.tracing.start({ screenshots: true, snapshots: true, sources: false });
+                tracingStarted = true;
+              } catch {}
+              authHolder = { context: ctx, tracingStarted };
+              createdWorkerContexts.push(authHolder);
+            }
+            return authHolder;
+          }
+          if (!guestHolder) {
+            const ctx = await createAuthContext(browser, {
+              baseUrl: defaultBaseUrl,
+              viewport: { width: 1280, height: 800 },
+            });
+            let tracingStarted = false;
+            try {
+              await ctx.tracing.start({ screenshots: true, snapshots: true, sources: false });
+              tracingStarted = true;
+            } catch {}
+            guestHolder = { context: ctx, tracingStarted };
+            createdWorkerContexts.push(guestHolder);
+          }
+          return guestHolder;
+        },
+      };
+    };
+    const workerSlots = Array.from({ length: concurrency }, () => makeWorkerSlot());
+
+    const runTargetAtIndex = async (idx, workerSlot) => {
       const t = targets[idx];
       let r;
 
@@ -2089,10 +2526,12 @@ async function main() {
             network_requests: [],
             screenshot_file: null,
             screenshot_url: null,
+            trace_file: null,
+            trace_url: null,
             error: authError,
           };
         } else {
-          // Each story runs in its own isolated BrowserContext (never sharing guestContext/authContext)
+          // Each story runs in its own isolated BrowserContext (never sharing worker page contexts)
           r = await runStoryInBrowser(browser, {
             baseUrl: defaultBaseUrl,
             story: t.story,
@@ -2104,6 +2543,9 @@ async function main() {
             storageState: storyStorageState,
             viewport: { width: 1280, height: 800 },
             screenshotsDir: args.screenshotsDir,
+            tracesDir,
+            hooks,
+            projectRoot,
             browserLabel,
             runtimeWarningRules,
             runtimeName,
@@ -2113,12 +2555,11 @@ async function main() {
         const useAuth = Boolean(
           t.isAuthed &&
             primaryAuth &&
-            authContext &&
             accountAppliesToRoute(primaryAuth.account, t.route)
         );
         const accountId = useAuth ? primaryAuth.account.id : "guest";
         const authHeaders = useAuth ? primaryAuth.headers : null;
-        const sharedContext = useAuth ? authContext : guestContext;
+        const ctxHolder = await workerSlot.getContext(useAuth);
 
         r = await runPageCheckInBrowser(browser, {
           baseUrl: defaultBaseUrl,
@@ -2127,8 +2568,10 @@ async function main() {
           authHeaders,
           viewport: { width: 1280, height: 800 },
           screenshotsDir: args.screenshotsDir,
+          tracesDir,
           browserLabel,
-          sharedContext,
+          sharedContext: ctxHolder.context,
+          chunkTracing: ctxHolder.tracingStarted,
           usedFallbackPlaceholder: Boolean(t.usedFallbackPlaceholder),
           runtimeWarningRules,
           runtimeName,
@@ -2196,6 +2639,8 @@ async function main() {
               layout: r.layout || null,
               screenshot_file: r.screenshot_file,
               screenshot_url: r.screenshot_url,
+              trace_file: r.trace_file || null,
+              trace_url: r.trace_url || null,
               console_logs: r.console_logs,
               network_requests: r.network_requests,
             },
@@ -2213,21 +2658,19 @@ async function main() {
     };
 
     try {
-      const cfgConc = Number(browserCfg?.concurrency || 4);
-      const concurrency = Math.min(Math.max(1, Math.min(6, cfgConc)), Math.max(1, targets.length));
-
       const runBatch = async (indices) => {
         if (indices.length === 0) return;
         let cursor = 0;
         const wCount = Math.min(concurrency, indices.length);
-        async function worker() {
+        async function worker(workerIdx) {
+          const slot = workerSlots[workerIdx];
           while (true) {
             const pos = cursor++;
             if (pos >= indices.length) break;
-            await runTargetAtIndex(indices[pos]);
+            await runTargetAtIndex(indices[pos], slot);
           }
         }
-        await Promise.all(Array.from({ length: wCount }, () => worker()));
+        await Promise.all(Array.from({ length: wCount }, (_, wIdx) => worker(wIdx)));
       };
 
       const phase1Indices = [];
@@ -2317,8 +2760,12 @@ async function main() {
 
       await runBatch(phase2Indices);
     } finally {
-      await guestContext.close().catch(() => {});
-      if (authContext) await authContext.close().catch(() => {});
+      for (const holder of createdWorkerContexts) {
+        if (holder.tracingStarted) {
+          await holder.context.tracing.stop().catch(() => {});
+        }
+        await holder.context.close().catch(() => {});
+      }
       await browser.close().catch(() => {});
     }
 
@@ -2349,9 +2796,13 @@ export {
   matchHrefToRoutePattern,
   matchesRoutePattern,
   materializeBrowserRoute,
+  parseArgs,
   parseDynamicSegment,
+  relaxJsObjectToJson,
   resolveInitialStoryRoute,
+  resolvePlaywrightLocator,
   resolveStoryAuthForRole,
+  runStoryHook,
 };
 
 function isMainModule(metaUrl) {

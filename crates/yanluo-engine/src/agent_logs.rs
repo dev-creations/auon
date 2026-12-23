@@ -28,6 +28,8 @@ pub struct AgentFailureItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screenshot_file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub repro_command: Option<String>,
 }
 
@@ -71,6 +73,17 @@ fn screenshot_from_result(r: &BranchExecutionResult) -> Option<String> {
             .as_ref()
             .and_then(|d| d.get("screenshot_file"))
             .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    })
+}
+
+fn trace_file_from_result(r: &BranchExecutionResult) -> Option<String> {
+    r.trace.iter().find_map(|t| {
+        t.data
+            .as_ref()
+            .and_then(|d| d.get("trace_file"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
     })
 }
@@ -145,6 +158,7 @@ pub fn write_run_logs(
                 blame: format!("{:?}", d.blame),
                 failed_checks: vec![d.message.clone()],
                 screenshot_file: None,
+                trace_file: None,
                 repro_command: Some("yanluo check . --json".to_string()),
             });
         }
@@ -174,6 +188,7 @@ pub fn write_run_logs(
                             .unwrap_or_else(|| "FAIL".to_string()),
                         failed_checks: failed_list,
                         screenshot_file: screenshot_from_result(r),
+                        trace_file: trace_file_from_result(r),
                         repro_command: repro_cmd_for_result(eng, r),
                     });
                 }
@@ -269,6 +284,21 @@ pub fn write_run_logs(
             }
             if let Some(shot) = &f.screenshot_file {
                 let _ = writeln!(md, "- **Screenshot:** `{shot}`");
+            }
+            if let Some(tf) = &f.trace_file {
+                let trace_path =
+                    if Path::new(tf).is_absolute() || tf.contains('/') || tf.contains('\\') {
+                        tf.clone()
+                    } else {
+                        crate::driver_runner::browser_traces_dir(project_root)
+                            .join(tf)
+                            .display()
+                            .to_string()
+                    };
+                let _ = writeln!(
+                    md,
+                    "- **Trace:** `{trace_path}` (`npx playwright show-trace {trace_path}`)"
+                );
             }
             if let Some(cmd) = &f.repro_command {
                 let _ = writeln!(md, "- **Repro:** `{cmd}`");
@@ -436,6 +466,69 @@ mod tests {
         assert_eq!(last_run.failed_checks, 2);
         assert!(last_run.failures.iter().any(|f| f.scenario_id == "story_checkout" && f.engine == "story"));
         assert!(last_run.failures.iter().any(|f| f.scenario_id == "ext_physics" && f.engine == "external"));
+
+        // 5. Browser failure with Playwright trace_file is emitted in last-run.json & failures.md
+        state.browser_report = Some(DriverVerificationReport {
+            driver: "browser-e2e".into(),
+            passed: false,
+            total_branches: 1,
+            passed_branches: 0,
+            failed_branches: 1,
+            results: vec![BranchExecutionResult {
+                scenario_id: "browser_story::story_checkout".into(),
+                flow_id: "story_checkout".into(),
+                component: "Checkout Story".into(),
+                outcome: "E2E Story · Chromium (user)".into(),
+                passed: false,
+                blame: Some(yanluo_ir::BlameLayer::BrowserDefect),
+                duration_ms: 310,
+                observed: yanluo_driver_proto::ObservedUiState {
+                    route: "app/checkout/page.tsx".into(),
+                    ..Default::default()
+                },
+                checks: vec![yanluo_driver_proto::OracleCheck {
+                    label: "expect text".into(),
+                    passed: false,
+                    detail: "Missing confirmation".into(),
+                }],
+                trace: vec![yanluo_driver_proto::TraceEvent {
+                    at_ms: 310,
+                    flow_id: Some("story_checkout".into()),
+                    phase: "async".into(),
+                    kind: "browser_run".into(),
+                    message: "Chromium run failed".into(),
+                    data: Some(serde_json::json!({
+                        "screenshot_file": "story_checkout.png",
+                        "trace_file": "story_checkout_trace.zip",
+                        "trace_url": "/api/browser-trace/story_checkout_trace.zip"
+                    })),
+                }],
+            }],
+        });
+        let trace_paths = write_run_logs(&dir, &state, "ci", 350)
+            .unwrap()
+            .expect("trace logs written");
+        let trace_md = std::fs::read_to_string(&trace_paths.failures_md).unwrap();
+        assert!(
+            trace_md.contains("story_checkout_trace.zip"),
+            "failures.md should contain trace filename:\n{trace_md}"
+        );
+        assert!(
+            trace_md.contains("npx playwright show-trace"),
+            "failures.md should include show-trace hint:\n{trace_md}"
+        );
+        let trace_last_run: AgentLastRunLog =
+            serde_json::from_str(&std::fs::read_to_string(&trace_paths.last_run_json).unwrap())
+                .unwrap();
+        let browser_fail = trace_last_run
+            .failures
+            .iter()
+            .find(|f| f.scenario_id == "browser_story::story_checkout")
+            .expect("browser failure present");
+        assert_eq!(
+            browser_fail.trace_file.as_deref(),
+            Some("story_checkout_trace.zip")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -328,20 +328,263 @@ function findMatchingApiRoute(routes, spec) {
   return catchAllMatch;
 }
 
-function lookupJsonFieldPath(obj, fieldPath) {
-  if (obj === null || obj === undefined || typeof obj !== "object") return undefined;
+function hasForbiddenJsonSegment(fieldPath) {
   const raw = String(fieldPath || "").trim();
-  if (!raw) return undefined;
+  if (!raw) return true;
+  return raw.split(".").some((seg) => !seg || FORBIDDEN_JSON_KEYS.has(seg));
+}
+
+function resolveJsonPathRaw(obj, fieldPath) {
+  if (obj === null || obj === undefined || typeof obj !== "object") {
+    return { exists: false, value: undefined };
+  }
+  const raw = String(fieldPath || "").trim();
+  if (!raw) return { exists: false, value: undefined };
   const segs = raw.split(".");
   let cur = obj;
   for (const seg of segs) {
-    if (!seg || FORBIDDEN_JSON_KEYS.has(seg)) return undefined;
-    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
-    if (!Object.prototype.hasOwnProperty.call(cur, seg)) return undefined;
+    if (!seg || FORBIDDEN_JSON_KEYS.has(seg)) return { exists: false, value: undefined };
+    if (cur === null || cur === undefined || typeof cur !== "object") {
+      return { exists: false, value: undefined };
+    }
+    if (!Object.prototype.hasOwnProperty.call(cur, seg)) {
+      return { exists: false, value: undefined };
+    }
     cur = cur[seg];
   }
-  if (cur === null || cur === undefined) return undefined;
-  return cur;
+  return { exists: true, value: cur };
+}
+
+function lookupJsonFieldPath(obj, fieldPath) {
+  const res = resolveJsonPathRaw(obj, fieldPath);
+  if (!res.exists || res.value === null || res.value === undefined) return undefined;
+  return res.value;
+}
+
+function describeJsonType(val) {
+  if (val === null) return "null";
+  if (val === undefined) return "undefined";
+  if (Array.isArray(val)) return `array(len=${val.length})`;
+  return typeof val;
+}
+
+function formatJsonPreview(val) {
+  try {
+    const s = JSON.stringify(val);
+    if (s === undefined) return String(val);
+    return s.length > 100 ? `${s.slice(0, 97)}...` : s;
+  } catch {
+    return String(val);
+  }
+}
+
+function parseExpectedLiteral(rawExpected) {
+  const trimmed = String(rawExpected ?? "").trim();
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    try {
+      return JSON.parse(relaxJsObjectToJson(trimmed));
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
+function deepJsonEqual(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepJsonEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    if (!deepJsonEqual(a[k], b[k])) return false;
+  }
+  return true;
+}
+
+/**
+ * Evaluates typed, value, negative, and presence JSON field assertions (matching yanluo-driver-http 1:1):
+ * - `!path`               -> absent or null
+ * - `path = <literal>`    -> exact equality against JSON literal (or unquoted string fallback)
+ * - `path: <type>`        -> string | number | integer | boolean/bool | array | object | null | non_empty | array[>N] | array[>=N] | array[N]
+ * - `path`                -> presence (non-undefined, non-null)
+ */
+function evaluateJsonFieldSpec(json, rawSpec) {
+  const spec = String(rawSpec ?? "").trim();
+  if (!spec) {
+    return { passed: false, detail: "Empty JSON field assertion" };
+  }
+  if (json === null || json === undefined || typeof json !== "object") {
+    return {
+      passed: false,
+      detail: `Response is not valid JSON object/array for assertion "${spec}"`,
+    };
+  }
+
+  // 1. Negative assertion: !path (absent or null)
+  if (spec.startsWith("!")) {
+    const fieldPath = spec.slice(1).trim();
+    if (!fieldPath || hasForbiddenJsonSegment(fieldPath)) {
+      return { passed: false, detail: `Invalid or forbidden JSON field path "${fieldPath}"` };
+    }
+    const { exists, value } = resolveJsonPathRaw(json, fieldPath);
+    const ok = !exists || value === null || value === undefined;
+    return {
+      passed: ok,
+      detail: ok
+        ? `JSON field "${fieldPath}" is absent or null as expected`
+        : `JSON field "${fieldPath}" expected absent/null, observed ${formatJsonPreview(value)}`,
+    };
+  }
+
+  const eqIdx = spec.indexOf("=");
+  const colonIdx = spec.indexOf(":");
+
+  // 2. Exact value assertion: path = <literal>
+  if (eqIdx > 0 && (colonIdx < 0 || eqIdx < colonIdx)) {
+    const fieldPath = spec.slice(0, eqIdx).trim();
+    const rawExpected = spec.slice(eqIdx + 1).trim();
+    if (!fieldPath || hasForbiddenJsonSegment(fieldPath)) {
+      return { passed: false, detail: `Invalid or forbidden JSON field path "${fieldPath}"` };
+    }
+    const expected = parseExpectedLiteral(rawExpected);
+    const { exists, value } = resolveJsonPathRaw(json, fieldPath);
+    if (!exists) {
+      return {
+        passed: false,
+        detail: `JSON field "${fieldPath}" missing (expected ${formatJsonPreview(expected)})`,
+      };
+    }
+    const ok = deepJsonEqual(value, expected);
+    return {
+      passed: ok,
+      detail: ok
+        ? `JSON field "${fieldPath}" equals ${formatJsonPreview(expected)}`
+        : `JSON field "${fieldPath}" expected ${formatJsonPreview(expected)}, observed ${formatJsonPreview(value)}`,
+    };
+  }
+
+  // 3. Type / constraint assertion: path: <type>
+  if (colonIdx > 0 && (eqIdx < 0 || colonIdx < eqIdx)) {
+    const fieldPath = spec.slice(0, colonIdx).trim();
+    const typeSpec = spec.slice(colonIdx + 1).trim();
+    const typeLower = typeSpec.toLowerCase();
+    if (!fieldPath || hasForbiddenJsonSegment(fieldPath)) {
+      return { passed: false, detail: `Invalid or forbidden JSON field path "${fieldPath}"` };
+    }
+    const { exists, value } = resolveJsonPathRaw(json, fieldPath);
+    if (!exists) {
+      return {
+        passed: false,
+        detail: `JSON field "${fieldPath}" missing (expected type ${typeSpec})`,
+      };
+    }
+
+    const arrBoundMatch = typeLower.match(/^array\[\s*(>=|>|<=|<|==|=)?\s*(\d+)\s*\]$/);
+    if (arrBoundMatch) {
+      if (!Array.isArray(value)) {
+        return {
+          passed: false,
+          detail: `JSON field "${fieldPath}" expected ${typeSpec}, observed ${describeJsonType(value)}`,
+        };
+      }
+      const op = arrBoundMatch[1] || "=";
+      const bound = Number(arrBoundMatch[2]);
+      const len = value.length;
+      const ok =
+        op === ">"
+          ? len > bound
+          : op === ">="
+            ? len >= bound
+            : op === "<"
+              ? len < bound
+              : op === "<="
+                ? len <= bound
+                : len === bound;
+      return {
+        passed: ok,
+        detail: ok
+          ? `JSON field "${fieldPath}" is array of length ${len} (matches ${typeSpec})`
+          : `JSON field "${fieldPath}" array length ${len} failed constraint ${typeSpec}`,
+      };
+    }
+
+    let ok = false;
+    switch (typeLower) {
+      case "string":
+        ok = typeof value === "string";
+        break;
+      case "number":
+        ok = typeof value === "number" && Number.isFinite(value);
+        break;
+      case "integer":
+      case "int":
+        ok = typeof value === "number" && Number.isInteger(value);
+        break;
+      case "boolean":
+      case "bool":
+        ok = typeof value === "boolean";
+        break;
+      case "array":
+        ok = Array.isArray(value);
+        break;
+      case "object":
+        ok = value !== null && typeof value === "object" && !Array.isArray(value);
+        break;
+      case "null":
+        ok = value === null;
+        break;
+      case "non_empty":
+      case "nonempty":
+        if (typeof value === "string") ok = value.trim().length > 0;
+        else if (Array.isArray(value)) ok = value.length > 0;
+        else if (value !== null && typeof value === "object") ok = Object.keys(value).length > 0;
+        else ok = false;
+        break;
+      default:
+        return {
+          passed: false,
+          detail: `Unknown JSON field type "${typeSpec}" for "${fieldPath}"`,
+        };
+    }
+
+    return {
+      passed: ok,
+      detail: ok
+        ? `JSON field "${fieldPath}" matches type ${typeSpec}`
+        : `JSON field "${fieldPath}" expected type ${typeSpec}, observed ${describeJsonType(value)} (${formatJsonPreview(value)})`,
+    };
+  }
+
+  // 4. Plain presence check (backward-compatible: non-undefined & non-null)
+  if (hasForbiddenJsonSegment(spec)) {
+    return { passed: false, detail: `Invalid or forbidden JSON field path "${spec}"` };
+  }
+  const val = lookupJsonFieldPath(json, spec);
+  const ok = val !== undefined && val !== null;
+  const keys =
+    !Array.isArray(json) && typeof json === "object"
+      ? Object.keys(json).join(", ")
+      : describeJsonType(json);
+  return {
+    passed: ok,
+    detail: ok
+      ? `JSON field "${spec}" present`
+      : `JSON field "${spec}" missing or null (keys: ${keys || "none"})`,
+  };
 }
 
 function relaxJsObjectToJson(input) {
@@ -1358,11 +1601,20 @@ function accountAppliesToRoute(account, route) {
   for (const r of apiRoutes) {
     if (isRouteExcluded(r.route, excludedApiRoutes)) continue;
     for (const m of r.methods || []) {
-      const hasExplicit = httpContracts.some(
+      const matchingContracts = httpContracts.filter(
         (hc) => hc.method.toUpperCase() === m.toUpperCase() && routesMatch(r.route, hc.path)
       );
+      const hasExplicit = matchingContracts.length > 0;
       if (r.requires_auth) {
-        if (!hasExplicit) {
+        const hasExplicitUnauth = matchingContracts.some((hc) =>
+          (hc.cases || []).some(
+            (c) =>
+              c.expected_status === 401 ||
+              c.expected_status === 403 ||
+              String(c.name || "").toLowerCase().includes("unauth")
+          )
+        );
+        if (!hasExplicitUnauth) {
           autoTasks.push({ kind: "auth_guard", route: r, method: m, account: { id: "guest", label: "Guest", role: "guest" } });
         }
         // Test every configured authenticated account whose route scope includes this route
@@ -1449,13 +1701,11 @@ function accountAppliesToRoute(account, route) {
           }
 
           for (const field of c.expected_json_fields || []) {
-            const hasField = lookupJsonFieldPath(resp.json, field) !== undefined;
+            const evalRes = evaluateJsonFieldSpec(resp.json, field);
             checks.push({
-              label: `json.${field}`,
-              passed: hasField,
-              detail: hasField
-                ? `JSON field "${field}" present`
-                : `JSON field "${field}" missing (keys: ${resp.json && typeof resp.json === "object" ? Object.keys(resp.json).join(", ") : "not JSON"})`,
+              label: `json.${String(field).trim()}`,
+              passed: evalRes.passed,
+              detail: evalRes.detail,
             });
           }
         }
@@ -1526,13 +1776,13 @@ function accountAppliesToRoute(account, route) {
       } else {
         exchange = callRes.exchange;
         const resp = callRes.resp;
-        const ok = resp.status === 401 || resp.status === 403 || resp.status === 400 || resp.status === 429;
+        const ok = resp.status === 401 || resp.status === 403 || resp.status === 429;
         checks.push({
           label: "auth_guard (guest rejected)",
           passed: ok,
           detail: ok
             ? `Unauthenticated access blocked with HTTP ${resp.status} (${resp.durationMs}ms)`
-            : `Security risk: route ${method} ${r.route} returned HTTP ${resp.status} without a session!`,
+            : `Security risk: route ${method} ${r.route} returned HTTP ${resp.status} without a session (expected 401 or 403)!`,
         });
       }
     } else if (kind === "account_auth") {
@@ -1684,6 +1934,7 @@ function accountAppliesToRoute(account, route) {
 
 export {
   VIRTUAL_NS_RE,
+  evaluateJsonFieldSpec,
   extractRouteParams,
   findMatchingApiRoute,
   hasDynamicRouteSegment,
