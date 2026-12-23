@@ -1,5 +1,32 @@
 # Changelog
 
+## [2.0.0](https://github.com/dev-creations/yanluo.io/compare/v1.3.0...v2.0.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* rename project, crates, CLI and config from auon to yanluo
+
+### Features
+
+* **verification:** add failure traces, strict locators, API mocking, typed fields, and lifecycle hooks ([8651851](https://github.com/dev-creations/yanluo.io/commit/8651851ccc74828eed3527a807981972551358d0))
+* **workbench:** distinguish Auto Smoke vs Spec-Verified depth, traces, and hooks ([35119b8](https://github.com/dev-creations/yanluo.io/commit/35119b8dbf928299afe036cefc1594afdcf4db7a))
+
+
+### Bug Fixes
+
+* **analyzer:** fix UTF-8 slicing safety, parser accuracy, and clippy warnings ([52d5bb7](https://github.com/dev-creations/yanluo.io/commit/52d5bb77ba65a4d6c815c13791808874e33ca001))
+* **drivers:** isolate story auth contexts, fix dynamic routes, and harden auth plugins ([98a88e7](https://github.com/dev-creations/yanluo.io/commit/98a88e7bfb2ea5f7af0dcc89c77aa0360a26fde7))
+* **engine:** prevent workbench state clobbering, manifest races, and HTTP edge cases ([6d3ba07](https://github.com/dev-creations/yanluo.io/commit/6d3ba07abca44d0ebab4d1e9aef4c7e37a284c52))
+* **workbench:** make alerts persistent and eliminate destructive re-renders ([5376c95](https://github.com/dev-creations/yanluo.io/commit/5376c95b14f68acb3aa5e604504ab75b7a5626f0))
+
+
+### Code Refactoring
+
+* **auth:** remove legacy better-auth plugin alias ([9e510bb](https://github.com/dev-creations/yanluo.io/commit/9e510bb7c59671149ab36b8cdea3323384b8e10f))
+* **auth:** rename generic email/password auth plugin to cookie-login ([7699b53](https://github.com/dev-creations/yanluo.io/commit/7699b5349bf6d717d718680eb15ceaedb4a1cf94))
+* rename project, crates, CLI and config from auon to yanluo ([39110cd](https://github.com/dev-creations/yanluo.io/commit/39110cded796ab0f15e9128f6fb847014ee4edcb))
+
 ## [1.3.0](https://github.com/dev-creations/auon/compare/v1.2.0...v1.3.0) (2026-12-21)
 
 

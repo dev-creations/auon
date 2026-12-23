@@ -1,6 +1,6 @@
 {
   "name": "yanluo-browser-driver",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Yanluo Playwright/CDP E2E Browser Driver speaking yanluo-driver-v1 JSON-RPC 2.0 over stdio",
